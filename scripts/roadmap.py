@@ -26,6 +26,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from dataclasses import asdict, dataclass, field
@@ -671,6 +672,38 @@ def runs_dir_for(roadmap_path: Path) -> Path:
     return roadmap_path.resolve().parent / ".roadmap" / "runs"
 
 
+def _pid_is_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if hasattr(os, "waitpid") and hasattr(os, "WNOHANG"):
+        try:
+            waited_pid, _ = os.waitpid(pid, os.WNOHANG)
+            if waited_pid == pid:
+                return False
+        except ChildProcessError:
+            pass
+        except OSError:
+            pass
+    proc_stat = Path(f"/proc/{pid}/stat")
+    if proc_stat.exists():
+        try:
+            stat_txt = proc_stat.read_text(encoding="utf-8", errors="replace")
+            rparen = stat_txt.rfind(")")
+            if rparen != -1:
+                fields = stat_txt[rparen + 2:].split()
+                if fields and fields[0] == "Z":
+                    return False
+        except OSError:
+            pass
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
 def active_run_info(roadmap_path: Path) -> dict | None:
     ap = runs_dir_for(roadmap_path) / "active.json"
     if not ap.exists():
@@ -678,8 +711,7 @@ def active_run_info(roadmap_path: Path) -> dict | None:
     try:
         info = json.loads(ap.read_text(encoding="utf-8"))
         pid = int(info.get("pid", 0))
-        if pid > 0:
-            os.kill(pid, 0)
+        if _pid_is_alive(pid):
             return info
     except Exception:
         pass
@@ -1015,58 +1047,68 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
         ap.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
 
     _ensure_safe_target(log_path, rdir)
-    with open(log_path, "ab") as lf:
-        if wt_branch:
-            lf.write(f"=== Worktree: {work_cwd} (branch {wt_branch}) ===\n".encode("utf-8"))
-            lf.flush()
-        for idx, (stage_name, cli_name) in enumerate(stages):
-            if stage_name == "planner" and plan_path.exists() and plan_path.stat().st_size > 0:
-                lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: Planner ({cli_name}) reused existing plan ===\n".encode("utf-8"))
+    try:
+        with open(log_path, "ab") as lf:
+            if wt_branch:
+                lf.write(f"=== Worktree: {work_cwd} (branch {wt_branch}) ===\n".encode("utf-8"))
                 lf.flush()
-                continue
-            resolved = command_for_cli(cli_name, prompts[stage_name])
-            if not resolved:
-                lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({cli_name}) unavailable ===\n".encode("utf-8"))
-                lf.flush()
-                return 1
-            actual_cli, cmd = resolved
-            write_active(stage_name, actual_cli, idx)
-            lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({actual_cli}) ===\n".encode("utf-8"))
-            lf.flush()
-            env = os.environ.copy()
-            env["PYTHONUNBUFFERED"] = "1"
-            env["NO_COLOR"] = "1"
-            if wt_branch and (repo_root / "Cargo.toml").exists() and "CARGO_TARGET_DIR" not in env:
-                env["CARGO_TARGET_DIR"] = str(repo_root / "target")
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(work_cwd),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                env=env,
-                bufsize=1,
-            )
-            assert proc.stdout is not None
-            delta_buf: list[str] = []
-            for raw_line in proc.stdout:
-                decoded = raw_line.decode("utf-8", errors="replace")
-                for formatted in _format_stream_line(actual_cli, decoded, delta_buf):
-                    lf.write((formatted + "\n").encode("utf-8"))
+            for idx, (stage_name, cli_name) in enumerate(stages):
+                if stage_name == "planner" and plan_path.exists() and plan_path.stat().st_size > 0:
+                    lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: Planner ({cli_name}) reused existing plan ===\n".encode("utf-8"))
                     lf.flush()
-            if delta_buf:
-                rem = "".join(delta_buf).strip()
-                if rem:
-                    lf.write((rem + "\n").encode("utf-8"))
+                    continue
+                resolved = command_for_cli(cli_name, prompts[stage_name])
+                if not resolved:
+                    lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({cli_name}) unavailable ===\n".encode("utf-8"))
                     lf.flush()
-            rc = proc.wait()
-            if rc != 0:
-                lf.write(f"\n=== Stage {stage_name.title()} failed (exit {rc}) — stopping pipeline ===\n".encode("utf-8"))
+                    return 1
+                actual_cli, cmd = resolved
+                write_active(stage_name, actual_cli, idx)
+                lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({actual_cli}) ===\n".encode("utf-8"))
                 lf.flush()
-                return rc
-        lf.write(f"\n=== Pipeline completed for {item.id} ===\n".encode("utf-8"))
-        lf.flush()
-    return 0
+                env = os.environ.copy()
+                env["PYTHONUNBUFFERED"] = "1"
+                env["NO_COLOR"] = "1"
+                if wt_branch and (repo_root / "Cargo.toml").exists() and "CARGO_TARGET_DIR" not in env:
+                    env["CARGO_TARGET_DIR"] = str(repo_root / "target")
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(work_cwd),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    env=env,
+                    bufsize=1,
+                )
+                assert proc.stdout is not None
+                delta_buf: list[str] = []
+                for raw_line in proc.stdout:
+                    decoded = raw_line.decode("utf-8", errors="replace")
+                    for formatted in _format_stream_line(actual_cli, decoded, delta_buf):
+                        lf.write((formatted + "\n").encode("utf-8"))
+                        lf.flush()
+                if delta_buf:
+                    rem = "".join(delta_buf).strip()
+                    if rem:
+                        lf.write((rem + "\n").encode("utf-8"))
+                        lf.flush()
+                rc = proc.wait()
+                if rc != 0:
+                    lf.write(f"\n=== Stage {stage_name.title()} failed (exit {rc}) — stopping pipeline ===\n".encode("utf-8"))
+                    lf.flush()
+                    return rc
+            lf.write(f"\n=== Pipeline completed for {item.id} ===\n".encode("utf-8"))
+            lf.flush()
+        return 0
+    finally:
+        ap = rdir / "active.json"
+        if ap.exists() and not ap.is_symlink():
+            try:
+                cur = json.loads(ap.read_text(encoding="utf-8"))
+                if int(cur.get("pid", 0)) == os.getpid():
+                    ap.unlink()
+            except Exception:
+                pass
 
 
 def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem) -> dict | None:
@@ -1125,7 +1167,7 @@ def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem) -> dict | None
     ap = rdir / "active.json"
     _ensure_safe_target(ap, rdir)
     ap.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
-    proc.returncode = 0
+    threading.Thread(target=proc.wait, daemon=True).start()
     return info
 
 
