@@ -1031,14 +1031,15 @@ function updateKpis() {
   const pct = total ? Math.round((done / total) * 100) : 0;
   const inProg = ITEMS.filter((i) => i.status === "in_progress").length;
   const wait = ITEMS.filter((i) => i.status === "blocked" || (i.status !== "done" && i.waiting_on.length > 0)).length;
-  const epicsDone = EPIC_ORDER.filter((e) => ITEMS.filter((i) => i.epic === e.id).every((i) => i.status === "done")).length;
+  const realEpics = EPICS.filter((e) => e.id !== "all");
+  const epicsDone = realEpics.filter((e) => ITEMS.filter((i) => i.epic === e.id).every((i) => i.status === "done")).length;
 
   document.getElementById("kpi-pct").textContent = pct + "%";
   document.getElementById("kpi-frac").textContent = `${done} / ${total} tickets shipped`;
   document.getElementById("kpi-fill").style.width = pct + "%";
   document.getElementById("kpi-prog").textContent = String(inProg);
   document.getElementById("kpi-wait").textContent = String(wait);
-  document.getElementById("kpi-epics").textContent = `${epicsDone} / ${EPIC_ORDER.length}`;
+  document.getElementById("kpi-epics").textContent = `${epicsDone} / ${realEpics.length}`;
 
   const nextReady = ITEMS.find((i) => i.status === "in_progress") || ITEMS.find((i) => i.status === "todo" && i.waiting_on.length === 0);
   const nb = document.getElementById("kpi-next");
@@ -1544,6 +1545,8 @@ function openModal(id, preferredTab) {
     }
 
     let lines = [];
+    let totalLinesSeen = 0;
+    let needsResetOnNextBatch = false;
     let streamPaused = false;
     let autoScroll = true;
     let startedAtMs = activeRunHere && activeRunHere.started_at ? Date.parse(activeRunHere.started_at) : Date.now();
@@ -1575,9 +1578,15 @@ function openModal(id, preferredTab) {
     }
 
     function pushLines(arr) {
+      if (needsResetOnNextBatch) {
+        lines = [];
+        totalLinesSeen = 0;
+        needsResetOnNextBatch = false;
+      }
       for (const raw of arr) {
         const txt = String(raw || "");
-        lines.push({ no: lines.length + 1, cls: classifyLogLine(txt), txt });
+        totalLinesSeen += 1;
+        lines.push({ no: totalLinesSeen, cls: classifyLogLine(txt), txt });
       }
       if (lines.length > 1200) lines = lines.slice(-1200);
       scheduleDraw();
@@ -1598,6 +1607,11 @@ function openModal(id, preferredTab) {
     footRight.textContent = `SSE ${location.origin}${streamUrl}`;
     const es = new EventSource(streamUrl);
     activeConsoleEs = es;
+    let hasConnectedOnce = false;
+    es.onopen = () => {
+      if (hasConnectedOnce) needsResetOnNextBatch = true;
+      hasConnectedOnce = true;
+    };
 
     es.addEventListener("status", (ev) => {
       try {
