@@ -1,4 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 610" width="1960" height="1220" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <style>
+      @keyframes arrowFlow { 0%, 100% { fill: #5A6B82; } 50% { fill: #00A3E0; } }
+      @keyframes cliPing { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+      @keyframes stageHighlight { 0%, 100% { stroke: #1E2D42; } 33% { stroke: #00A3E0; } 66% { stroke: #1E2D42; } }
+      .arr-1 { animation: arrowFlow 2.4s ease-in-out infinite; }
+      .arr-2 { animation: arrowFlow 2.4s ease-in-out 1.2s infinite; }
+      .dot-1 { animation: cliPing 2.1s ease-in-out infinite; }
+      .dot-2 { animation: cliPing 2.1s ease-in-out 0.7s infinite; }
+      .dot-3 { animation: cliPing 2.1s ease-in-out 1.4s infinite; }
+      .st-1 { animation: stageHighlight 4.5s ease-in-out infinite; }
+      .st-2 { animation: stageHighlight 4.5s ease-in-out 1.5s infinite; }
+      .st-3 { animation: stageHighlight 4.5s ease-in-out 3.0s infinite; }
+      @media (prefers-reduced-motion: reduce) { .arr-1, .arr-2, .dot-1, .dot-2, .dot-3, .st-1, .st-2, .st-3 { animation: none; } }
+    </style>
+  </defs>
   <!-- Backdrop -->
   <rect width="980" height="610" rx="12" fill="#080D16"/>
 
@@ -16,13 +32,13 @@
   <text x="56" y="122" fill="#8BA3BD" font-size="10.5" font-weight="700" letter-spacing="0.8">DETECTED CODING CLIS ON THIS MACHINE</text>
   <rect x="56" y="132" width="868" height="46" rx="8" fill="#0B121C" stroke="#1E2D42"/>
   <rect x="70" y="143" width="76" height="24" rx="12" fill="rgba(52,211,153,0.14)" stroke="rgba(52,211,153,0.3)"/>
-  <circle cx="84" cy="155" r="3.5" fill="#34D399"/>
+  <circle class="dot-1" cx="84" cy="155" r="3.5" fill="#34D399"/>
   <text x="95" y="159" fill="#34D399" font-size="12" font-weight="600">claude</text>
   <rect x="154" y="143" width="76" height="24" rx="12" fill="rgba(52,211,153,0.14)" stroke="rgba(52,211,153,0.3)"/>
-  <circle cx="168" cy="155" r="3.5" fill="#34D399"/>
+  <circle class="dot-2" cx="168" cy="155" r="3.5" fill="#34D399"/>
   <text x="179" y="159" fill="#34D399" font-size="12" font-weight="600">codex</text>
   <rect x="238" y="143" width="62" height="24" rx="12" fill="rgba(52,211,153,0.14)" stroke="rgba(52,211,153,0.3)"/>
-  <circle cx="252" cy="155" r="3.5" fill="#34D399"/>
+  <circle class="dot-3" cx="252" cy="155" r="3.5" fill="#34D399"/>
   <text x="263" y="159" fill="#34D399" font-size="12" font-weight="600">agy</text>
 
   <!-- Presets -->
@@ -35,7 +51,7 @@
   <text x="56" y="206" fill="#8BA3BD" font-size="10.5" font-weight="700" letter-spacing="0.8">SEQUENTIAL TICKET PIPELINE</text>
 
   <!-- Stage 1 -->
-  <rect x="56" y="216" width="268" height="156" rx="8" fill="#0B121C" stroke="#1E2D42"/>
+  <rect class="st-1" x="56" y="216" width="268" height="156" rx="8" fill="#0B121C" stroke="#1E2D42" stroke-width="1.3"/>
   <rect x="70" y="230" width="116" height="22" rx="11" fill="rgba(167,139,250,0.16)"/>
   <text x="128" y="245" text-anchor="middle" fill="#A78BFA" font-size="10.5" font-weight="700">STAGE 1 · PLANNER</text>
   <text x="310" y="245" text-anchor="end" fill="#8BA3BD" font-size="11">Optional</text>
@@ -46,10 +62,10 @@
   <text x="82" y="346" fill="#E8F0F8" font-size="12.5">claude (detected)</text>
   <text x="296" y="346" text-anchor="end" fill="#8BA3BD" font-size="12">▾</text>
 
-  <text x="340" y="300" text-anchor="middle" fill="#8BA3BD" font-size="20" font-weight="700">→</text>
+  <text class="arr-1" x="340" y="300" text-anchor="middle" fill="#8BA3BD" font-size="20" font-weight="700">→</text>
 
   <!-- Stage 2 -->
-  <rect x="356" y="216" width="268" height="156" rx="8" fill="#0B121C" stroke="#00A3E0"/>
+  <rect class="st-2" x="356" y="216" width="268" height="156" rx="8" fill="#0B121C" stroke="#00A3E0" stroke-width="1.3"/>
   <rect x="370" y="230" width="116" height="22" rx="11" fill="rgba(0,163,224,0.16)"/>
   <text x="428" y="245" text-anchor="middle" fill="#00A3E0" font-size="10.5" font-weight="700">STAGE 2 · BUILDER</text>
   <text x="610" y="245" text-anchor="end" fill="#00A3E0" font-size="11" font-weight="600">Required</text>
@@ -60,10 +76,10 @@
   <text x="382" y="346" fill="#E8F0F8" font-size="12.5">codex (detected)</text>
   <text x="596" y="346" text-anchor="end" fill="#8BA3BD" font-size="12">▾</text>
 
-  <text x="640" y="300" text-anchor="middle" fill="#8BA3BD" font-size="20" font-weight="700">→</text>
+  <text class="arr-2" x="640" y="300" text-anchor="middle" fill="#8BA3BD" font-size="20" font-weight="700">→</text>
 
   <!-- Stage 3 -->
-  <rect x="656" y="216" width="268" height="156" rx="8" fill="#0B121C" stroke="#1E2D42"/>
+  <rect class="st-3" x="656" y="216" width="268" height="156" rx="8" fill="#0B121C" stroke="#1E2D42" stroke-width="1.3"/>
   <rect x="670" y="230" width="112" height="22" rx="11" fill="rgba(52,211,153,0.16)"/>
   <text x="726" y="245" text-anchor="middle" fill="#34D399" font-size="10.5" font-weight="700">STAGE 3 · TESTER</text>
   <text x="910" y="245" text-anchor="end" fill="#8BA3BD" font-size="11">Optional</text>
