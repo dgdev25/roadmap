@@ -317,10 +317,15 @@ def server_state_path(roadmap_path: Path) -> Path:
     return roadmap_path.resolve().parent / ".roadmap" / "server.json"
 
 
-def _server_alive(port: int) -> bool:
+def _server_alive(port: int, expected_roadmap: Path | None = None) -> bool:
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=0.4) as r:
-            return r.status == 200
+            if r.status != 200:
+                return False
+            if expected_roadmap is None:
+                return True
+            data = json.loads(r.read().decode("utf-8", errors="replace"))
+            return isinstance(data, dict) and data.get("roadmap") == str(expected_roadmap.resolve())
     except Exception:
         return False
 
@@ -345,7 +350,7 @@ def ensure_server_running(roadmap_path: Path) -> str:
         try:
             info = json.loads(sp.read_text(encoding="utf-8"))
             port = int(info.get("port", 0))
-            if port and _server_alive(port):
+            if port and _server_alive(port, expected_roadmap=roadmap_path):
                 return f"http://127.0.0.1:{port}/"
         except Exception:
             pass
@@ -371,7 +376,7 @@ def ensure_server_running(roadmap_path: Path) -> str:
         proc.returncode = 0
 
     for _ in range(20):
-        if _server_alive(port):
+        if _server_alive(port, expected_roadmap=roadmap_path):
             return f"http://127.0.0.1:{port}/"
         time.sleep(0.1)
     return (roadmap_path.resolve().parent / ".roadmap" / "board.html").as_uri()
@@ -1607,10 +1612,12 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 return
             path = self.path.split("?")[0]
             if path == "/health":
+                payload = json.dumps({"ok": True, "roadmap": str(roadmap_path.resolve()), "pid": os.getpid()}).encode("utf-8")
                 self.send_response(200)
-                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
                 self.end_headers()
-                self.wfile.write(b"ok")
+                self.wfile.write(payload)
             elif path == "/api/state":
                 items = parse_roadmap(roadmap_path)
                 enriched, meta, _ = build_board_state(items, repo_root.name, roadmap_path, api_token=None)
@@ -1847,6 +1854,13 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
         pass
     finally:
         server.server_close()
+        if sp.exists() and not sp.is_symlink():
+            try:
+                cur = json.loads(sp.read_text(encoding="utf-8"))
+                if int(cur.get("pid", 0)) == os.getpid():
+                    sp.unlink()
+            except Exception:
+                pass
     return 0
 
 

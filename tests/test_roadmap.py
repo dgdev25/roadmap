@@ -292,6 +292,13 @@ class HttpServerIntegrationTests(unittest.TestCase):
         status, _, _ = self._req("GET", "/health", headers={"Host": "evil.example:47950"})
         self.assertEqual(status, 403)
 
+        # /health identifies the exact roadmap path so other repos don't reuse a reassigned port
+        status, _, hbody = self._req("GET", "/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(hbody)["roadmap"], str(self.rm.resolve()))
+        self.assertTrue(roadmap._server_alive(self.port, expected_roadmap=self.rm))
+        self.assertFalse(roadmap._server_alive(self.port, expected_roadmap=self.root / "OTHER.md"))
+
         # GET / returns token; static board.html does not leak it
         status, _, body = self._req("GET", "/")
         self.assertEqual(status, 200)
