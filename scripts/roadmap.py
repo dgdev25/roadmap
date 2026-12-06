@@ -307,7 +307,7 @@ def set_item_status(
                 insert_at -= 1
             lines[insert_at:insert_at] = new_block
 
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_text_atomic(path, "\n".join(lines) + "\n")
     if new_status == "done":
         record_completion_time(path, match.id)
     return True
@@ -519,13 +519,35 @@ def _ensure_safe_target(path: Path, allowed_root: Path) -> None:
         raise ValueError(f"Refusing unsafe or symlinked path outside {allowed_root}: {path}")
 
 
+_FILE_LOCK = threading.Lock()
+
+
+def write_text_atomic(path: Path, text: str, *, allowed_root: Path | None = None) -> None:
+    """Atomically write UTF-8 text via mkstemp + os.replace, refusing symlinks."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if allowed_root is not None:
+        _ensure_safe_target(path, allowed_root)
+    elif path.is_symlink():
+        raise ValueError(f"Refusing to overwrite symlink: {path}")
+    with _FILE_LOCK:
+        fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.replace(tmp_name, path)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+
+
 def record_completion_time(roadmap_path: Path, item_id: str) -> None:
     hist = load_history(roadmap_path)
     hist[item_id.upper()] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     hp = history_path_for(roadmap_path)
-    hp.parent.mkdir(parents=True, exist_ok=True)
-    _ensure_safe_target(hp, hp.parent)
-    hp.write_text(json.dumps(hist, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_text_atomic(hp, json.dumps(hist, indent=2, sort_keys=True) + "\n", allowed_root=hp.parent)
 
 
 def user_state_dir_for(roadmap_path: Path) -> Path:
@@ -557,13 +579,11 @@ def load_config(roadmap_path: Path) -> dict:
 
 def save_config(roadmap_path: Path, updates: dict) -> dict:
     cp = config_path_for(roadmap_path)
-    cp.parent.mkdir(parents=True, exist_ok=True)
-    _ensure_safe_target(cp, cp.parent)
     merged = load_config(roadmap_path)
     merged.update(updates)
     merged["auto_start"] = bool(merged.get("auto_start", False))
     merged["worktrees"] = bool(merged.get("worktrees", True))
-    cp.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+    write_text_atomic(cp, json.dumps(merged, indent=2) + "\n", allowed_root=cp.parent)
     return merged
 
 
@@ -1051,8 +1071,7 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
             "branch": wt_branch,
         }
         ap = rdir / "active.json"
-        _ensure_safe_target(ap, rdir)
-        ap.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+        write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=rdir)
 
     _ensure_safe_target(log_path, rdir)
     try:
@@ -1192,7 +1211,7 @@ def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem, *, append_log:
             except Exception:
                 pass
         if not already_written and proc.poll() is None:
-            ap.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+            write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=rdir)
         threading.Thread(target=proc.wait, daemon=True).start()
         return info
 
@@ -1375,18 +1394,7 @@ def render_board_html(
 
 
 def write_board_atomic(board_path: Path, html_str: str) -> None:
-    board_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=board_path.parent, prefix=".board-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(html_str)
-        os.replace(tmp_name, board_path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    write_text_atomic(board_path, html_str, allowed_root=board_path.parent)
 
 
 def main() -> int:
@@ -1843,9 +1851,11 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
     sp = server_state_path(roadmap_path)
-    sp.parent.mkdir(parents=True, exist_ok=True)
-    _ensure_safe_target(sp, sp.parent)
-    sp.write_text(json.dumps({"pid": os.getpid(), "port": port, "roadmap": str(roadmap_path.resolve())}) + "\n", encoding="utf-8")
+    write_text_atomic(
+        sp,
+        json.dumps({"pid": os.getpid(), "port": port, "roadmap": str(roadmap_path.resolve())}) + "\n",
+        allowed_root=sp.parent,
+    )
     url = f"http://127.0.0.1:{port}/"
     print(f"Serving live Roadmap Kanban at {url} (Ctrl+C to stop)")
     if should_open:
