@@ -711,7 +711,8 @@
       <button class="btn" id="m-close" type="button">Close</button>
     </div>
     <div class="modal-body" id="m-body"></div>
-    <div class="modal-footer">
+    <div class="modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;" id="m-actions"></div>
       <div style="display:flex;gap:8px;">
         <button class="btn" id="m-prev" type="button">Previous</button>
         <button class="btn" id="m-next" type="button">Next in Dev Order</button>
@@ -1921,6 +1922,44 @@ function openModal(id, preferredTab) {
   }
 
   renderModalBody();
+  const actionsEl = document.getElementById("m-actions");
+  if (actionsEl) {
+    actionsEl.innerHTML = "";
+    if (location.protocol === "http:" || location.protocol === "https:") {
+      const addAction = (label, cls, handler) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn " + cls;
+        b.textContent = label;
+        b.onclick = async () => {
+          b.disabled = true;
+          try { await handler(); } finally { b.disabled = false; }
+        };
+        actionsEl.appendChild(b);
+      };
+      if (it.status !== "done" && !isRunningHere) {
+        addAction("Run Ticket", "btn-approve", async () => {
+          const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/start`, {
+            method: "POST", headers: apiHeaders(), body: JSON.stringify({}),
+          });
+          const d = await res.json().catch(() => ({}));
+          showToast(res.ok ? (d.started ? `Started ${it.id} (${d.stage}: ${d.agent})` : `Marked ${it.id} In Progress`) : (d.error || "Could not start ticket."));
+          if (res.ok) { await pollBoardState(); openModal(it.id); }
+        });
+      }
+      const setStatus = async (st, label) => {
+        const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/status`, {
+          method: "POST", headers: apiHeaders(), body: JSON.stringify({ status: st }),
+        });
+        const d = await res.json().catch(() => ({}));
+        showToast(res.ok ? `${it.id} -> ${label}` : (d.error || "Could not update status."));
+        if (res.ok) { await pollBoardState(); openModal(it.id); }
+      };
+      if (it.status !== "todo") addAction("To Do", "", () => setStatus("todo", "To Do"));
+      if (it.status !== "blocked") addAction("Block", "", () => setStatus("blocked", "Blocked"));
+      if (it.status !== "done") addAction("Mark Done", "", () => setStatus("done", "Done"));
+    }
+  }
   document.getElementById("m-prev").disabled = idx === 0;
   document.getElementById("m-next").disabled = idx === ITEMS.length - 1;
   document.getElementById("m-prev").onclick = () => idx > 0 && openModal(ITEMS[idx - 1].id);

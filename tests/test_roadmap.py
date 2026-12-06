@@ -394,6 +394,24 @@ class HttpServerIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(json.loads(data)["auto_start"])
 
+        # POST /api/ticket/RM-01/status updates ticket status and rejects invalid statuses
+        status, _, _ = self._req(
+            "POST",
+            "/api/ticket/RM-01/status",
+            headers={"Content-Type": "application/json", "X-Roadmap-Token": token},
+            body=b'{"status":"bogus"}',
+        )
+        self.assertEqual(status, 400)
+        status, _, data = self._req(
+            "POST",
+            "/api/ticket/RM-01/status",
+            headers={"Content-Type": "application/json", "X-Roadmap-Token": token},
+            body=b'{"status":"blocked"}',
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["status"], "blocked")
+        self.assertEqual(roadmap.parse_roadmap(self.rm)[0].status, "blocked")
+
         # Mockup served with sandbox CSP and nosniff (including URL-encoded filenames)
         status, hdrs, _ = self._req("GET", "/api/mockup/RM-01/rm-01.html")
         self.assertEqual(status, 200)

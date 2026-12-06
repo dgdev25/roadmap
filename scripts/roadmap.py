@@ -2066,6 +2066,41 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "stage": run_info.get("stage"),
                     "agent": run_info.get("agent"),
                 })
+            elif path.startswith("/api/ticket/") and path.endswith("/status"):
+                tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/status")].strip("/"))).name
+                incoming, ok = self._read_json_body(2048)
+                if not ok or not incoming:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                    return
+                new_status = str(incoming.get("status", "")).strip().lower()
+                if new_status not in ("todo", "in_progress", "blocked", "done"):
+                    self._send_json(400, {"ok": False, "error": "Invalid status"})
+                    return
+                summary = str(incoming.get("summary", "")).strip() or None
+                updated = set_item_status(roadmap_path, tid, new_status, None, summary)
+                if not updated:
+                    self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
+                    return
+                regenerate()
+                self._send_json(200, {"ok": True, "id": tid, "status": new_status})
+            elif path.startswith("/api/ticket/") and path.endswith("/start"):
+                tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/start")].strip("/"))).name
+                items = parse_roadmap(roadmap_path)
+                item = next((i for i in items if i.id.upper() == tid.upper()), None)
+                if not item:
+                    self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
+                    return
+                if item.status != "in_progress":
+                    set_item_status(roadmap_path, item.id, "in_progress", None, None)
+                run_info = spawn_agent_for_ticket(roadmap_path, item)
+                regenerate()
+                self._send_json(200, {
+                    "ok": True,
+                    "id": item.id,
+                    "started": bool(run_info),
+                    "stage": run_info.get("stage") if run_info else None,
+                    "agent": run_info.get("agent") if run_info else None,
+                })
             elif path == "/api/cancel":
                 incoming, _ = self._read_json_body(1024, allow_empty=True)
                 tid = str((incoming or {}).get("id", "")).strip() or None
