@@ -604,6 +604,14 @@
   @keyframes cBlink { 50% { opacity: 0; } }
   .console-foot { background: #0D1522; border-top: 1px solid #1E2D42; padding: 6px 11px; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-family: var(--mono); font-size: 10.5px; color: #7C93B0; flex-wrap: wrap; }
   .hitl-box { background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 10px; }
+  .hitl-box.awaiting { border-color: #D97706; background: rgba(245, 158, 11, 0.08); box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.2); }
+  .approval-banner { display: flex; gap: 10px; align-items: flex-start; padding: 11px 13px; border-radius: var(--radius-sm); background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(217, 119, 6, 0.45); color: var(--ink); }
+  .approval-banner-title { font-size: 13px; font-weight: 700; color: #B45309; display: flex; align-items: center; gap: 7px; margin-bottom: 3px; }
+  [data-theme="dark"] .approval-banner-title { color: #FBBF24; }
+  .approval-banner-body { font-size: 12px; line-height: 1.5; color: var(--ink); }
+  .pulse-dot.amber { background: #F59E0B; box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7); }
+  .modal-tab.tab-attention { color: #B45309; font-weight: 700; }
+  [data-theme="dark"] .modal-tab.tab-attention { color: #FBBF24; }
   .hitl-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
   .hitl-input { width: 100%; min-height: 54px; resize: vertical; background: var(--surface); color: var(--ink); border: 1px solid var(--ink-border); border-radius: var(--radius-sm); padding: 8px 10px; font: inherit; font-size: 12.5px; }
   .hitl-input:focus { outline: none; border-color: var(--brand); }
@@ -1140,7 +1148,7 @@ function makeCard(it) {
       : (it.status === "in_progress" && rs && rs.state === "failed")
         ? `<span class="badge badge-red">Failed${rs.exit_code != null ? ` (exit ${esc(rs.exit_code)})` : ""}</span>`
         : (it.status === "in_progress" && rs && rs.state === "awaiting_approval")
-          ? `<span class="badge badge-amber">Awaiting Approval</span>`
+          ? `<span class="badge badge-amber"><span class="pulse-dot amber" style="margin-right:5px;"></span>Awaiting Approval</span>`
           : (it.status === "in_progress" && rs && rs.state === "cancelled")
             ? `<span class="badge badge-amber">Cancelled</span>`
             : it.waiting_on.length
@@ -1535,6 +1543,28 @@ function classifyLogLine(txt) {
   return "";
 }
 
+function approvalGuidance(it, rs) {
+  const stage = (rs && rs.stage || "").toLowerCase();
+  const isMockup = (it.tags || []).some((t) => t.toLowerCase().includes("mockup"));
+  if (stage === "planner") {
+    return {
+      title: "Waiting for human approval to proceed",
+      detail: "The Planner has drafted an implementation plan for this ticket and paused before the Builder starts. Review the plan in the Plan & Diff tab, then click Approve & Continue to start building — or enter requested adjustments below and click Send Feedback & Retry.",
+    };
+  }
+  if (stage === "builder" || isMockup) {
+    return {
+      title: "Waiting for human approval to proceed",
+      detail: "The Builder has generated a standalone HTML mockup for this ticket and paused before implementing production UI code. Open the mockup preview button(s) below to inspect the layout and copy, then click Approve & Continue to build the production UI — or enter requested changes and click Send Feedback & Retry.",
+    };
+  }
+  const extra = rs && rs.message ? ` (${rs.message})` : "";
+  return {
+    title: "Waiting for human approval to proceed",
+    detail: `The pipeline paused for your review${extra}. Inspect the output below, then click Approve & Continue to resume — or enter feedback and click Send Feedback & Retry.`,
+  };
+}
+
 function openModal(id, preferredTab) {
   stopConsoleStream();
   const idx = ITEMS.findIndex((i) => i.id === id);
@@ -1544,14 +1574,19 @@ function openModal(id, preferredTab) {
   const hasDone = it.status === "done" || Boolean(it.completed_summary);
   const activeRunHere = activeRunFor(it.id);
   const isRunningHere = Boolean(activeRunHere);
+  const rs = it.run_status || null;
+  const isAwaitingApproval = it.status === "in_progress" && !isRunningHere && Boolean(rs && rs.state === "awaiting_approval");
   const hasAgentTab = it.status === "in_progress" || isRunningHere || hasDone;
-  let modalTab = preferredTab || "overview";
+  let modalTab = preferredTab || (isAwaitingApproval ? "agent" : "overview");
   if (modalTab === "done" && !hasDone) modalTab = "overview";
   if (modalTab === "agent" && !hasAgentTab) modalTab = "overview";
 
   const [stLbl, stCls] = STATUS_BADGE[it.status] || ["To Do", "badge-gray"];
   const mHead = document.getElementById("m-head");
-  mHead.innerHTML = `<span class="corder">#${it.order}</span><button type="button" class="cid-btn" id="m-copy-id" title="Click to copy ticket ID">${esc(it.id)}</button><button type="button" class="copy-btn" id="m-copy-link" title="Copy direct link to ${esc(it.id)}">${LINK_SVG}</button><span class="badge ${stCls}">${stLbl}</span>`;
+  const approvalHeadBadge = isAwaitingApproval
+    ? `<span class="badge badge-amber"><span class="pulse-dot amber" style="margin-right:5px;"></span>Waiting for Approval</span>`
+    : "";
+  mHead.innerHTML = `<span class="corder">#${it.order}</span><button type="button" class="cid-btn" id="m-copy-id" title="Click to copy ticket ID">${esc(it.id)}</button><button type="button" class="copy-btn" id="m-copy-link" title="Copy direct link to ${esc(it.id)}">${LINK_SVG}</button><span class="badge ${stCls}">${stLbl}</span>${approvalHeadBadge}`;
   mHead.querySelector("#m-copy-id").onclick = () => copyText(it.id, `Copied ID: ${it.id}`);
   mHead.querySelector("#m-copy-link").onclick = () => copyText(ticketUrl(it.id), `Copied link: ${ticketUrl(it.id)}`);
   try { history.replaceState(null, "", "#" + encodeURIComponent(it.id)); } catch (_) {}
@@ -1830,6 +1865,21 @@ function openModal(id, preferredTab) {
       syncHitlState();
       scheduleDraw();
       stopConsoleStream();
+      if (location.protocol === "http:" || location.protocol === "https:") {
+        fetch("/api/state", { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (!data || !Array.isArray(data.items) || activeId !== it.id) return;
+            ITEMS = data.items;
+            if (data.meta) ROADMAP_META = Object.assign({}, ROADMAP_META, data.meta, { api_token: ROADMAP_META.api_token });
+            const refreshed = ITEMS.find((x) => x.id === it.id);
+            const nowAwaiting = refreshed && refreshed.status === "in_progress" && refreshed.run_status && refreshed.run_status.state === "awaiting_approval";
+            if (nowAwaiting && !isAwaitingApproval) {
+              openModal(it.id, "agent");
+            }
+          })
+          .catch(() => {});
+      }
     });
 
     es.onerror = () => {
@@ -1897,10 +1947,13 @@ function openModal(id, preferredTab) {
 
     const hasPlanDiffTab = (location.protocol === "http:" || location.protocol === "https:");
     const showTabs = hasDone || hasAgentTab || hasPlanDiffTab;
+    const agentTabLabel = isAwaitingApproval
+      ? '<span class="pulse-dot amber"></span>Approval Needed'
+      : `${isRunningHere ? '<span class="pulse-dot"></span>' : ""}Live Console`;
     const tabsHtml = showTabs
       ? `<div class="modal-tabs" role="tablist">
            <button type="button" role="tab" aria-selected="${modalTab === "overview"}" class="modal-tab ${modalTab === "overview" ? "active" : ""}" data-mtab="overview">Overview</button>
-           ${hasAgentTab ? `<button type="button" role="tab" aria-selected="${modalTab === "agent"}" class="modal-tab ${modalTab === "agent" ? "active" : ""}" data-mtab="agent">${isRunningHere ? '<span class="pulse-dot"></span>' : ""}Live Console</button>` : ""}
+           ${hasAgentTab ? `<button type="button" role="tab" aria-selected="${modalTab === "agent"}" class="modal-tab ${modalTab === "agent" ? "active" : ""} ${isAwaitingApproval ? "tab-attention" : ""}" data-mtab="agent">${agentTabLabel}</button>` : ""}
            ${hasPlanDiffTab ? `<button type="button" role="tab" aria-selected="${modalTab === "plan"}" class="modal-tab ${modalTab === "plan" ? "active" : ""}" data-mtab="plan">Plan &amp; Diff</button>` : ""}
            ${hasDone ? `<button type="button" role="tab" aria-selected="${modalTab === "done"}" class="modal-tab ${modalTab === "done" ? "active" : ""}" data-mtab="done"><span class="modal-tab-dot"></span>Done</button>` : ""}
          </div>`
@@ -1908,8 +1961,30 @@ function openModal(id, preferredTab) {
 
     let paneHtml = "";
     if (modalTab === "agent") {
-      paneHtml = `
-        <div class="stepper" id="c-stepper"></div>
+      const guide = isAwaitingApproval ? approvalGuidance(it, rs) : null;
+      const hitlBlock = it.status !== "done" ? `
+        <div class="hitl-box ${isAwaitingApproval ? "awaiting" : ""}">
+          ${guide ? `
+          <div class="approval-banner" role="alert">
+            <div>
+              <div class="approval-banner-title"><span class="pulse-dot amber"></span>${esc(guide.title)}</div>
+              <div class="approval-banner-body">${esc(guide.detail)}</div>
+            </div>
+          </div>` : ""}
+          <div class="hitl-top">
+            <strong style="font-size:12px;color:var(--ink);">Approval &amp; Feedback</strong>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;" id="c-hitl-mockups"></div>
+          </div>
+          <textarea class="hitl-input" id="c-hitl-input" placeholder="Optional approval note or requested changes (e.g. 'Mockup approved — implement React UI' or 'Adjust form fields to email/name/role')..."></textarea>
+          <div class="hitl-actions">
+            <span style="font-size:11.5px;color:var(--ink-muted);" id="c-hitl-hint">Approve a mockup or send feedback to resume the pipeline.</span>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn" id="c-hitl-send">Send Feedback &amp; Retry</button>
+              <button type="button" class="btn btn-approve" id="c-hitl-approve">Approve &amp; Continue</button>
+            </div>
+          </div>
+        </div>` : "";
+      const consoleBlock = `
         <div class="console-shell">
           <div class="console-bar">
             <div class="console-bar-left">
@@ -1929,22 +2004,10 @@ function openModal(id, preferredTab) {
             <span id="c-foot-left">.roadmap/runs/${esc(it.id)}.log</span>
             <span id="c-foot-right">Connecting to SSE stream...</span>
           </div>
-        </div>
-        ${it.status !== "done" ? `
-        <div class="hitl-box">
-          <div class="hitl-top">
-            <strong style="font-size:12px;color:var(--ink);">Approval &amp; Feedback</strong>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;" id="c-hitl-mockups"></div>
-          </div>
-          <textarea class="hitl-input" id="c-hitl-input" placeholder="Optional approval note or requested changes (e.g. 'Mockup approved — implement React UI' or 'Adjust form fields to email/name/role')..."></textarea>
-          <div class="hitl-actions">
-            <span style="font-size:11.5px;color:var(--ink-muted);" id="c-hitl-hint">Approve a mockup or send feedback to resume the pipeline.</span>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn" id="c-hitl-send">Send Feedback &amp; Retry</button>
-              <button type="button" class="btn btn-approve" id="c-hitl-approve">Approve &amp; Continue</button>
-            </div>
-          </div>
-        </div>` : ""}
+        </div>`;
+      paneHtml = `
+        <div class="stepper" id="c-stepper"></div>
+        ${isAwaitingApproval ? hitlBlock + consoleBlock : consoleBlock + hitlBlock}
       `;
     } else if (modalTab === "plan") {
       paneHtml = `
