@@ -1741,11 +1741,13 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         return False
 
                 offset = 0
+                mid_file_seek = False
                 if lp.exists():
                     size = lp.stat().st_size
                     # Tail last 64KB on initial connect so huge logs open instantly
                     if size > 65536:
                         offset = size - 65536
+                        mid_file_seek = True
                 last_status_key = None
                 idle_ticks = 0
                 while not stop_event.is_set():
@@ -1765,13 +1767,14 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         size = lp.stat().st_size
                         if size < offset:
                             offset = 0
+                            mid_file_seek = False
                         if size > offset:
                             with open(lp, "rb") as fh:
                                 fh.seek(offset)
                                 chunk = fh.read(size - offset)
-                            if offset > 0 and b"\n" in chunk and idle_ticks == 0 and last_status_key is not None:
-                                # Drop partial first line when seeking mid-file
-                                pass
+                            if mid_file_seek and b"\n" in chunk:
+                                chunk = chunk.split(b"\n", 1)[1]
+                            mid_file_seek = False
                             offset = size
                             batch = chunk.decode("utf-8", errors="replace").splitlines()
                             if len(batch) > 600:
