@@ -99,10 +99,23 @@ else
   fi
 fi
 
+same_real_dir() {
+  local a="$1" b="$2"
+  [[ -d "$a" && -d "$b" ]] || return 1
+  local pa pb
+  pa="$(cd "$a" 2>/dev/null && pwd -P)" || return 1
+  pb="$(cd "$b" 2>/dev/null && pwd -P)" || return 1
+  [[ "$pa" == "$pb" ]]
+}
+
 install_one() {
   local root="$1"
   local dest="$root/$SKILL_NAME"
   mkdir -p "$root"
+  if [[ ! -L "$dest" ]] && same_real_dir "$dest" "$SRC_DIR"; then
+    echo "  [in-place] $dest (source repository; left untouched)"
+    return 0
+  fi
   rm -rf "$dest"
   if [[ "$MODE" == "copy" ]]; then
     mkdir -p "$dest/scripts"
@@ -121,6 +134,10 @@ install_one() {
 uninstall_one() {
   local root="$1"
   local dest="$root/$SKILL_NAME"
+  if [[ ! -L "$dest" ]] && same_real_dir "$dest" "$SRC_DIR"; then
+    echo "  [skip]    $dest (source repository; refusing to delete)"
+    return 0
+  fi
   if [[ -L "$dest" || -e "$dest" ]]; then
     rm -rf "$dest"
     echo "  [removed] $dest"
