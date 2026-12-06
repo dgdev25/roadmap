@@ -1257,12 +1257,12 @@ def _safe_json_for_html(obj: object) -> str:
     )
 
 
-def render_board_html(
+def build_board_state(
     items: list[RoadmapItem],
     project_name: str,
     roadmap_path: Path,
     api_token: str | None = None,
-) -> str:
+) -> tuple[list[dict], dict, str]:
     hist = load_history(roadmap_path)
     enriched = []
     for it in items:
@@ -1292,22 +1292,45 @@ def render_board_html(
                 srv_url = f"http://127.0.0.1:{sd['port']}/"
         except Exception:
             pass
-    items_json = _safe_json_for_html(enriched)
     now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-    meta_json = _safe_json_for_html(
+    meta = {
+        "project": project_name,
+        "updated_at": now_str,
+        "roadmap_path": str(roadmap_path.resolve()),
+        "auto_start": bool(cfg.get("auto_start", False)),
+        "worktrees": bool(cfg.get("worktrees", True)),
+        "active_run": run_info,
+        "installed_clis": installed,
+        "roles": roles,
+        "server_url": srv_url,
+        "api_token": api_token,
+    }
+    fp_payload = json.dumps(
         {
-            "project": project_name,
-            "updated_at": now_str,
-            "roadmap_path": str(roadmap_path.resolve()),
-            "auto_start": bool(cfg.get("auto_start", False)),
-            "worktrees": bool(cfg.get("worktrees", True)),
-            "active_run": run_info,
-            "installed_clis": installed,
-            "roles": roles,
-            "server_url": srv_url,
-            "api_token": api_token,
-        }
+            "items": enriched,
+            "auto_start": meta["auto_start"],
+            "worktrees": meta["worktrees"],
+            "active_run": meta["active_run"],
+            "roles": meta["roles"],
+            "installed_clis": meta["installed_clis"],
+        },
+        sort_keys=True,
+        ensure_ascii=True,
     )
+    fingerprint = hashlib.sha256(fp_payload.encode("utf-8")).hexdigest()[:16]
+    meta["fingerprint"] = fingerprint
+    return enriched, meta, now_str
+
+
+def render_board_html(
+    items: list[RoadmapItem],
+    project_name: str,
+    roadmap_path: Path,
+    api_token: str | None = None,
+) -> str:
+    enriched, meta, now_str = build_board_state(items, project_name, roadmap_path, api_token=api_token)
+    items_json = _safe_json_for_html(enriched)
+    meta_json = _safe_json_for_html(meta)
 
     tpl_path = Path(__file__).resolve().parent / "board_template.html"
     tpl = tpl_path.read_text(encoding="utf-8")
@@ -1494,15 +1517,23 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
 
-    def regenerate(*, include_token: bool = False) -> str:
+    last_written_fp: list[str | None] = [None]
+
+    def regenerate(*, include_token: bool = False, force_write: bool = False) -> str:
         items = parse_roadmap(roadmap_path)
-        static_html = render_board_html(items, repo_root.name, roadmap_path, api_token=None)
-        write_board_atomic(board_path, static_html)
+        enriched, meta, now_str = build_board_state(items, repo_root.name, roadmap_path, api_token=None)
+        fp = meta.get("fingerprint")
+        if force_write or fp != last_written_fp[0] or not board_path.exists():
+            static_html = render_board_html(items, repo_root.name, roadmap_path, api_token=None)
+            write_board_atomic(board_path, static_html)
+            last_written_fp[0] = fp
+            if not include_token:
+                return static_html
         if include_token:
             return render_board_html(items, repo_root.name, roadmap_path, api_token=session_token)
-        return static_html
+        return board_path.read_text(encoding="utf-8")
 
-    regenerate()
+    regenerate(force_write=True)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: object) -> None:
@@ -1558,6 +1589,16 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.send_header("Content-Type", "text/plain")
                 self.end_headers()
                 self.wfile.write(b"ok")
+            elif path == "/api/state":
+                items = parse_roadmap(roadmap_path)
+                enriched, meta, _ = build_board_state(items, repo_root.name, roadmap_path, api_token=None)
+                meta.pop("api_token", None)
+                payload = json.dumps({"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")}, ensure_ascii=True).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(payload)
             elif path.startswith("/api/mockup/"):
                 rest = path.split("/api/mockup/", 1)[1].strip("/")
                 parts = rest.split("/", 1)

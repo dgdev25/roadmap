@@ -797,18 +797,23 @@
 </div>
 
 <script>
-const ITEMS = __ITEMS_JSON__;
-const ROADMAP_META = __META_JSON__;
+let ITEMS = __ITEMS_JSON__;
+let ROADMAP_META = __META_JSON__;
+let lastFingerprint = (ROADMAP_META && ROADMAP_META.fingerprint) || "";
 
-const EPIC_ORDER = [];
-const EPIC_MAP = new Map();
-for (const it of ITEMS) {
-  if (!EPIC_MAP.has(it.epic)) {
-    EPIC_MAP.set(it.epic, it.epicLabel);
-    EPIC_ORDER.push({ id: it.epic, label: it.epicLabel });
+let EPICS = [];
+function rebuildEpics() {
+  const order = [];
+  const seen = new Map();
+  for (const it of ITEMS) {
+    if (!seen.has(it.epic)) {
+      seen.set(it.epic, it.epicLabel);
+      order.push({ id: it.epic, label: it.epicLabel });
+    }
   }
+  EPICS = [{ id: "all", label: "All Epics" }, ...order];
 }
-const EPICS = [{ id: "all", label: "All Epics" }, ...EPIC_ORDER];
+rebuildEpics();
 
 const QUICK_FILTERS = [
   { id: "all",     label: "All" },
@@ -1920,7 +1925,34 @@ if (initialHash && ITEMS.some((i) => i.id.toLowerCase() === initialHash.toLowerC
 const savedY = Number(sessionStorage.getItem("roadmap_y") || "0");
 if (savedY) window.scrollTo(0, savedY);
 window.addEventListener("scroll", () => sessionStorage.setItem("roadmap_y", String(window.scrollY)));
-setInterval(() => { if (!paused && !activeId && !agentsOpen) location.reload(); }, 3000);
+async function pollBoardState() {
+  if (paused || activeId || agentsOpen) return;
+  const focused = document.activeElement;
+  if (focused && (focused.id === "search" || focused.id === "epic-select")) return;
+  if (location.protocol !== "http:" && location.protocol !== "https:") {
+    location.reload();
+    return;
+  }
+  try {
+    const res = await fetch("/api/state", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !Array.isArray(data.items) || !data.meta) return;
+    if (data.fingerprint && data.fingerprint === lastFingerprint) return;
+    lastFingerprint = data.fingerprint || "";
+    ITEMS = data.items;
+    ROADMAP_META = Object.assign({}, ROADMAP_META, data.meta, { api_token: ROADMAP_META.api_token });
+    rebuildEpics();
+    if (!EPICS.some((e) => e.id === activeEpic)) activeEpic = "all";
+    autoStart = Boolean(ROADMAP_META.auto_start);
+    document.getElementById("auto-start-btn").setAttribute("aria-checked", String(autoStart));
+    if (ROADMAP_META.roles) currentRoles = Object.assign({}, ROADMAP_META.roles);
+    if (typeof ROADMAP_META.worktrees === "boolean") currentWorktrees = ROADMAP_META.worktrees;
+    updateAgentsBtnLabel();
+    render();
+  } catch (_) {}
+}
+setInterval(pollBoardState, 3000);
 </script>
 </body>
 </html>
