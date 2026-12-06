@@ -1438,6 +1438,11 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         body = mp.read_bytes()
                         self.send_response(200)
                         self.send_header("Content-Type", "text/html; charset=utf-8")
+                        self.send_header(
+                            "Content-Security-Policy",
+                            "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;",
+                        )
+                        self.send_header("X-Content-Type-Options", "nosniff")
                         self.send_header("Cache-Control", "no-store")
                         self.end_headers()
                         self.wfile.write(body)
