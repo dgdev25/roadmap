@@ -2109,7 +2109,14 @@ if (initialHash && ITEMS.some((i) => i.id.toLowerCase() === initialHash.toLowerC
 }
 const savedY = Number(sessionStorage.getItem("roadmap_y") || "0");
 if (savedY) window.scrollTo(0, savedY);
-window.addEventListener("scroll", () => sessionStorage.setItem("roadmap_y", String(window.scrollY)));
+let scrollSaveTimer = null;
+window.addEventListener("scroll", () => {
+  if (scrollSaveTimer) return;
+  scrollSaveTimer = setTimeout(() => {
+    scrollSaveTimer = null;
+    sessionStorage.setItem("roadmap_y", String(window.scrollY));
+  }, 150);
+}, { passive: true });
 async function pollBoardState() {
   if (paused || activeId || agentsOpen) return;
   const focused = document.activeElement;
