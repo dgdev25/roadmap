@@ -450,30 +450,31 @@ def stop_server(roadmap_path: Path) -> tuple[bool, str]:
 
 
 def cancel_active_run(roadmap_path: Path, item_id: str | None = None) -> tuple[bool, str]:
-    act = active_run_info(roadmap_path)
+    act = active_run_info(roadmap_path, item_id=item_id)
     if not act:
         return False, "No active agent pipeline is running."
-    if item_id and act.get("id", "").upper() != item_id.upper():
-        return False, f"Active run is for {act.get('id')}, not {item_id}."
     pid = int(act.get("pid", 0))
     killed = _terminate_pid(pid, group=True)
     rdir = runs_dir_for(roadmap_path)
-    log_path = rdir / f"{act.get('id', 'run')}.log"
+    tid = str(act.get("id", "run"))
+    log_path = rdir / f"{tid}.log"
     if _is_safe_contained_path(log_path, rdir):
         try:
             with open(log_path, "ab") as lf:
                 lf.write(f"\n=== Pipeline cancelled by user (PID {pid}) ===\n".encode("utf-8"))
         except OSError:
             pass
-    ap = rdir / "active.json"
-    if ap.exists() and not ap.is_symlink():
-        try:
-            ap.unlink()
-        except OSError:
-            pass
+    for ap in (active_run_path_for(roadmap_path, tid), rdir / "active.json"):
+        if ap.exists() and not ap.is_symlink():
+            try:
+                cur = json.loads(ap.read_text(encoding="utf-8"))
+                if str(cur.get("id", "")).upper() == tid.upper():
+                    ap.unlink()
+            except Exception:
+                pass
     if act.get("id"):
-        record_run_status(roadmap_path, str(act["id"]), "cancelled", stage=act.get("stage"), message="Cancelled by user")
-    return killed, f"Cancelled active pipeline for {act.get('id')} (PID {pid})."
+        record_run_status(roadmap_path, tid, "cancelled", stage=act.get("stage"), message="Cancelled by user")
+    return killed, f"Cancelled active pipeline for {tid} (PID {pid})."
 
 
 def prune_orphan_worktrees(roadmap_path: Path, *, force: bool = False) -> list[str]:
@@ -965,18 +966,42 @@ def _pid_is_alive(pid: int) -> bool:
         return False
 
 
-def active_run_info(roadmap_path: Path) -> dict | None:
-    ap = runs_dir_for(roadmap_path) / "active.json"
-    if not ap.exists():
-        return None
-    try:
-        info = json.loads(ap.read_text(encoding="utf-8"))
-        pid = int(info.get("pid", 0))
-        if _pid_is_alive(pid):
-            return info
-    except Exception:
-        pass
-    return None
+def active_run_path_for(roadmap_path: Path, item_id: str) -> Path:
+    return runs_dir_for(roadmap_path) / f"{item_id}-active.json"
+
+
+def active_runs_info(roadmap_path: Path) -> list[dict]:
+    """Return all currently alive per-ticket runs (plus legacy active.json if present)."""
+    rdir = runs_dir_for(roadmap_path)
+    if not rdir.exists() or rdir.is_symlink():
+        return []
+    seen: set[str] = set()
+    runs: list[dict] = []
+    candidates = sorted(rdir.glob("*-active.json"))
+    legacy = rdir / "active.json"
+    if legacy.exists():
+        candidates.append(legacy)
+    for ap in candidates:
+        if not _is_safe_contained_path(ap, rdir):
+            continue
+        try:
+            info = json.loads(ap.read_text(encoding="utf-8"))
+            pid = int(info.get("pid", 0))
+            tid = str(info.get("id", "")).upper()
+            if tid and tid not in seen and _pid_is_alive(pid):
+                seen.add(tid)
+                runs.append(info)
+        except Exception:
+            continue
+    return runs
+
+
+def active_run_info(roadmap_path: Path, item_id: str | None = None) -> dict | None:
+    runs = active_runs_info(roadmap_path)
+    if item_id is not None:
+        target = item_id.upper()
+        return next((r for r in runs if str(r.get("id", "")).upper() == target), None)
+    return runs[0] if runs else None
 
 
 SUPPORTED_CLIS = ("claude", "codex", "agy", "grok")
@@ -1340,7 +1365,7 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
             "worktree": str(work_cwd) if wt_branch else None,
             "branch": wt_branch,
         }
-        ap = rdir / "active.json"
+        ap = active_run_path_for(roadmap_path, item.id)
         write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=rdir)
 
     _ensure_safe_target(log_path, rdir)
@@ -1432,14 +1457,14 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
                 record_run_status(roadmap_path, item.id, "completed", exit_code=0)
         return 0
     finally:
-        ap = rdir / "active.json"
-        if ap.exists() and not ap.is_symlink():
-            try:
-                cur = json.loads(ap.read_text(encoding="utf-8"))
-                if int(cur.get("pid", 0)) == os.getpid():
-                    ap.unlink()
-            except Exception:
-                pass
+        for ap in (active_run_path_for(roadmap_path, item.id), rdir / "active.json"):
+            if ap.exists() and not ap.is_symlink():
+                try:
+                    cur = json.loads(ap.read_text(encoding="utf-8"))
+                    if int(cur.get("pid", 0)) == os.getpid():
+                        ap.unlink()
+                except Exception:
+                    pass
 
 
 _SPAWN_LOCK = threading.Lock()
@@ -1448,13 +1473,14 @@ _SPAWN_LOCK = threading.Lock()
 def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem, *, append_log: bool = False) -> dict | None:
     """Spawn a detached pipeline runner (Planner -> Builder -> Tester) for `item`."""
     with _SPAWN_LOCK:
-        existing = active_run_info(roadmap_path)
-        if existing:
-            if existing.get("id", "").upper() == item.id.upper():
-                return existing
-            return None
-
+        running = active_runs_info(roadmap_path)
+        for ex in running:
+            if str(ex.get("id", "")).upper() == item.id.upper():
+                return ex
         cfg = load_config(roadmap_path)
+        max_parallel = max(1, int(cfg.get("max_parallel", 1) or 1)) if cfg.get("worktrees", True) else 1
+        if len(running) >= max_parallel:
+            return None
         roles = effective_roles(cfg)
         if roles["builder"] == "none" and not os.environ.get("ROADMAP_AGENT_CMD", "").strip():
             return None
@@ -1503,7 +1529,7 @@ def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem, *, append_log:
             "log": str(log_path),
             "roles": roles,
         }
-        ap = rdir / "active.json"
+        ap = active_run_path_for(roadmap_path, item.id)
         _ensure_safe_target(ap, rdir)
         # Only write initial stub if the child has not already written richer state or exited.
         already_written = False
@@ -1633,7 +1659,8 @@ def build_board_state(
     cfg = load_config(roadmap_path)
     installed = detect_installed_clis()
     roles = effective_roles(cfg, installed)
-    run_info = active_run_info(roadmap_path)
+    active_runs = active_runs_info(roadmap_path)
+    run_info = active_runs[0] if active_runs else None
     srv_url = None
     sp = server_state_path(roadmap_path)
     if sp.exists() and not sp.is_symlink():
@@ -1651,7 +1678,9 @@ def build_board_state(
         "roadmap_path": str(roadmap_path.resolve()),
         "auto_start": bool(cfg.get("auto_start", False)),
         "worktrees": bool(cfg.get("worktrees", True)),
+        "max_parallel": max(1, int(cfg.get("max_parallel", 1) or 1)),
         "active_run": run_info,
+        "active_runs": active_runs,
         "installed_clis": installed,
         "roles": roles,
         "server_url": srv_url,
@@ -1763,6 +1792,7 @@ def main() -> int:
     p_agents.add_argument("--tester", default=None, help="CLI for Tester stage (claude|codex|agy|none)")
     p_agents.add_argument("--worktrees", choices=["on", "off"], default=None, help="Isolate each ticket in its own git worktree (default: on)")
     p_agents.add_argument("--timeout", type=int, default=None, help="Per-stage timeout in seconds (0 disables, default: 1800)")
+    p_agents.add_argument("--max-parallel", type=int, default=None, help="Max concurrent ticket worktree pipelines (default: 1)")
     p_agents.add_argument("file", nargs="?", default="ROADMAP.md")
 
     p_run = sub.add_parser("_run-ticket", help=argparse.SUPPRESS)
@@ -1843,11 +1873,14 @@ def main() -> int:
             save_config(roadmap_path, {"worktrees": args.worktrees == "on"})
         if getattr(args, "timeout", None) is not None:
             save_config(roadmap_path, {"stage_timeout_sec": max(0, int(args.timeout))})
+        if getattr(args, "max_parallel", None) is not None:
+            save_config(roadmap_path, {"max_parallel": max(1, int(args.max_parallel))})
         saved_cfg = load_config(roadmap_path)
         wt_on = saved_cfg.get("worktrees", True)
         t_sec = int(saved_cfg.get("stage_timeout_sec", 1800) or 0)
+        mp = max(1, int(saved_cfg.get("max_parallel", 1) or 1))
         print(f"Detected CLIs: {', '.join(installed) if installed else '(none)'}")
-        print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}  timeout={t_sec}s")
+        print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}  timeout={t_sec}s  max_parallel={mp}")
     elif cmd == "_run-ticket":
         return run_ticket_pipeline(roadmap_path, args.id)
     elif cmd == "serve":
@@ -2084,7 +2117,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 last_status_key = None
                 idle_ticks = 0
                 while not stop_event.is_set():
-                    act = active_run_info(roadmap_path)
+                    act = active_run_info(roadmap_path, item_id=tid)
                     running_here = bool(act and act.get("id", "").upper() == tid.upper())
                     status_key = (running_here, act.get("stage") if running_here else None, act.get("agent") if running_here else None, act.get("pid") if running_here else None)
                     if status_key != last_status_key:

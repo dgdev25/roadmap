@@ -1103,6 +1103,15 @@ async function copyText(text, label) {
 
 const LINK_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`;
 
+function activeRunFor(id) {
+  if (!ROADMAP_META) return null;
+  if (Array.isArray(ROADMAP_META.active_runs)) {
+    const hit = ROADMAP_META.active_runs.find((r) => r && r.id === id);
+    if (hit) return hit;
+  }
+  return (ROADMAP_META.active_run && ROADMAP_META.active_run.id === id) ? ROADMAP_META.active_run : null;
+}
+
 function makeCard(it) {
   const card = document.createElement("div");
   card.setAttribute("role", "button");
@@ -1119,7 +1128,7 @@ function makeCard(it) {
     }
   };
 
-  const activeRun = ROADMAP_META && ROADMAP_META.active_run && ROADMAP_META.active_run.id === it.id ? ROADMAP_META.active_run : null;
+  const activeRun = activeRunFor(it.id);
   const activeStageLbl = activeRun
     ? (activeRun.stage ? `Stage ${activeRun.stage_index || 1}/${activeRun.stage_total || 1} · ${activeRun.stage}: ${activeRun.agent}` : `Agent: ${activeRun.agent} (running)`)
     : "";
@@ -1506,7 +1515,7 @@ function openModal(id, preferredTab) {
   const it = ITEMS[idx];
   activeId = id;
   const hasDone = it.status === "done" || Boolean(it.completed_summary);
-  const activeRunHere = ROADMAP_META && ROADMAP_META.active_run && ROADMAP_META.active_run.id === it.id ? ROADMAP_META.active_run : null;
+  const activeRunHere = activeRunFor(it.id);
   const isRunningHere = Boolean(activeRunHere);
   const hasAgentTab = it.status === "in_progress" || isRunningHere || hasDone;
   let modalTab = preferredTab || "overview";

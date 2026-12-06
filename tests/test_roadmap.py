@@ -176,6 +176,21 @@ class ParserAndSortTests(unittest.TestCase):
         self.assertEqual(statuses["TO-01"]["state"], "failed")
         self.assertEqual(statuses["TO-01"]["exit_code"], 124)
 
+    def test_parallel_active_runs_tracked_per_ticket(self) -> None:
+        rm = self.root / "ROADMAP.md"
+        rm.write_text("# Roadmap\n\n## Core\n- [~] P-01 First\n- [~] P-02 Second\n", encoding="utf-8")
+        rdir = roadmap.runs_dir_for(rm)
+        rdir.mkdir(parents=True, exist_ok=True)
+        for tid in ("P-01", "P-02"):
+            roadmap.write_text_atomic(
+                roadmap.active_run_path_for(rm, tid),
+                json.dumps({"id": tid, "pid": os.getpid(), "stage": "builder", "agent": "custom"}) + "\n",
+                allowed_root=rdir,
+            )
+        runs = roadmap.active_runs_info(rm)
+        self.assertEqual({r["id"] for r in runs}, {"P-01", "P-02"})
+        self.assertEqual(roadmap.active_run_info(rm, item_id="P-02")["id"], "P-02")
+
 
 class SecurityBoundaryTests(unittest.TestCase):
     def setUp(self) -> None:
