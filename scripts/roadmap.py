@@ -1363,6 +1363,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     board_path = repo_root / ".roadmap" / "board.html"
     session_token = secrets.token_urlsafe(32)
     allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
 
     def regenerate(*, include_token: bool = False) -> str:
         items = parse_roadmap(roadmap_path)
@@ -1377,6 +1378,16 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: object) -> None:
             return
+
+        def _validate_host(self) -> bool:
+            host = (self.headers.get("Host") or "").strip().lower()
+            if host not in allowed_hosts:
+                self.send_response(403)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": False, "error": "Forbidden Host header"}).encode("utf-8"))
+                return False
+            return True
 
         def _validate_post_request(self) -> bool:
             ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
@@ -1410,6 +1421,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             return True
 
         def do_GET(self) -> None:
+            if not self._validate_host():
+                return
             path = self.path.split("?")[0]
             if path == "/health":
                 self.send_response(200)
@@ -1522,6 +1535,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.end_headers()
 
         def do_POST(self) -> None:
+            if not self._validate_host():
+                return
             if not self._validate_post_request():
                 return
             if self.path == "/api/auto-start":
