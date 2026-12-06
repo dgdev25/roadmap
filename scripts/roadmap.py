@@ -406,6 +406,8 @@ def cancel_active_run(roadmap_path: Path, item_id: str | None = None) -> tuple[b
             ap.unlink()
         except OSError:
             pass
+    if act.get("id"):
+        record_run_status(roadmap_path, str(act["id"]), "cancelled", stage=act.get("stage"), message="Cancelled by user")
     return killed, f"Cancelled active pipeline for {act.get('id')} (PID {pid})."
 
 
@@ -802,6 +804,52 @@ def git_short_head(repo_root: Path) -> str | None:
 
 def runs_dir_for(roadmap_path: Path) -> Path:
     return roadmap_path.resolve().parent / ".roadmap" / "runs"
+
+
+def run_status_path_for(roadmap_path: Path, item_id: str) -> Path:
+    return runs_dir_for(roadmap_path) / f"{item_id}-status.json"
+
+
+def record_run_status(
+    roadmap_path: Path,
+    item_id: str,
+    state: str,
+    *,
+    stage: str | None = None,
+    exit_code: int | None = None,
+    message: str = "",
+) -> None:
+    rdir = runs_dir_for(roadmap_path)
+    sp = run_status_path_for(roadmap_path, item_id)
+    payload = {
+        "id": item_id,
+        "state": state,
+        "stage": stage,
+        "exit_code": exit_code,
+        "message": message,
+        "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    try:
+        write_text_atomic(sp, json.dumps(payload, indent=2) + "\n", allowed_root=rdir)
+    except Exception:
+        pass
+
+
+def load_run_statuses(roadmap_path: Path) -> dict[str, dict]:
+    rdir = runs_dir_for(roadmap_path)
+    out: dict[str, dict] = {}
+    if not rdir.exists() or rdir.is_symlink():
+        return out
+    for p in rdir.glob("*-status.json"):
+        if not _is_safe_contained_path(p, rdir):
+            continue
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(d, dict) and d.get("id"):
+                out[str(d["id"]).upper()] = d
+        except Exception:
+            continue
+    return out
 
 
 def _pid_is_alive(pid: int) -> bool:
@@ -1238,6 +1286,7 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
                 if stage_name == "tester" and _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id):
                     lf.write(f"\n=== Paused before Tester: awaiting human mockup approval for {item.id} ===\n".encode("utf-8"))
                     lf.flush()
+                    record_run_status(roadmap_path, item.id, "awaiting_approval", stage="builder", exit_code=0, message="Awaiting human mockup approval")
                     return 0
                 if stage_name == "planner" and plan_path.exists() and plan_path.stat().st_size > 0:
                     lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: Planner ({cli_name}) reused existing plan ===\n".encode("utf-8"))
@@ -1247,9 +1296,11 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
                 if not resolved:
                     lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({cli_name}) unavailable ===\n".encode("utf-8"))
                     lf.flush()
+                    record_run_status(roadmap_path, item.id, "failed", stage=stage_name, exit_code=1, message=f"CLI {cli_name} unavailable")
                     return 1
                 actual_cli, cmd = resolved
                 write_active(stage_name, actual_cli, idx)
+                record_run_status(roadmap_path, item.id, "running", stage=stage_name)
                 lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({actual_cli}) ===\n".encode("utf-8"))
                 lf.flush()
                 env = os.environ.copy()
@@ -1282,9 +1333,14 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
                 if rc != 0:
                     lf.write(f"\n=== Stage {stage_name.title()} failed (exit {rc}) — stopping pipeline ===\n".encode("utf-8"))
                     lf.flush()
+                    record_run_status(roadmap_path, item.id, "failed", stage=stage_name, exit_code=rc, message=f"{stage_name.title()} exited with code {rc}")
                     return rc
             lf.write(f"\n=== Pipeline completed for {item.id} ===\n".encode("utf-8"))
             lf.flush()
+            if _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id):
+                record_run_status(roadmap_path, item.id, "awaiting_approval", stage="builder", exit_code=0, message="Awaiting human mockup approval")
+            else:
+                record_run_status(roadmap_path, item.id, "completed", exit_code=0)
         return 0
     finally:
         ap = rdir / "active.json"
@@ -1468,6 +1524,7 @@ def build_board_state(
     api_token: str | None = None,
 ) -> tuple[list[dict], dict, str]:
     hist = load_history(roadmap_path)
+    run_statuses = load_run_statuses(roadmap_path)
     enriched = []
     for it in items:
         epic_id, epic_label = _epic_slug_and_label(it.section)
@@ -1481,6 +1538,7 @@ def build_board_state(
         row["completed_details"] = comp_bullets
         row["completed_sha"] = _extract_completed_sha(comp_sum)
         row["completed_at"] = hist.get(it.id.upper()) or _extract_completed_date(comp_sum)
+        row["run_status"] = run_statuses.get(it.id.upper())
         enriched.append(row)
 
     cfg = load_config(roadmap_path)

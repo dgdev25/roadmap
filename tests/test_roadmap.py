@@ -133,6 +133,14 @@ class ParserAndSortTests(unittest.TestCase):
         self.assertNotIn("Build ONLY a standalone HTML mockup", prompts_after["builder"])
         self.assertIn("Finish the ticket by running:", prompts_after["builder"])
 
+    def test_run_status_surfaces_failed_state_in_board_state(self) -> None:
+        rm = self.root / "ROADMAP.md"
+        rm.write_text("# Roadmap\n\n## Core\n- [~] APP-01 Failing run\n", encoding="utf-8")
+        roadmap.record_run_status(rm, "APP-01", "failed", stage="builder", exit_code=2, message="Builder failed")
+        enriched, _, _ = roadmap.build_board_state(roadmap.parse_roadmap(rm), "demo", rm)
+        self.assertEqual(enriched[0]["run_status"]["state"], "failed")
+        self.assertEqual(enriched[0]["run_status"]["exit_code"], 2)
+
 
 class SecurityBoundaryTests(unittest.TestCase):
     def setUp(self) -> None:

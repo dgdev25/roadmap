@@ -1122,13 +1122,20 @@ function makeCard(it) {
   const activeStageLbl = activeRun
     ? (activeRun.stage ? `Stage ${activeRun.stage_index || 1}/${activeRun.stage_total || 1} · ${activeRun.stage}: ${activeRun.agent}` : `Agent: ${activeRun.agent} (running)`)
     : "";
+  const rs = it.run_status || null;
   const depBadge = it.status === "done"
     ? `<span class="badge badge-green">Done</span>`
     : activeRun
       ? `<span class="badge badge-green">${esc(activeStageLbl)}</span>`
-      : it.waiting_on.length
-        ? `<span class="badge badge-amber">After ${esc(it.waiting_on.join(", "))}</span>`
-        : `<span class="badge badge-green">Ready</span>`;
+      : (it.status === "in_progress" && rs && rs.state === "failed")
+        ? `<span class="badge badge-red">Failed${rs.exit_code != null ? ` (exit ${esc(rs.exit_code)})` : ""}</span>`
+        : (it.status === "in_progress" && rs && rs.state === "awaiting_approval")
+          ? `<span class="badge badge-amber">Awaiting Approval</span>`
+          : (it.status === "in_progress" && rs && rs.state === "cancelled")
+            ? `<span class="badge badge-amber">Cancelled</span>`
+            : it.waiting_on.length
+              ? `<span class="badge badge-amber">After ${esc(it.waiting_on.join(", "))}</span>`
+              : `<span class="badge badge-green">Ready</span>`;
   const tagBadges = (it.tags || []).map((t) => `<span class="badge badge-brand">${esc(t)}</span>`).join("");
 
   card.innerHTML = `
