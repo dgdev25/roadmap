@@ -950,9 +950,22 @@ function syncViewBtns() {
   document.getElementById("view-lanes").classList.toggle("active", viewMode === "lanes");
   document.getElementById("view-map").classList.toggle("active", viewMode === "map");
 }
-document.getElementById("view-board").onclick = () => { viewMode = "board"; sessionStorage.setItem("roadmap_view", viewMode); syncViewBtns(); render(); };
-document.getElementById("view-lanes").onclick = () => { viewMode = "lanes"; sessionStorage.setItem("roadmap_view", viewMode); syncViewBtns(); render(); };
-document.getElementById("view-map").onclick = () => { viewMode = "map"; sessionStorage.setItem("roadmap_view", viewMode); syncViewBtns(); render(); };
+function setViewMode(nextMode) {
+  viewMode = nextMode;
+  sessionStorage.setItem("roadmap_view", viewMode);
+  try {
+    const u = new URL(location.href);
+    if (u.searchParams.has("view") || location.protocol === "http:" || location.protocol === "https:") {
+      u.searchParams.set("view", viewMode);
+      history.replaceState(null, "", u.pathname + u.search + u.hash);
+    }
+  } catch (_) {}
+  syncViewBtns();
+  render();
+}
+document.getElementById("view-board").onclick = () => setViewMode("board");
+document.getElementById("view-lanes").onclick = () => setViewMode("lanes");
+document.getElementById("view-map").onclick = () => setViewMode("map");
 syncViewBtns();
 
 function filteredItems() {
