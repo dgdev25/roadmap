@@ -391,7 +391,11 @@
     animation: inProgressPulse 2s ease-in-out infinite;
   }
   @media (prefers-reduced-motion: reduce) {
-    .card[data-status="in_progress"] { animation: none; }
+    .card[data-status="in_progress"],
+    .node[data-status="in_progress"],
+    .edge-active,
+    .pulse-dot,
+    .console-cursor { animation: none !important; }
   }
   .card[data-status="done"]        { border-left-color: var(--green); }
   .card[data-status="blocked"]     { border-left-color: var(--red); }
