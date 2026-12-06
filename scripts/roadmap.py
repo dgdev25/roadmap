@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import heapq
 import hmac
 import html
@@ -518,8 +519,16 @@ def record_completion_time(roadmap_path: Path, item_id: str) -> None:
     hp.write_text(json.dumps(hist, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def user_state_dir_for(roadmap_path: Path) -> Path:
+    """Return a user-local state directory outside the git working tree for security-sensitive config & approvals."""
+    base_env = os.environ.get("ROADMAP_STATE_DIR") or os.environ.get("XDG_STATE_HOME")
+    base = Path(base_env) if base_env else (Path.home() / ".local" / "state")
+    key = hashlib.sha256(str(roadmap_path.resolve()).encode("utf-8")).hexdigest()[:16]
+    return base / "roadmap" / key
+
+
 def config_path_for(roadmap_path: Path) -> Path:
-    return roadmap_path.resolve().parent / ".roadmap" / "config.json"
+    return user_state_dir_for(roadmap_path) / "config.json"
 
 
 def load_config(roadmap_path: Path) -> dict:
@@ -735,7 +744,11 @@ def command_for_cli(cli: str, prompt: str) -> tuple[str, list[str]] | None:
 
 
 def feedback_path_for(roadmap_path: Path, item_id: str) -> Path:
-    return runs_dir_for(roadmap_path) / f"{item_id}-feedback.md"
+    return user_state_dir_for(roadmap_path) / "runs" / f"{item_id}-feedback.md"
+
+
+def plan_path_for(roadmap_path: Path, item_id: str) -> Path:
+    return user_state_dir_for(roadmap_path) / "runs" / f"{item_id}-plan.md"
 
 
 def find_ticket_mockups(repo_root: Path, item_id: str) -> list[str]:
@@ -973,7 +986,8 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
     rdir = runs_dir_for(roadmap_path)
     rdir.mkdir(parents=True, exist_ok=True)
     log_path = rdir / f"{item.id}.log"
-    plan_path = rdir / f"{item.id}-plan.md"
+    plan_path = plan_path_for(roadmap_path, item.id)
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
     prompts = _stage_prompts(
         item,
         roadmap_path,
@@ -1128,7 +1142,8 @@ def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -
     tag = "APPROVED" if action == "approve" else "FEEDBACK"
     note = message.strip() or ("Approved — proceed with full implementation and verification." if action == "approve" else "Please address requested changes and re-run.")
     fb_path = feedback_path_for(roadmap_path, item.id)
-    _ensure_safe_target(fb_path, rdir)
+    fb_path.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_safe_target(fb_path, fb_path.parent)
     with open(fb_path, "a", encoding="utf-8") as fh:
         fh.write(f"- [{ts}] [{tag}] {note}\n")
     log_path = rdir / f"{item.id}.log"
