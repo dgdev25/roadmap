@@ -20,6 +20,29 @@ Whether you are starting a **greenfield** repo or adopting `/roadmap` in a **bro
 3. **Topologically Sorts into Dev Order (`#1..#N`)** — `scripts/roadmap.py` resolves the dependency graph so foundations always precede features that build on them, flags unmet prerequisites (`After APP-202`), and automatically identifies the next unblocked **Ready** ticket for **Auto-Start**.
 4. **Populates All Board Views Automatically** — Renders the **Columns**, **By Epic**, and **Dependency Map** views directly from `ROADMAP.md` with zero manual board maintenance.
 
+## Example Prompts (User Journey)
+
+Once installed, open your coding CLI (`claude`, `codex`, `agy`, or `grok`) inside any repository and invoke `/roadmap`:
+
+**1. Brownfield repo (adopt from existing docs & git history):**
+```text
+/roadmap Scan our README, docs/PRD.md, and git history to create ROADMAP.md with completed work marked done, remaining work organized into epics with [depends: ID] links, and open the live Kanban board.
+```
+
+**2. Greenfield project (plan from a rough idea):**
+```text
+/roadmap We're building a SaaS invoicing app (Next.js + Postgres + Stripe). Break the MVP into epics and stories in strict development order with explicit dependencies, tag UI screens [UI: HTML Mockup First], and launch the board.
+```
+
+**3. Add a new feature epic to an existing roadmap:**
+```text
+/roadmap Add an epic for a customer loyalty program with tiered reward points, checkout redemption, and automated email notifications—wire the dependencies to our existing auth and checkout stories and refresh the board.
+```
+
+**4. Hands-free execution with Auto-Start:**
+1. Click **Agents** in the board toolbar to assign **Planner** (`claude`), **Builder** (`codex`), and **Tester** (`agy`) with **Git Worktree Isolation** ON.
+2. Flip **Auto-Start** ON — the skill promotes the next unblocked ticket, creates `.roadmap/worktrees/<ID>`, streams live progress in the **Live Console** tab, pauses cleanly on `[UI: HTML Mockup First]` gates for your **Approve & Continue** click, and merges each verified ticket automatically.
+
 ## Previews & Mockups
 
 All previews below use sample `acme-app` data and render directly on GitHub as animated vector SVGs:
