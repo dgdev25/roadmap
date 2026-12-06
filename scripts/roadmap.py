@@ -1543,6 +1543,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     session_token = secrets.token_urlsafe(32)
     allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+    stop_event = threading.Event()
 
     last_written_fp: list[str | None] = [None]
 
@@ -1691,7 +1692,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         offset = size - 65536
                 last_status_key = None
                 idle_ticks = 0
-                while True:
+                while not stop_event.is_set():
                     act = active_run_info(roadmap_path)
                     running_here = bool(act and act.get("id", "").upper() == tid.upper())
                     status_key = (running_here, act.get("stage") if running_here else None, act.get("agent") if running_here else None, act.get("pid") if running_here else None)
@@ -1732,7 +1733,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     if idle_ticks % 20 == 0:
                         if not send_sse("ping", {"t": int(time.time())}):
                             break
-                    time.sleep(0.25)
+                    stop_event.wait(0.25)
             elif path in ("/", "/board.html"):
                 body = regenerate(include_token=True).encode("utf-8")
                 self.send_response(200)
@@ -1840,6 +1841,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.end_headers()
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.daemon_threads = True
     sp = server_state_path(roadmap_path)
     sp.parent.mkdir(parents=True, exist_ok=True)
     _ensure_safe_target(sp, sp.parent)
@@ -1853,6 +1855,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        stop_event.set()
         server.server_close()
         if sp.exists() and not sp.is_symlink():
             try:
