@@ -875,13 +875,21 @@ function showToast(msg) {
   el._t = setTimeout(() => { el.style.display = "none"; }, 4500);
 }
 
+function apiHeaders() {
+  const h = { "Content-Type": "application/json" };
+  if (ROADMAP_META && ROADMAP_META.api_token) {
+    h["X-Roadmap-Token"] = ROADMAP_META.api_token;
+  }
+  return h;
+}
+
 document.getElementById("auto-start-btn").onclick = async () => {
   const nextVal = !autoStart;
   if (location.protocol === "http:" || location.protocol === "https:") {
     try {
       const res = await fetch("/api/auto-start", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: apiHeaders(),
         body: JSON.stringify({ enabled: nextVal }),
       });
       if (res.ok) {
@@ -1445,7 +1453,7 @@ function openModal(id, preferredTab) {
       if (hitlSend) hitlSend.disabled = true;
       fetch(`/api/ticket/${encodeURIComponent(it.id)}/resume`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: apiHeaders(),
         body: JSON.stringify({ action, message }),
       })
         .then((r) => r.json())
@@ -1871,7 +1879,7 @@ document.getElementById("ag-save").onclick = () => {
   }
   fetch("/api/agents", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: apiHeaders(),
     body: JSON.stringify(nextPayload),
   })
     .then((r) => r.json())

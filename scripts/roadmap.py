@@ -13,11 +13,13 @@ from __future__ import annotations
 import argparse
 import datetime
 import heapq
+import hmac
 import html
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -1134,7 +1136,12 @@ def _extract_completed_date(summary: str) -> str:
     return m.group(1) if m else ""
 
 
-def render_board_html(items: list[RoadmapItem], project_name: str, roadmap_path: Path) -> str:
+def render_board_html(
+    items: list[RoadmapItem],
+    project_name: str,
+    roadmap_path: Path,
+    api_token: str | None = None,
+) -> str:
     hist = load_history(roadmap_path)
     enriched = []
     for it in items:
@@ -1177,6 +1184,7 @@ def render_board_html(items: list[RoadmapItem], project_name: str, roadmap_path:
             "installed_clis": installed,
             "roles": roles,
             "server_url": srv_url,
+            "api_token": api_token,
         },
         ensure_ascii=True,
     ).replace("</", "<\\/")
@@ -1353,18 +1361,53 @@ def open_uri(uri: str, local_path: Path | None = None) -> None:
 def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     repo_root = roadmap_path.resolve().parent
     board_path = repo_root / ".roadmap" / "board.html"
+    session_token = secrets.token_urlsafe(32)
+    allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
 
-    def regenerate() -> str:
+    def regenerate(*, include_token: bool = False) -> str:
         items = parse_roadmap(roadmap_path)
-        html_str = render_board_html(items, repo_root.name, roadmap_path)
-        write_board_atomic(board_path, html_str)
-        return html_str
+        static_html = render_board_html(items, repo_root.name, roadmap_path, api_token=None)
+        write_board_atomic(board_path, static_html)
+        if include_token:
+            return render_board_html(items, repo_root.name, roadmap_path, api_token=session_token)
+        return static_html
 
     regenerate()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: object) -> None:
             return
+
+        def _validate_post_request(self) -> bool:
+            ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if ctype != "application/json":
+                self.send_response(415)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": False, "error": "Content-Type must be application/json"}).encode("utf-8"))
+                return False
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin and origin not in allowed_origins:
+                self.send_response(403)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": False, "error": "Forbidden origin"}).encode("utf-8"))
+                return False
+            sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if sfs and sfs not in ("same-origin", "none"):
+                self.send_response(403)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": False, "error": "Forbidden cross-site request"}).encode("utf-8"))
+                return False
+            token = self.headers.get("X-Roadmap-Token") or ""
+            if not token or not hmac.compare_digest(token, session_token):
+                self.send_response(403)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": False, "error": "Missing or invalid session token"}).encode("utf-8"))
+                return False
+            return True
 
         def do_GET(self) -> None:
             path = self.path.split("?")[0]
@@ -1468,7 +1511,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                             break
                     time.sleep(0.25)
             elif path in ("/", "/board.html"):
-                body = regenerate().encode("utf-8")
+                body = regenerate(include_token=True).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
@@ -1479,13 +1522,25 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.end_headers()
 
         def do_POST(self) -> None:
+            if not self._validate_post_request():
+                return
             if self.path == "/api/auto-start":
-                length = int(self.headers.get("Content-Length", "0"))
-                raw = self.rfile.read(min(length, 4096))
                 try:
-                    enabled = bool(json.loads(raw).get("enabled", False))
+                    length = max(0, min(int(self.headers.get("Content-Length", "0")), 4096))
+                except ValueError:
+                    length = 0
+                raw = self.rfile.read(length)
+                try:
+                    payload = json.loads(raw)
+                    if not isinstance(payload, dict) or "enabled" not in payload:
+                        raise ValueError("expected JSON object with 'enabled'")
+                    enabled = bool(payload["enabled"])
                 except Exception:
-                    enabled = not load_config(roadmap_path).get("auto_start", False)
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"ok": False, "error": "Invalid JSON body; expected {\"enabled\": bool}"}).encode("utf-8"))
+                    return
                 save_config(roadmap_path, {"auto_start": enabled})
                 started, run_info = start_next_ready(roadmap_path, spawn=True) if enabled else (None, None)
                 regenerate()
