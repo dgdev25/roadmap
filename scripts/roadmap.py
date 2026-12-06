@@ -974,6 +974,20 @@ def resolve_ticket_mockup(repo_root: Path, item_id: str, filename: str) -> Path 
     return None
 
 
+def _requires_mockup_first(item: RoadmapItem) -> bool:
+    return any("mockup" in t.lower() for t in (item.tags or []))
+
+
+def _has_human_approval(roadmap_path: Path, item_id: str) -> bool:
+    fb_path = feedback_path_for(roadmap_path, item_id)
+    if not fb_path.exists() or fb_path.is_symlink():
+        return False
+    try:
+        return "[APPROVED]" in fb_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
 def _stage_prompts(
     item: RoadmapItem,
     roadmap_path: Path,
@@ -985,7 +999,7 @@ def _stage_prompts(
     details_txt = "\n".join(item.details) if item.details else "(see ROADMAP.md)"
     fb_path = feedback_path_for(roadmap_path, item.id)
     fb_block = ""
-    if fb_path.exists():
+    if fb_path.exists() and not fb_path.is_symlink():
         fb_txt = fb_path.read_text(encoding="utf-8", errors="replace").strip()
         if fb_txt:
             fb_block = (
@@ -993,6 +1007,7 @@ def _stage_prompts(
                 + fb_txt
                 + "\n\n"
             )
+    awaiting_mockup_approval = _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id)
     header = (
         f"Roadmap ticket {item.id}: {item.title}\n"
         f"Section: {item.section}\n"
@@ -1010,6 +1025,11 @@ def _stage_prompts(
         + "Role: PLANNER (Stage 1).\n"
         + f"1. Inspect the codebase and acceptance criteria for {item.id}.\n"
         + f"2. Write a concise, concrete implementation & verification plan to: {plan_path}\n"
+        + (
+            f"   Note: This ticket is tagged [UI: HTML Mockup First]. Plan a standalone HTML mockup at docs/mockups/{item.id.lower()}-mockup.html first for human review.\n"
+            if awaiting_mockup_approval
+            else ""
+        )
         + "3. Do NOT edit production code or mark the ticket done; the Builder stage runs next.\n"
     )
     builder_steps = (
@@ -1017,7 +1037,13 @@ def _stage_prompts(
         if has_planner
         else ""
     )
-    if has_tester:
+    if awaiting_mockup_approval:
+        builder_tail = (
+            f"2. This ticket is tagged [UI: HTML Mockup First] and has NOT been approved yet.\n"
+            f"   Build ONLY a standalone HTML mockup at docs/mockups/{item.id.lower()}-mockup.html (self-contained HTML/CSS, no external CDN).\n"
+            f"3. Do NOT implement production UI code and do NOT run roadmap.py finish yet — stop so the human can preview the mockup and click Approve & Continue.\n"
+        )
+    elif has_tester:
         builder_tail = (
             "2. Implement the ticket cleanly and make sure the project compiles and passes lints.\n"
             "3. Leave the working tree ready for the Tester stage (do NOT run roadmap.py finish yet).\n"
@@ -1209,6 +1235,10 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
                 lf.write(f"=== Worktree: {work_cwd} (branch {wt_branch}) ===\n".encode("utf-8"))
                 lf.flush()
             for idx, (stage_name, cli_name) in enumerate(stages):
+                if stage_name == "tester" and _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id):
+                    lf.write(f"\n=== Paused before Tester: awaiting human mockup approval for {item.id} ===\n".encode("utf-8"))
+                    lf.flush()
+                    return 0
                 if stage_name == "planner" and plan_path.exists() and plan_path.stat().st_size > 0:
                     lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: Planner ({cli_name}) reused existing plan ===\n".encode("utf-8"))
                     lf.flush()

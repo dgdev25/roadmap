@@ -117,6 +117,22 @@ class ParserAndSortTests(unittest.TestCase):
         self.assertEqual(by_id["APP-02"].waiting_on, [])
         self.assertEqual(by_id["APP-03"].status, "blocked")
 
+    def test_mockup_first_tag_gates_builder_prompt_until_approved(self) -> None:
+        rm = self.root / "ROADMAP.md"
+        rm.write_text("# Roadmap\n\n## UI\n- [ ] UI-01 Settings screen [UI: HTML Mockup First]\n", encoding="utf-8")
+        item = roadmap.parse_roadmap(rm)[0]
+        plan = roadmap.plan_path_for(rm, item.id)
+        prompts_before = roadmap._stage_prompts(item, rm, plan, has_planner=True, has_tester=False)
+        self.assertIn("Build ONLY a standalone HTML mockup", prompts_before["builder"])
+        self.assertNotIn("Finish the ticket by running:", prompts_before["builder"])
+
+        fb = roadmap.feedback_path_for(rm, item.id)
+        fb.parent.mkdir(parents=True, exist_ok=True)
+        fb.write_text("- [2026-12-06T00:00:00Z] [APPROVED] Looks great\n", encoding="utf-8")
+        prompts_after = roadmap._stage_prompts(item, rm, plan, has_planner=True, has_tester=False)
+        self.assertNotIn("Build ONLY a standalone HTML mockup", prompts_after["builder"])
+        self.assertIn("Finish the ticket by running:", prompts_after["builder"])
+
 
 class SecurityBoundaryTests(unittest.TestCase):
     def setUp(self) -> None:
