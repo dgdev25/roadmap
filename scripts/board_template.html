@@ -1441,7 +1441,7 @@ function openModal(id, preferredTab) {
   mHead.querySelector("#m-copy-link").onclick = () => copyText(ticketUrl(it.id), `Copied link: ${ticketUrl(it.id)}`);
   try { history.replaceState(null, "", "#" + encodeURIComponent(it.id)); } catch (_) {}
 
-  function attachLiveConsole(bodyEl) {
+  function attachLiveConsole(bodyEl, forceLive = false) {
     stopConsoleStream();
     const logBox = bodyEl.querySelector("#c-body");
     const footLeft = bodyEl.querySelector("#c-foot-left");
@@ -1459,7 +1459,7 @@ function openModal(id, preferredTab) {
     const hitlSend = bodyEl.querySelector("#c-hitl-send");
     const hitlHint = bodyEl.querySelector("#c-hitl-hint");
     if (!logBox) return;
-    let isLive = isRunningHere;
+    let isLive = Boolean(forceLive || isRunningHere);
 
     function syncHitlState(mockups) {
       if (hitlApprove) hitlApprove.disabled = isLive;
@@ -1492,16 +1492,18 @@ function openModal(id, preferredTab) {
       })
         .then((r) => r.json())
         .then((d) => {
+          if (activeId !== it.id || !document.body.contains(bodyEl)) return;
           if (d && d.ok) {
             if (hitlInput) hitlInput.value = "";
             showToast(`${action === "approve" ? "Approved" : "Feedback sent"} — resumed ${it.id} (${d.stage}: ${d.agent})`);
-            attachLiveConsole(bodyEl);
+            attachLiveConsole(bodyEl, true);
           } else {
             showToast((d && d.error) || "Could not resume ticket.");
             syncHitlState();
           }
         })
         .catch(() => {
+          if (activeId !== it.id || !document.body.contains(bodyEl)) return;
           showToast("Could not reach local board server to resume ticket.");
           syncHitlState();
         });
