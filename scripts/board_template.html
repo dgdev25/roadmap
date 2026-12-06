@@ -675,7 +675,7 @@
     <button type="button" class="clear-link" id="clear-filters" hidden>Reset</button>
   </div>
 </section>
-<div id="toast" style="display:none;position:fixed;bottom:18px;right:18px;z-index:400;background:var(--surface);border:1px solid var(--brand);color:var(--ink);padding:10px 14px;border-radius:var(--radius);box-shadow:var(--shadow-md);font-size:12.5px;max-width:420px;"></div>
+<div id="toast" role="status" aria-live="polite" aria-atomic="true" style="display:none;position:fixed;bottom:18px;right:18px;z-index:400;background:var(--surface);border:1px solid var(--brand);color:var(--ink);padding:10px 14px;border-radius:var(--radius);box-shadow:var(--shadow-md);font-size:12.5px;max-width:420px;"></div>
 
 <section class="kpi-strip">
   <div class="kpi">
@@ -707,7 +707,7 @@
 
 <main id="mount"></main>
 
-<div class="modal-backdrop" id="modal-backdrop" role="dialog" aria-modal="true">
+<div class="modal-backdrop" id="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="m-title">
   <div class="modal">
     <div class="modal-header">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;" id="m-head"></div>
@@ -1798,9 +1798,9 @@ function openModal(id, preferredTab) {
     const showTabs = hasDone || hasAgentTab;
     const tabsHtml = showTabs
       ? `<div class="modal-tabs" role="tablist">
-           <button type="button" class="modal-tab ${modalTab === "overview" ? "active" : ""}" data-mtab="overview">Overview</button>
-           ${hasAgentTab ? `<button type="button" class="modal-tab ${modalTab === "agent" ? "active" : ""}" data-mtab="agent">${isRunningHere ? '<span class="pulse-dot"></span>' : ""}Live Console</button>` : ""}
-           ${hasDone ? `<button type="button" class="modal-tab ${modalTab === "done" ? "active" : ""}" data-mtab="done"><span class="modal-tab-dot"></span>Done</button>` : ""}
+           <button type="button" role="tab" aria-selected="${modalTab === "overview"}" class="modal-tab ${modalTab === "overview" ? "active" : ""}" data-mtab="overview">Overview</button>
+           ${hasAgentTab ? `<button type="button" role="tab" aria-selected="${modalTab === "agent"}" class="modal-tab ${modalTab === "agent" ? "active" : ""}" data-mtab="agent">${isRunningHere ? '<span class="pulse-dot"></span>' : ""}Live Console</button>` : ""}
+           ${hasDone ? `<button type="button" role="tab" aria-selected="${modalTab === "done"}" class="modal-tab ${modalTab === "done" ? "active" : ""}" data-mtab="done"><span class="modal-tab-dot"></span>Done</button>` : ""}
          </div>`
       : "";
 
@@ -1872,7 +1872,7 @@ function openModal(id, preferredTab) {
 
     const bodyEl = document.getElementById("m-body");
     bodyEl.innerHTML = `
-      <div class="modal-title">${formatInline(it.title)}</div>
+      <div class="modal-title" id="m-title">${formatInline(it.title)}</div>
       <div class="modal-meta"><span><strong>Epic:</strong> ${esc(it.epicLabel)}</span><span><strong>Source:</strong> <code>ROADMAP.md:${it.line}</code></span></div>
       ${tabsHtml}
       ${paneHtml}
@@ -1893,13 +1893,24 @@ function openModal(id, preferredTab) {
   document.getElementById("m-next").disabled = idx === ITEMS.length - 1;
   document.getElementById("m-prev").onclick = () => idx > 0 && openModal(ITEMS[idx - 1].id);
   document.getElementById("m-next").onclick = () => idx < ITEMS.length - 1 && openModal(ITEMS[idx + 1].id);
-  document.getElementById("modal-backdrop").classList.add("open");
+  const backdrop = document.getElementById("modal-backdrop");
+  if (!backdrop.classList.contains("open")) {
+    lastModalTrigger = document.activeElement;
+  }
+  backdrop.classList.add("open");
+  document.getElementById("m-close").focus();
 }
+let lastModalTrigger = null;
+let lastAgentsTrigger = null;
 function closeModal() {
   stopConsoleStream();
   activeId = null;
   document.getElementById("modal-backdrop").classList.remove("open");
   try { history.replaceState(null, "", location.href.split("#")[0]); } catch (_) {}
+  if (lastModalTrigger && typeof lastModalTrigger.focus === "function" && document.body.contains(lastModalTrigger)) {
+    lastModalTrigger.focus();
+  }
+  lastModalTrigger = null;
 }
 document.getElementById("m-close").onclick = closeModal;
 document.getElementById("modal-backdrop").onclick = (e) => { if (e.target.id === "modal-backdrop") closeModal(); };
@@ -1991,12 +2002,18 @@ function openAgentsModal() {
   draftWorktrees = currentWorktrees;
   syncWorktreesSwitch();
   renderAgentsPreview();
+  lastAgentsTrigger = document.activeElement;
   document.getElementById("agents-backdrop").classList.add("open");
+  document.getElementById("ag-close").focus();
 }
 
 function closeAgentsModal() {
   agentsOpen = false;
   document.getElementById("agents-backdrop").classList.remove("open");
+  if (lastAgentsTrigger && typeof lastAgentsTrigger.focus === "function" && document.body.contains(lastAgentsTrigger)) {
+    lastAgentsTrigger.focus();
+  }
+  lastAgentsTrigger = null;
 }
 
 document.getElementById("agents-btn").onclick = openAgentsModal;
@@ -2042,6 +2059,23 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (agentsOpen) closeAgentsModal();
     else if (activeId) closeModal();
+    return;
+  }
+  if (e.key === "Tab" && (agentsOpen || activeId)) {
+    const dlg = document.getElementById(agentsOpen ? "agents-backdrop" : "modal-backdrop");
+    if (!dlg) return;
+    const focusables = [...dlg.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => el.offsetParent !== null);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
   }
 });
 
