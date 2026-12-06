@@ -1898,6 +1898,40 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 enriched, meta, _ = build_board_state(items, repo_root.name, roadmap_path, api_token=None)
                 meta.pop("api_token", None)
                 self._send_json(200, {"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")})
+            elif path.startswith("/api/ticket/") and path.endswith("/plan"):
+                tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/plan")].strip("/"))).name
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", tid):
+                    self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
+                    return
+                pp = plan_path_for(roadmap_path, tid)
+                txt = pp.read_text(encoding="utf-8", errors="replace")[:65536] if (_is_safe_contained_path(pp, pp.parent) and pp.exists()) else ""
+                self._send_json(200, {"ok": True, "id": tid, "exists": bool(txt), "plan": txt})
+            elif path.startswith("/api/ticket/") and path.endswith("/diff"):
+                tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/diff")].strip("/"))).name
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", tid):
+                    self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
+                    return
+                diff_txt = ""
+                source = "none"
+                if is_git_repo(repo_root):
+                    wt = worktree_path_for(repo_root, tid)
+                    if wt.exists() and not wt.is_symlink():
+                        source = f"worktree:{worktree_branch_for(tid)}"
+                        st = subprocess.run(["git", "-C", str(wt), "diff", "--stat", "HEAD"], capture_output=True, text=True, check=False)
+                        log_diff = subprocess.run(["git", "-C", str(repo_root), "diff", "--stat", f"HEAD...{worktree_branch_for(tid)}"], capture_output=True, text=True, check=False)
+                        parts = [p.strip() for p in (log_diff.stdout, st.stdout) if p and p.strip()]
+                        diff_txt = "\n\n".join(parts)[:32768]
+                    else:
+                        items = parse_roadmap(roadmap_path)
+                        match = next((i for i in items if i.id.upper() == tid.upper()), None)
+                        if match:
+                            comp_sum, _, _ = _extract_completed_block(match.details)
+                            sha = _extract_completed_sha(comp_sum)
+                            if sha and re.fullmatch(r"[0-9a-fA-F]{6,40}", sha):
+                                source = f"commit:{sha}"
+                                sh = subprocess.run(["git", "-C", str(repo_root), "show", "--stat", "--oneline", sha], capture_output=True, text=True, check=False)
+                                diff_txt = (sh.stdout or "").strip()[:32768]
+                self._send_json(200, {"ok": True, "id": tid, "source": source, "diff": diff_txt})
             elif path.startswith("/api/mockup/"):
                 rest = path.split("/api/mockup/", 1)[1].strip("/")
                 parts = rest.split("/", 1)

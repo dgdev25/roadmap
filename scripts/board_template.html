@@ -1827,11 +1827,13 @@ function openModal(id, preferredTab) {
       ? it.details.map((d) => `<li>${formatInline(d.replace(/^\s*-\s*/, ""))}</li>`).join("")
       : `<li style="color:var(--ink-muted);">No additional notes in ROADMAP.md.</li>`;
 
-    const showTabs = hasDone || hasAgentTab;
+    const hasPlanDiffTab = (location.protocol === "http:" || location.protocol === "https:");
+    const showTabs = hasDone || hasAgentTab || hasPlanDiffTab;
     const tabsHtml = showTabs
       ? `<div class="modal-tabs" role="tablist">
            <button type="button" role="tab" aria-selected="${modalTab === "overview"}" class="modal-tab ${modalTab === "overview" ? "active" : ""}" data-mtab="overview">Overview</button>
            ${hasAgentTab ? `<button type="button" role="tab" aria-selected="${modalTab === "agent"}" class="modal-tab ${modalTab === "agent" ? "active" : ""}" data-mtab="agent">${isRunningHere ? '<span class="pulse-dot"></span>' : ""}Live Console</button>` : ""}
+           ${hasPlanDiffTab ? `<button type="button" role="tab" aria-selected="${modalTab === "plan"}" class="modal-tab ${modalTab === "plan" ? "active" : ""}" data-mtab="plan">Plan &amp; Diff</button>` : ""}
            ${hasDone ? `<button type="button" role="tab" aria-selected="${modalTab === "done"}" class="modal-tab ${modalTab === "done" ? "active" : ""}" data-mtab="done"><span class="modal-tab-dot"></span>Done</button>` : ""}
          </div>`
       : "";
@@ -1876,6 +1878,13 @@ function openModal(id, preferredTab) {
           </div>
         </div>` : ""}
       `;
+    } else if (modalTab === "plan") {
+      paneHtml = `
+        <div class="section-lbl">Implementation Plan</div>
+        <pre id="m-plan-pre" style="margin:0;padding:12px;border-radius:var(--radius);background:var(--surface-2);border:1px solid var(--ink-border);font-family:var(--mono);font-size:12px;white-space:pre-wrap;max-height:220px;overflow:auto;">Loading plan...</pre>
+        <div class="section-lbl" style="margin-top:12px;">Worktree / Commit Diff</div>
+        <pre id="m-diff-pre" style="margin:0;padding:12px;border-radius:var(--radius);background:var(--surface-2);border:1px solid var(--ink-border);font-family:var(--mono);font-size:12px;white-space:pre-wrap;max-height:220px;overflow:auto;">Loading diff...</pre>
+      `;
     } else if (modalTab === "done") {
       const metaChips = [
         it.completed_at ? `<span class="badge badge-green">Completed: ${esc(it.completed_at)}</span>` : "",
@@ -1918,6 +1927,17 @@ function openModal(id, preferredTab) {
     });
     if (modalTab === "agent") {
       attachLiveConsole(bodyEl);
+    } else if (modalTab === "plan") {
+      const planPre = bodyEl.querySelector("#m-plan-pre");
+      const diffPre = bodyEl.querySelector("#m-diff-pre");
+      fetch(`/api/ticket/${encodeURIComponent(it.id)}/plan`, { cache: "no-store" })
+        .then((r) => r.json())
+        .then((d) => { if (planPre && activeId === it.id) planPre.textContent = (d && d.plan) ? d.plan : "No Planner output yet for this ticket."; })
+        .catch(() => { if (planPre) planPre.textContent = "Could not load plan."; });
+      fetch(`/api/ticket/${encodeURIComponent(it.id)}/diff`, { cache: "no-store" })
+        .then((r) => r.json())
+        .then((d) => { if (diffPre && activeId === it.id) diffPre.textContent = (d && d.diff) ? `[${d.source}]\n${d.diff}` : "No worktree or commit diff available yet."; })
+        .catch(() => { if (diffPre) diffPre.textContent = "Could not load diff."; });
     }
   }
 

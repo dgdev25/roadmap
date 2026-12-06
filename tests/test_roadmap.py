@@ -421,6 +421,17 @@ class HttpServerIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b"Spaced Mockup", body)
 
+        # GET /api/ticket/RM-01/plan and /diff return structured JSON
+        pp = roadmap.plan_path_for(self.rm, "RM-01")
+        pp.parent.mkdir(parents=True, exist_ok=True)
+        pp.write_text("# Plan\n1. Do work\n", encoding="utf-8")
+        status, _, pdata = self._req("GET", "/api/ticket/RM-01/plan")
+        self.assertEqual(status, 200)
+        self.assertIn("Do work", json.loads(pdata)["plan"])
+        status, _, ddata = self._req("GET", "/api/ticket/RM-01/diff")
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(ddata)["ok"])
+
 
 class InstallScriptTests(unittest.TestCase):
     def test_install_sh_syntax_and_inplace_guard(self) -> None:
