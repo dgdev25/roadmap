@@ -28,6 +28,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -1665,7 +1666,9 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 rest = path.split("/api/mockup/", 1)[1].strip("/")
                 parts = rest.split("/", 1)
                 if len(parts) == 2:
-                    mp = resolve_ticket_mockup(repo_root, parts[0], parts[1])
+                    item_seg = urllib.parse.unquote(parts[0])
+                    file_seg = urllib.parse.unquote(parts[1])
+                    mp = resolve_ticket_mockup(repo_root, item_seg, file_seg)
                     if mp:
                         body = mp.read_bytes()
                         self.send_response(200)
@@ -1682,7 +1685,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.send_response(404)
                 self.end_headers()
             elif path.startswith("/api/run-log/"):
-                tid = Path(path.split("/api/run-log/", 1)[1].strip()).name
+                tid = Path(urllib.parse.unquote(path.split("/api/run-log/", 1)[1].strip())).name
                 rdir = runs_dir_for(roadmap_path)
                 lp = rdir / f"{tid}.log"
                 txt = lp.read_text(encoding="utf-8", errors="replace")[-16000:] if (_is_safe_contained_path(lp, rdir) and lp.exists()) else ""
@@ -1693,7 +1696,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.end_headers()
                 self.wfile.write(payload)
             elif path.startswith("/api/run-stream/"):
-                tid = Path(path.split("/api/run-stream/", 1)[1].strip()).name
+                tid = Path(urllib.parse.unquote(path.split("/api/run-stream/", 1)[1].strip())).name
                 rdir = runs_dir_for(roadmap_path)
                 lp = rdir / f"{tid}.log"
                 if not _is_safe_contained_path(lp, rdir):
@@ -1782,7 +1785,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 return
             if not self._validate_post_request():
                 return
-            if self.path == "/api/auto-start":
+            path = self.path.split("?", 1)[0]
+            if path == "/api/auto-start":
                 try:
                     length = max(0, min(int(self.headers.get("Content-Length", "0")), 4096))
                 except ValueError:
@@ -1812,7 +1816,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(resp)
-            elif self.path == "/api/agents":
+            elif path == "/api/agents":
                 length = int(self.headers.get("Content-Length", "0"))
                 raw = self.rfile.read(min(length, 4096))
                 installed = detect_installed_clis()
@@ -1841,8 +1845,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(resp)
-            elif self.path.startswith("/api/ticket/") and self.path.endswith("/resume"):
-                tid = Path(self.path[len("/api/ticket/"):-len("/resume")].strip("/")).name
+            elif path.startswith("/api/ticket/") and path.endswith("/resume"):
+                tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/resume")].strip("/"))).name
                 length = int(self.headers.get("Content-Length", "0"))
                 raw = self.rfile.read(min(length, 16384))
                 try:

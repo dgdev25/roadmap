@@ -245,6 +245,7 @@ class HttpServerIntegrationTests(unittest.TestCase):
         mockups = self.root / "docs" / "mockups"
         mockups.mkdir(parents=True)
         (mockups / "rm-01.html").write_text("<h1>Mockup</h1>", encoding="utf-8")
+        (mockups / "rm-01 preview.html").write_text("<h1>Spaced Mockup</h1>", encoding="utf-8")
         self.port = _free_port()
         self.proc = subprocess.Popen(
             [sys.executable, str(SCRIPT_PATH), "serve", str(self.rm), "--port", str(self.port)],
@@ -351,11 +352,14 @@ class HttpServerIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(json.loads(data)["auto_start"])
 
-        # Mockup served with sandbox CSP and nosniff
+        # Mockup served with sandbox CSP and nosniff (including URL-encoded filenames)
         status, hdrs, _ = self._req("GET", "/api/mockup/RM-01/rm-01.html")
         self.assertEqual(status, 200)
         self.assertIn("sandbox", hdrs.get("content-security-policy", ""))
         self.assertEqual(hdrs.get("x-content-type-options"), "nosniff")
+        status, _, body = self._req("GET", "/api/mockup/RM-01/rm-01%20preview.html")
+        self.assertEqual(status, 200)
+        self.assertIn(b"Spaced Mockup", body)
 
 
 class InstallScriptTests(unittest.TestCase):
