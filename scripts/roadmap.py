@@ -568,29 +568,44 @@ def ensure_ticket_worktree(repo_root: Path, item_id: str) -> tuple[Path, str] | 
     return wt, branch
 
 
-def merge_and_cleanup_worktree(repo_root: Path, item_id: str) -> bool:
+def merge_and_cleanup_worktree(repo_root: Path, item_id: str) -> tuple[bool, str]:
     if not is_git_repo(repo_root):
-        return False
+        return True, ""
     wt = worktree_path_for(repo_root, item_id)
     branch = worktree_branch_for(item_id)
     if not wt.exists():
-        return False
+        return True, ""
+    status_res = subprocess.run(
+        ["git", "-C", str(wt), "status", "--porcelain"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    dirty_lines = [
+        ln for ln in (status_res.stdout or "").splitlines()
+        if ln.strip() and not ln[3:].strip().startswith(".roadmap/")
+    ]
+    if dirty_lines:
+        return False, f"Worktree {wt} has uncommitted changes ({len(dirty_lines)} path(s)); commit or stash them before finishing."
     merge_res = subprocess.run(
         ["git", "-C", str(repo_root), "merge", "--no-edit", branch],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
         check=False,
     )
     if merge_res.returncode != 0:
+        err_msg = (merge_res.stderr or merge_res.stdout or "merge conflict").strip()
         subprocess.run(
             ["git", "-C", str(repo_root), "merge", "--abort"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
         )
-        return False
+        return False, f"Failed to merge branch '{branch}': {err_msg}"
     subprocess.run(
-        ["git", "-C", str(repo_root), "worktree", "remove", "--force", str(wt)],
+        ["git", "-C", str(repo_root), "worktree", "remove", str(wt)],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -601,7 +616,7 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str) -> bool:
         stderr=subprocess.DEVNULL,
         check=False,
     )
-    return True
+    return True, ""
 
 
 def git_short_head(repo_root: Path) -> str | None:
@@ -1116,7 +1131,9 @@ def finish_active(
     if not active:
         return None, None
     repo_root = roadmap_path.resolve().parent
-    merge_and_cleanup_worktree(repo_root, active.id)
+    merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, active.id)
+    if not merged_ok:
+        raise RuntimeError(merge_err)
     resolved_sha = sha or git_short_head(repo_root)
     set_item_status(roadmap_path, active.id, "done", resolved_sha, summary, done_details)
     ap = runs_dir_for(roadmap_path) / "active.json"
@@ -1282,7 +1299,11 @@ def main() -> int:
         elif run_info:
             print(f"Spawned {run_info['agent']} (PID {run_info['pid']}) for {started.id}")
     elif cmd == "finish":
-        done_item, nxt = finish_active(roadmap_path, args.summary, args.sha, getattr(args, "detail", []))
+        try:
+            done_item, nxt = finish_active(roadmap_path, args.summary, args.sha, getattr(args, "detail", []))
+        except RuntimeError as exc:
+            print(f"Cannot finish ticket: {exc}", file=sys.stderr)
+            return 1
         if not done_item:
             print("No ticket is currently in_progress.", file=sys.stderr)
             return 2
