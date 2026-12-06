@@ -743,10 +743,11 @@ def load_config(roadmap_path: Path) -> dict:
                 out = dict(data)
                 out["auto_start"] = bool(out.get("auto_start", False))
                 out["worktrees"] = bool(out.get("worktrees", True))
+                out["plan_approval"] = bool(out.get("plan_approval", False))
                 return out
         except Exception:
             pass
-    return {"auto_start": False, "worktrees": True}
+    return {"auto_start": False, "worktrees": True, "plan_approval": False}
 
 
 def save_config(roadmap_path: Path, updates: dict) -> dict:
@@ -755,6 +756,7 @@ def save_config(roadmap_path: Path, updates: dict) -> dict:
     merged.update(updates)
     merged["auto_start"] = bool(merged.get("auto_start", False))
     merged["worktrees"] = bool(merged.get("worktrees", True))
+    merged["plan_approval"] = bool(merged.get("plan_approval", False))
     write_text_atomic(cp, json.dumps(merged, indent=2) + "\n", allowed_root=cp.parent)
     return merged
 
@@ -1128,6 +1130,16 @@ def _has_human_approval(roadmap_path: Path, item_id: str) -> bool:
         return False
 
 
+def _has_plan_approval(roadmap_path: Path, item_id: str) -> bool:
+    fb_path = feedback_path_for(roadmap_path, item_id)
+    if not fb_path.exists() or fb_path.is_symlink():
+        return False
+    try:
+        return "[PLAN APPROVED]" in fb_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
 def _stage_prompts(
     item: RoadmapItem,
     roadmap_path: Path,
@@ -1375,6 +1387,11 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
                 lf.write(f"=== Worktree: {work_cwd} (branch {wt_branch}) ===\n".encode("utf-8"))
                 lf.flush()
             for idx, (stage_name, cli_name) in enumerate(stages):
+                if stage_name == "builder" and cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
+                    lf.write(f"\n=== Paused before Builder: awaiting human plan approval for {item.id} ===\n".encode("utf-8"))
+                    lf.flush()
+                    record_run_status(roadmap_path, item.id, "awaiting_approval", stage="planner", exit_code=0, message="Awaiting human plan approval")
+                    return 0
                 if stage_name == "tester" and _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id):
                     lf.write(f"\n=== Paused before Tester: awaiting human mockup approval for {item.id} ===\n".encode("utf-8"))
                     lf.flush()
@@ -1451,7 +1468,9 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
                     return rc
             lf.write(f"\n=== Pipeline completed for {item.id} ===\n".encode("utf-8"))
             lf.flush()
-            if _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id):
+            if cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
+                record_run_status(roadmap_path, item.id, "awaiting_approval", stage="planner", exit_code=0, message="Awaiting human plan approval")
+            elif _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id):
                 record_run_status(roadmap_path, item.id, "awaiting_approval", stage="builder", exit_code=0, message="Awaiting human mockup approval")
             else:
                 record_run_status(roadmap_path, item.id, "completed", exit_code=0)
@@ -1556,8 +1575,30 @@ def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -
     rdir = runs_dir_for(roadmap_path)
     rdir.mkdir(parents=True, exist_ok=True)
     ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    tag = "APPROVED" if action == "approve" else "FEEDBACK"
-    note = message.strip() or ("Approved — proceed with full implementation and verification." if action == "approve" else "Please address requested changes and re-run.")
+    statuses = load_run_statuses(roadmap_path)
+    cur_rs = statuses.get(item.id) or {}
+    awaiting_plan = (
+        cur_rs.get("state") == "awaiting_approval"
+        and cur_rs.get("stage") == "planner"
+    )
+    if awaiting_plan:
+        tag = "PLAN APPROVED" if action == "approve" else "PLAN FEEDBACK"
+        note = message.strip() or (
+            "Plan approved — proceed to Builder stage."
+            if action == "approve"
+            else "Please revise the implementation plan based on the feedback above."
+        )
+        if action != "approve":
+            # Remove stale plan so Planner re-runs and revises it with feedback
+            pp = plan_path_for(roadmap_path, item.id)
+            if pp.exists() and not pp.is_symlink():
+                try:
+                    pp.unlink()
+                except OSError:
+                    pass
+    else:
+        tag = "APPROVED" if action == "approve" else "FEEDBACK"
+        note = message.strip() or ("Approved — proceed with full implementation and verification." if action == "approve" else "Please address requested changes and re-run.")
     fb_path = feedback_path_for(roadmap_path, item.id)
     fb_path.parent.mkdir(parents=True, exist_ok=True)
     _ensure_safe_target(fb_path, fb_path.parent)
@@ -1678,6 +1719,7 @@ def build_board_state(
         "roadmap_path": str(roadmap_path.resolve()),
         "auto_start": bool(cfg.get("auto_start", False)),
         "worktrees": bool(cfg.get("worktrees", True)),
+        "plan_approval": bool(cfg.get("plan_approval", False)),
         "max_parallel": max(1, int(cfg.get("max_parallel", 1) or 1)),
         "active_run": run_info,
         "active_runs": active_runs,
@@ -1692,6 +1734,7 @@ def build_board_state(
             "items": enriched,
             "auto_start": meta["auto_start"],
             "worktrees": meta["worktrees"],
+            "plan_approval": meta["plan_approval"],
             "active_run": meta["active_run"],
             "roles": meta["roles"],
             "installed_clis": meta["installed_clis"],
@@ -1791,6 +1834,7 @@ def main() -> int:
     p_agents.add_argument("--builder", default=None, help="CLI for Builder stage (claude|codex|agy)")
     p_agents.add_argument("--tester", default=None, help="CLI for Tester stage (claude|codex|agy|none)")
     p_agents.add_argument("--worktrees", choices=["on", "off"], default=None, help="Isolate each ticket in its own git worktree (default: on)")
+    p_agents.add_argument("--plan-approval", dest="plan_approval", choices=["on", "off"], default=None, help="Require human approval of the Planner output before Builder starts (default: off)")
     p_agents.add_argument("--timeout", type=int, default=None, help="Per-stage timeout in seconds (0 disables, default: 1800)")
     p_agents.add_argument("--max-parallel", type=int, default=None, help="Max concurrent ticket worktree pipelines (default: 1)")
     p_agents.add_argument("file", nargs="?", default="ROADMAP.md")
@@ -1871,16 +1915,19 @@ def main() -> int:
             save_config(roadmap_path, {"roles": roles})
         if getattr(args, "worktrees", None) is not None:
             save_config(roadmap_path, {"worktrees": args.worktrees == "on"})
+        if getattr(args, "plan_approval", None) is not None:
+            save_config(roadmap_path, {"plan_approval": args.plan_approval == "on"})
         if getattr(args, "timeout", None) is not None:
             save_config(roadmap_path, {"stage_timeout_sec": max(0, int(args.timeout))})
         if getattr(args, "max_parallel", None) is not None:
             save_config(roadmap_path, {"max_parallel": max(1, int(args.max_parallel))})
         saved_cfg = load_config(roadmap_path)
         wt_on = saved_cfg.get("worktrees", True)
+        pa_on = saved_cfg.get("plan_approval", False)
         t_sec = int(saved_cfg.get("stage_timeout_sec", 1800) or 0)
         mp = max(1, int(saved_cfg.get("max_parallel", 1) or 1))
         print(f"Detected CLIs: {', '.join(installed) if installed else '(none)'}")
-        print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}  timeout={t_sec}s  max_parallel={mp}")
+        print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}  plan_approval={'on' if pa_on else 'off'}  timeout={t_sec}s  max_parallel={mp}")
     elif cmd == "_run-ticket":
         return run_ticket_pipeline(roadmap_path, args.id)
     elif cmd == "serve":
@@ -2204,11 +2251,14 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 updates: dict[str, object] = {"roles": roles}
                 if "worktrees" in incoming:
                     updates["worktrees"] = bool(incoming.get("worktrees"))
+                if "plan_approval" in incoming:
+                    updates["plan_approval"] = bool(incoming.get("plan_approval"))
                 saved = save_config(roadmap_path, updates)
                 regenerate()
                 self._send_json(200, {
                     "roles": roles,
                     "worktrees": bool(saved.get("worktrees", True)),
+                    "plan_approval": bool(saved.get("plan_approval", False)),
                     "installed_clis": installed,
                 })
             elif path.startswith("/api/ticket/") and path.endswith("/resume"):

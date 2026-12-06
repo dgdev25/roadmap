@@ -502,5 +502,75 @@ class InstallScriptTests(unittest.TestCase):
             self.assertTrue((cloned / "SKILL.md").exists())
 
 
+from unittest import mock
+
+
+class PlanApprovalGateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.old_state = os.environ.get("ROADMAP_STATE_DIR")
+        os.environ["ROADMAP_STATE_DIR"] = str(self.root / "_state")
+        self.rm = self.root / "ROADMAP.md"
+        self.rm.write_text("# Roadmap\n\n## Core\n- [~] PL-01 Add feature\n", encoding="utf-8")
+
+    def tearDown(self) -> None:
+        if self.old_state is None:
+            os.environ.pop("ROADMAP_STATE_DIR", None)
+        else:
+            os.environ["ROADMAP_STATE_DIR"] = self.old_state
+        self.tmp.cleanup()
+
+    def test_plan_approval_gate_pauses_before_builder_and_resumes_after_approval(self) -> None:
+        roadmap.save_config(
+            self.rm,
+            {
+                "worktrees": False,
+                "plan_approval": True,
+                "roles": {"planner": "claude", "builder": "codex", "tester": "none"},
+            },
+        )
+        stages_run: list[str] = []
+
+        def fake_cmd(cli: str, prompt: str):
+            stage = "planner" if "Role: PLANNER" in prompt else "builder"
+            stages_run.append(stage)
+            if stage == "planner":
+                pp = roadmap.plan_path_for(self.rm, "PL-01")
+                pp.parent.mkdir(parents=True, exist_ok=True)
+                pp.write_text("# Plan\n- Step 1\n", encoding="utf-8")
+            return (cli, [sys.executable, "-c", "print('ok')"])
+
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            rc = roadmap.run_ticket_pipeline(self.rm, "PL-01")
+        self.assertEqual(rc, 0)
+        self.assertEqual(stages_run, ["planner"])
+        rs = roadmap.load_run_statuses(self.rm).get("PL-01", {})
+        self.assertEqual(rs.get("state"), "awaiting_approval")
+        self.assertEqual(rs.get("stage"), "planner")
+
+        # Feedback clears stale plan so Planner can revise
+        with mock.patch.object(roadmap, "spawn_agent_for_ticket", return_value={"stage": "planner", "agent": "claude"}):
+            roadmap.resume_ticket(self.rm, "PL-01", "feedback", "Add migration step")
+        self.assertFalse(roadmap.plan_path_for(self.rm, "PL-01").exists())
+        self.assertIn("[PLAN FEEDBACK]", roadmap.feedback_path_for(self.rm, "PL-01").read_text(encoding="utf-8"))
+
+        # Re-run Planner -> pauses again, then Approve -> Builder runs
+        stages_run.clear()
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            self.assertEqual(roadmap.run_ticket_pipeline(self.rm, "PL-01"), 0)
+        self.assertEqual(stages_run, ["planner"])
+
+        with mock.patch.object(roadmap, "spawn_agent_for_ticket", return_value={"stage": "builder", "agent": "codex"}):
+            roadmap.resume_ticket(self.rm, "PL-01", "approve", "Looks good")
+        self.assertTrue(roadmap._has_plan_approval(self.rm, "PL-01"))
+
+        stages_run.clear()
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            self.assertEqual(roadmap.run_ticket_pipeline(self.rm, "PL-01"), 0)
+        self.assertEqual(stages_run, ["builder"])
+        self.assertEqual(roadmap.load_run_statuses(self.rm).get("PL-01", {}).get("state"), "completed")
+
+
 if __name__ == "__main__":
     unittest.main()
