@@ -979,7 +979,7 @@ def active_run_info(roadmap_path: Path) -> dict | None:
     return None
 
 
-SUPPORTED_CLIS = ("claude", "codex", "agy")
+SUPPORTED_CLIS = ("claude", "codex", "agy", "grok")
 
 
 def detect_installed_clis() -> list[str]:
@@ -1042,6 +1042,8 @@ def command_for_cli(cli: str, prompt: str) -> tuple[str, list[str]] | None:
         return "codex", [exe, "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", prompt]
     if name == "agy":
         return "agy", [exe, "-p", prompt, "--dangerously-skip-permissions", "--output-format", "stream-json"]
+    if name == "grok":
+        return "grok", [exe, "-p", prompt]
     return None
 
 
@@ -1383,18 +1385,40 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
                     bufsize=1,
                 )
                 assert proc.stdout is not None
-                delta_buf: list[str] = []
-                for raw_line in proc.stdout:
-                    decoded = raw_line.decode("utf-8", errors="replace")
-                    for formatted in _format_stream_line(actual_cli, decoded, delta_buf):
-                        lf.write((formatted + "\n").encode("utf-8"))
-                        lf.flush()
-                if delta_buf:
-                    rem = "".join(delta_buf).strip()
-                    if rem:
-                        lf.write((rem + "\n").encode("utf-8"))
-                        lf.flush()
-                rc = proc.wait()
+                timed_out = threading.Event()
+                stage_timeout = int(cfg.get("stage_timeout_sec", 1800) or 0)
+                timer: threading.Timer | None = None
+                if stage_timeout > 0:
+                    def _on_timeout(p: subprocess.Popen = proc) -> None:
+                        timed_out.set()
+                        try:
+                            p.terminate()
+                        except OSError:
+                            pass
+                    timer = threading.Timer(stage_timeout, _on_timeout)
+                    timer.daemon = True
+                    timer.start()
+                try:
+                    delta_buf: list[str] = []
+                    for raw_line in proc.stdout:
+                        decoded = raw_line.decode("utf-8", errors="replace")
+                        for formatted in _format_stream_line(actual_cli, decoded, delta_buf):
+                            lf.write((formatted + "\n").encode("utf-8"))
+                            lf.flush()
+                    if delta_buf:
+                        rem = "".join(delta_buf).strip()
+                        if rem:
+                            lf.write((rem + "\n").encode("utf-8"))
+                            lf.flush()
+                    rc = proc.wait()
+                finally:
+                    if timer is not None:
+                        timer.cancel()
+                if timed_out.is_set():
+                    lf.write(f"\n=== Stage {stage_name.title()} timed out after {stage_timeout}s — stopping pipeline ===\n".encode("utf-8"))
+                    lf.flush()
+                    record_run_status(roadmap_path, item.id, "failed", stage=stage_name, exit_code=124, message=f"{stage_name.title()} timed out after {stage_timeout}s")
+                    return 124
                 if rc != 0:
                     lf.write(f"\n=== Stage {stage_name.title()} failed (exit {rc}) — stopping pipeline ===\n".encode("utf-8"))
                     lf.flush()
@@ -1738,6 +1762,7 @@ def main() -> int:
     p_agents.add_argument("--builder", default=None, help="CLI for Builder stage (claude|codex|agy)")
     p_agents.add_argument("--tester", default=None, help="CLI for Tester stage (claude|codex|agy|none)")
     p_agents.add_argument("--worktrees", choices=["on", "off"], default=None, help="Isolate each ticket in its own git worktree (default: on)")
+    p_agents.add_argument("--timeout", type=int, default=None, help="Per-stage timeout in seconds (0 disables, default: 1800)")
     p_agents.add_argument("file", nargs="?", default="ROADMAP.md")
 
     p_run = sub.add_parser("_run-ticket", help=argparse.SUPPRESS)
@@ -1816,9 +1841,13 @@ def main() -> int:
             save_config(roadmap_path, {"roles": roles})
         if getattr(args, "worktrees", None) is not None:
             save_config(roadmap_path, {"worktrees": args.worktrees == "on"})
-        wt_on = load_config(roadmap_path).get("worktrees", True)
+        if getattr(args, "timeout", None) is not None:
+            save_config(roadmap_path, {"stage_timeout_sec": max(0, int(args.timeout))})
+        saved_cfg = load_config(roadmap_path)
+        wt_on = saved_cfg.get("worktrees", True)
+        t_sec = int(saved_cfg.get("stage_timeout_sec", 1800) or 0)
         print(f"Detected CLIs: {', '.join(installed) if installed else '(none)'}")
-        print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}")
+        print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}  timeout={t_sec}s")
     elif cmd == "_run-ticket":
         return run_ticket_pipeline(roadmap_path, args.id)
     elif cmd == "serve":

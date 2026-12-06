@@ -157,6 +157,25 @@ class ParserAndSortTests(unittest.TestCase):
         self.assertEqual(set(info["cycles"]), {"CY-01", "CY-02"})
         self.assertEqual(info["missing_deps"], [{"id": "CP-03", "missing": ["GHOST-99"]}])
 
+    def test_grok_cli_supported_and_stage_timeout_enforced(self) -> None:
+        self.assertIn("grok", roadmap.SUPPORTED_CLIS)
+        rm = self.root / "ROADMAP.md"
+        rm.write_text("# Roadmap\n\n## Core\n- [~] TO-01 Slow job\n", encoding="utf-8")
+        roadmap.save_config(rm, {"stage_timeout_sec": 1, "worktrees": False, "roles": {"planner": "none", "builder": "custom", "tester": "none"}})
+        old_cmd = os.environ.get("ROADMAP_AGENT_CMD")
+        os.environ["ROADMAP_AGENT_CMD"] = f"{sys.executable} -c 'import time; time.sleep(5)'"
+        try:
+            rc = roadmap.run_ticket_pipeline(rm, "TO-01")
+        finally:
+            if old_cmd is None:
+                os.environ.pop("ROADMAP_AGENT_CMD", None)
+            else:
+                os.environ["ROADMAP_AGENT_CMD"] = old_cmd
+        self.assertEqual(rc, 124)
+        statuses = roadmap.load_run_statuses(rm)
+        self.assertEqual(statuses["TO-01"]["state"], "failed")
+        self.assertEqual(statuses["TO-01"]["exit_code"], 124)
+
 
 class SecurityBoundaryTests(unittest.TestCase):
     def setUp(self) -> None:

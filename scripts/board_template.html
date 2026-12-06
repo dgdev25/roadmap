@@ -2087,7 +2087,7 @@ function syncWorktreesSwitch() {
 
 function openAgentsModal() {
   agentsOpen = true;
-  const allKnown = ["claude", "codex", "agy"];
+  const allKnown = ["claude", "codex", "agy", "grok"];
   document.getElementById("ag-cli-chips").innerHTML = allKnown.map((c) => {
     const ok = INSTALLED_CLIS.includes(c);
     return `<span class="cli-chip ${ok ? "" : "missing"}"><span class="dot"></span>${esc(c)}${ok ? "" : " (not found)"}</span>`;
