@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 620" width="980" height="620" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <!-- Backdrop -->
+  <rect width="980" height="620" rx="12" fill="#080D16"/>
+
+  <!-- Modal -->
+  <rect x="30" y="20" width="920" height="580" rx="12" fill="#111927" stroke="#1E2D42" stroke-width="1.2"/>
+
+  <!-- Modal Header -->
+  <rect x="52" y="38" width="32" height="22" rx="11" fill="#0B121C" stroke="#1E2D42"/>
+  <text x="68" y="53" text-anchor="middle" fill="#8BA3BD" font-family="ui-monospace, monospace" font-size="11" font-weight="700">#4</text>
+  <text x="96" y="54" fill="#00A3E0" font-family="ui-monospace, monospace" font-size="13" font-weight="700">APP-202</text>
+  <rect x="166" y="38" width="84" height="22" rx="11" fill="rgba(0,163,224,0.16)"/>
+  <text x="208" y="53" text-anchor="middle" fill="#00A3E0" font-size="11" font-weight="700">In Progress</text>
+  <rect x="868" y="36" width="60" height="28" rx="6" fill="#0B121C" stroke="#1E2D42"/>
+  <text x="898" y="54" text-anchor="middle" fill="#E8F0F8" font-size="12" font-weight="600">Close</text>
+  <line x1="30" y1="74" x2="950" y2="74" stroke="#1E2D42"/>
+
+  <!-- Title & Tabs -->
+  <text x="52" y="102" fill="#E8F0F8" font-size="17" font-weight="700">Stripe Subscriptions &amp; Webhook Sync</text>
+  <text x="52" y="121" fill="#8BA3BD" font-size="12">Epic: EPIC 2: Billing &amp; Team Collaboration   ·   Source: ROADMAP.md:26</text>
+
+  <rect x="52" y="134" width="194" height="32" rx="6" fill="#0B121C" stroke="#1E2D42"/>
+  <text x="92" y="154" text-anchor="middle" fill="#8BA3BD" font-size="12" font-weight="600">Overview</text>
+  <rect x="134" y="137" width="108" height="26" rx="5" fill="#111927"/>
+  <circle cx="148" cy="150" r="3.5" fill="#22C55E"/>
+  <text x="194" y="154" text-anchor="middle" fill="#E8F0F8" font-size="12" font-weight="700">Live Console</text>
+
+  <!-- 3-Stage Stepper -->
+  <g transform="translate(52, 178)">
+    <rect x="0" y="0" width="282" height="38" rx="8" fill="#0B121C" stroke="rgba(52,211,153,0.45)"/>
+    <text x="14" y="23" fill="#E8F0F8" font-size="12" font-weight="700">✓ 1. Planner</text>
+    <text x="268" y="23" text-anchor="end" fill="#8BA3BD" font-family="ui-monospace, monospace" font-size="11.5">claude</text>
+
+    <rect x="296" y="0" width="282" height="38" rx="8" fill="rgba(34,197,94,0.08)" stroke="#22C55E"/>
+    <circle cx="312" cy="19" r="4" fill="#22C55E"/>
+    <text x="324" y="23" fill="#E8F0F8" font-size="12" font-weight="700">2. Builder</text>
+    <text x="564" y="23" text-anchor="end" fill="#34D399" font-family="ui-monospace, monospace" font-size="11.5">codex · running</text>
+
+    <rect x="592" y="0" width="284" height="38" rx="8" fill="#0B121C" stroke="#1E2D42"/>
+    <text x="606" y="23" fill="#8BA3BD" font-size="12" font-weight="700">○ 3. Tester</text>
+    <text x="862" y="23" text-anchor="end" fill="#8BA3BD" font-family="ui-monospace, monospace" font-size="11.5">agy · queued</text>
+  </g>
+
+  <!-- Streaming Console -->
+  <rect x="52" y="228" width="876" height="316" rx="8" fill="#070C14" stroke="#1E2D42"/>
+  <rect x="52" y="228" width="876" height="36" rx="8" fill="#0D1522"/>
+  <rect x="52" y="252" width="876" height="12" fill="#0D1522"/>
+  <line x1="52" y1="264" x2="928" y2="264" stroke="#1E2D42"/>
+
+  <!-- Console Header Bar -->
+  <rect x="64" y="236" width="112" height="20" rx="10" fill="rgba(34,197,94,0.16)"/>
+  <circle cx="76" cy="246" r="3.5" fill="#4ADE80"/>
+  <text x="125" y="250" text-anchor="middle" fill="#4ADE80" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">SSE STREAMING</text>
+  <text x="188" y="250" fill="#8BA3BD" font-family="ui-monospace, monospace" font-size="11">00:24</text>
+
+  <rect x="546" y="236" width="132" height="20" rx="5" fill="#0A111D" stroke="#25364F"/>
+  <text x="556" y="250" fill="#6E85A1" font-family="ui-monospace, monospace" font-size="10.5">Filter output...</text>
+  <rect x="686" y="236" width="102" height="20" rx="5" fill="rgba(0,163,224,0.18)" stroke="#00A3E0"/>
+  <text x="737" y="250" text-anchor="middle" fill="#38BDF8" font-size="10.5" font-weight="600">Auto-scroll: ON</text>
+  <rect x="794" y="236" width="54" height="20" rx="5" fill="#101A2B" stroke="#25364F"/>
+  <text x="821" y="250" text-anchor="middle" fill="#C9D8EA" font-size="10.5" font-weight="600">Pause</text>
+  <rect x="854" y="236" width="64" height="20" rx="5" fill="#101A2B" stroke="#25364F"/>
+  <text x="886" y="250" text-anchor="middle" fill="#C9D8EA" font-size="10.5" font-weight="600">Copy Log</text>
+
+  <!-- Console Lines -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5">
+    <text x="80" y="286" text-anchor="end" fill="#4B607A">1</text>
+    <text x="92" y="286" fill="#38BDF8" font-weight="700">=== Worktree: .roadmap/worktrees/APP-202 (branch roadmap/app-202) ===</text>
+
+    <text x="80" y="306" text-anchor="end" fill="#4B607A">2</text>
+    <text x="92" y="306" fill="#38BDF8" font-weight="700">=== Stage 1/3: Planner (claude) reused existing plan ===</text>
+
+    <text x="80" y="326" text-anchor="end" fill="#4B607A">3</text>
+    <text x="92" y="326" fill="#38BDF8" font-weight="700">=== Stage 2/3: Builder (codex) ===</text>
+
+    <text x="80" y="346" text-anchor="end" fill="#4B607A">4</text>
+    <text x="92" y="346" fill="#A78BFA">▸ edit migrations/0004_subscriptions.sql (create)</text>
+
+    <rect x="88" y="353" width="828" height="19" fill="rgba(34,197,94,0.08)"/>
+    <text x="80" y="366" text-anchor="end" fill="#4B607A">5</text>
+    <text x="92" y="366" fill="#4ADE80">+ CREATE TABLE subscriptions (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, plan TEXT);</text>
+
+    <text x="80" y="386" text-anchor="end" fill="#4B607A">6</text>
+    <text x="92" y="386" fill="#A78BFA">▸ edit src/api/billing.rs</text>
+
+    <rect x="88" y="393" width="828" height="19" fill="rgba(248,113,113,0.08)"/>
+    <text x="80" y="406" text-anchor="end" fill="#4B607A">7</text>
+    <text x="92" y="406" fill="#F87171">- let body = Json::&lt;Value&gt;::from_request(req, &amp;state).await?;</text>
+
+    <rect x="88" y="413" width="828" height="19" fill="rgba(34,197,94,0.08)"/>
+    <text x="80" y="426" text-anchor="end" fill="#4B607A">8</text>
+    <text x="92" y="426" fill="#4ADE80">+ let raw_bytes = Bytes::from_request(req, &amp;state).await?;</text>
+
+    <text x="80" y="446" text-anchor="end" fill="#4B607A">9</text>
+    <text x="92" y="446" fill="#A78BFA">▸ exec cargo test billing::webhooks</text>
+
+    <text x="80" y="466" text-anchor="end" fill="#4B607A">10</text>
+    <text x="92" y="466" fill="#34D399" font-weight="600">✓ test billing::webhooks::rejects_invalid_hmac_signature ... ok</text>
+
+    <text x="80" y="486" text-anchor="end" fill="#4B607A">11</text>
+    <text x="92" y="486" fill="#34D399" font-weight="600">✓ test billing::webhooks::deduplicates_replayed_events ... ok</text>
+
+    <text x="80" y="506" text-anchor="end" fill="#4B607A">12</text>
+    <text x="92" y="506" fill="#34D399" font-weight="600">✓ test billing::webhooks::syncs_workspace_plan_tier ... ok</text>
+    <rect x="526" y="495" width="7" height="13" fill="#38BDF8"/>
+  </g>
+
+  <!-- Console Footer -->
+  <rect x="52" y="518" width="876" height="26" rx="0" fill="#0D1522"/>
+  <line x1="52" y1="518" x2="928" y2="518" stroke="#1E2D42"/>
+  <text x="64" y="535" fill="#7C93B0" font-family="ui-monospace, monospace" font-size="10.5">.roadmap/runs/APP-202.log · 12 lines</text>
+  <text x="916" y="535" text-anchor="end" fill="#7C93B0" font-family="ui-monospace, monospace" font-size="10.5">SSE http://127.0.0.1:47950/api/run-stream/APP-202</text>
+
+  <!-- Modal Footer -->
+  <line x1="30" y1="556" x2="950" y2="556" stroke="#1E2D42"/>
+  <rect x="52" y="564" width="76" height="26" rx="6" fill="#0B121C" stroke="#1E2D42"/>
+  <text x="90" y="581" text-anchor="middle" fill="#E8F0F8" font-size="11.5" font-weight="600">Previous</text>
+  <rect x="136" y="564" width="128" height="26" rx="6" fill="#0B121C" stroke="#1E2D42"/>
+  <text x="200" y="581" text-anchor="middle" fill="#E8F0F8" font-size="11.5" font-weight="600">Next in Dev Order</text>
+</svg>

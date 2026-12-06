@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 610" width="980" height="610" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <!-- Backdrop -->
+  <rect width="980" height="610" rx="12" fill="#080D16"/>
+
+  <!-- Modal Card -->
+  <rect x="30" y="24" width="920" height="562" rx="12" fill="#111927" stroke="#1E2D42" stroke-width="1.2"/>
+
+  <!-- Modal Header -->
+  <text x="56" y="60" fill="#E8F0F8" font-size="17" font-weight="700">Agent Pipeline Roles</text>
+  <text x="56" y="80" fill="#8BA3BD" font-size="12">Assign which installed CLI handles planning, building, and testing when Auto-Start runs a ticket.</text>
+  <rect x="866" y="44" width="60" height="28" rx="6" fill="#0B121C" stroke="#1E2D42"/>
+  <text x="896" y="62" text-anchor="middle" fill="#E8F0F8" font-size="12" font-weight="600">Close</text>
+  <line x1="30" y1="96" x2="950" y2="96" stroke="#1E2D42"/>
+
+  <!-- Detected CLIs -->
+  <text x="56" y="122" fill="#8BA3BD" font-size="10.5" font-weight="700" letter-spacing="0.8">DETECTED CODING CLIS ON THIS MACHINE</text>
+  <rect x="56" y="132" width="868" height="46" rx="8" fill="#0B121C" stroke="#1E2D42"/>
+  <rect x="70" y="143" width="76" height="24" rx="12" fill="rgba(52,211,153,0.14)" stroke="rgba(52,211,153,0.3)"/>
+  <circle cx="84" cy="155" r="3.5" fill="#34D399"/>
+  <text x="95" y="159" fill="#34D399" font-size="12" font-weight="600">claude</text>
+  <rect x="154" y="143" width="76" height="24" rx="12" fill="rgba(52,211,153,0.14)" stroke="rgba(52,211,153,0.3)"/>
+  <circle cx="168" cy="155" r="3.5" fill="#34D399"/>
+  <text x="179" y="159" fill="#34D399" font-size="12" font-weight="600">codex</text>
+  <rect x="238" y="143" width="62" height="24" rx="12" fill="rgba(52,211,153,0.14)" stroke="rgba(52,211,153,0.3)"/>
+  <circle cx="252" cy="155" r="3.5" fill="#34D399"/>
+  <text x="263" y="159" fill="#34D399" font-size="12" font-weight="600">agy</text>
+
+  <!-- Presets -->
+  <rect x="572" y="143" width="194" height="24" rx="12" fill="rgba(0,163,224,0.15)" stroke="#00A3E0"/>
+  <text x="669" y="159" text-anchor="middle" fill="#00A3E0" font-size="11.5" font-weight="600">Balanced (claude → codex → agy)</text>
+  <rect x="774" y="143" width="136" height="24" rx="12" fill="#111927" stroke="#1E2D42"/>
+  <text x="842" y="159" text-anchor="middle" fill="#8BA3BD" font-size="11.5" font-weight="600">codex Builder Only</text>
+
+  <!-- Sequential Ticket Pipeline -->
+  <text x="56" y="206" fill="#8BA3BD" font-size="10.5" font-weight="700" letter-spacing="0.8">SEQUENTIAL TICKET PIPELINE</text>
+
+  <!-- Stage 1 -->
+  <rect x="56" y="216" width="268" height="156" rx="8" fill="#0B121C" stroke="#1E2D42"/>
+  <rect x="70" y="230" width="116" height="22" rx="11" fill="rgba(167,139,250,0.16)"/>
+  <text x="128" y="245" text-anchor="middle" fill="#A78BFA" font-size="10.5" font-weight="700">STAGE 1 · PLANNER</text>
+  <text x="310" y="245" text-anchor="end" fill="#8BA3BD" font-size="11">Optional</text>
+  <text x="70" y="274" fill="#E8F0F8" font-size="14" font-weight="700">Design &amp; Plan</text>
+  <text x="70" y="294" fill="#8BA3BD" font-size="11.5">Reads acceptance criteria &amp; codebase,</text>
+  <text x="70" y="310" fill="#8BA3BD" font-size="11.5">writes .roadmap/runs/&lt;ID&gt;-plan.md.</text>
+  <rect x="70" y="326" width="240" height="32" rx="6" fill="#111927" stroke="#1E2D42"/>
+  <text x="82" y="346" fill="#E8F0F8" font-size="12.5">claude (detected)</text>
+  <text x="296" y="346" text-anchor="end" fill="#8BA3BD" font-size="12">▾</text>
+
+  <text x="340" y="300" text-anchor="middle" fill="#8BA3BD" font-size="20" font-weight="700">→</text>
+
+  <!-- Stage 2 -->
+  <rect x="356" y="216" width="268" height="156" rx="8" fill="#0B121C" stroke="#00A3E0"/>
+  <rect x="370" y="230" width="116" height="22" rx="11" fill="rgba(0,163,224,0.16)"/>
+  <text x="428" y="245" text-anchor="middle" fill="#00A3E0" font-size="10.5" font-weight="700">STAGE 2 · BUILDER</text>
+  <text x="610" y="245" text-anchor="end" fill="#00A3E0" font-size="11" font-weight="600">Required</text>
+  <text x="370" y="274" fill="#E8F0F8" font-size="14" font-weight="700">Implement Code</text>
+  <text x="370" y="294" fill="#8BA3BD" font-size="11.5">Follows the plan, implements the</text>
+  <text x="370" y="310" fill="#8BA3BD" font-size="11.5">ticket, and passes build &amp; lint.</text>
+  <rect x="370" y="326" width="240" height="32" rx="6" fill="#111927" stroke="#1E2D42"/>
+  <text x="382" y="346" fill="#E8F0F8" font-size="12.5">codex (detected)</text>
+  <text x="596" y="346" text-anchor="end" fill="#8BA3BD" font-size="12">▾</text>
+
+  <text x="640" y="300" text-anchor="middle" fill="#8BA3BD" font-size="20" font-weight="700">→</text>
+
+  <!-- Stage 3 -->
+  <rect x="656" y="216" width="268" height="156" rx="8" fill="#0B121C" stroke="#1E2D42"/>
+  <rect x="670" y="230" width="112" height="22" rx="11" fill="rgba(52,211,153,0.16)"/>
+  <text x="726" y="245" text-anchor="middle" fill="#34D399" font-size="10.5" font-weight="700">STAGE 3 · TESTER</text>
+  <text x="910" y="245" text-anchor="end" fill="#8BA3BD" font-size="11">Optional</text>
+  <text x="670" y="274" fill="#E8F0F8" font-size="14" font-weight="700">Verify &amp; Finish</text>
+  <text x="670" y="294" fill="#8BA3BD" font-size="11.5">Runs full tests, audits diff, commits,</text>
+  <text x="670" y="310" fill="#8BA3BD" font-size="11.5">and calls roadmap.py finish.</text>
+  <rect x="670" y="326" width="240" height="32" rx="6" fill="#111927" stroke="#1E2D42"/>
+  <text x="682" y="346" fill="#E8F0F8" font-size="12.5">agy (detected)</text>
+  <text x="896" y="346" text-anchor="end" fill="#8BA3BD" font-size="12">▾</text>
+
+  <!-- Workspace Isolation -->
+  <text x="56" y="398" fill="#8BA3BD" font-size="10.5" font-weight="700" letter-spacing="0.8">WORKSPACE ISOLATION</text>
+  <rect x="56" y="408" width="868" height="54" rx="8" fill="#0B121C" stroke="#1E2D42"/>
+  <text x="72" y="430" fill="#E8F0F8" font-size="13" font-weight="700">Git Worktree Isolation</text>
+  <text x="72" y="448" fill="#8BA3BD" font-size="11.5">Runs each ticket in .roadmap/worktrees/&lt;ID&gt; on branch roadmap/&lt;id&gt;, merges into main on finish.</text>
+  <rect x="842" y="426" width="36" height="18" rx="9" fill="#22C55E"/>
+  <circle cx="869" cy="435" r="6.5" fill="#FFFFFF"/>
+  <text x="888" y="440" fill="#34D399" font-size="12" font-weight="700">ON</text>
+
+  <!-- CLI Preview -->
+  <rect x="56" y="476" width="868" height="36" rx="6" fill="#0B121C" stroke="#1E2D42"/>
+  <text x="72" y="499" fill="#8BA3BD" font-family="ui-monospace, monospace" font-size="12">roadmap.py agents --planner claude --builder codex --tester agy --worktrees on</text>
+
+  <!-- Footer -->
+  <line x1="30" y1="528" x2="950" y2="528" stroke="#1E2D42"/>
+  <text x="56" y="560" fill="#8BA3BD" font-size="12">Saved per-repo to <tspan fill="#00A3E0" font-family="ui-monospace, monospace">.roadmap/config.json</tspan></text>
+  <rect x="726" y="541" width="76" height="30" rx="6" fill="#0B121C" stroke="#1E2D42"/>
+  <text x="764" y="560" text-anchor="middle" fill="#E8F0F8" font-size="12" font-weight="600">Cancel</text>
+  <rect x="810" y="541" width="116" height="30" rx="6" fill="#00A3E0"/>
+  <text x="868" y="560" text-anchor="middle" fill="#FFFFFF" font-size="12" font-weight="700">Save Roles</text>
+</svg>

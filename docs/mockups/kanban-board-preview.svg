@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" width="1200" height="680" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00A3E0"/>
+      <stop offset="100%" stop-color="#0052CC"/>
+    </linearGradient>
+    <filter id="greenGlow" x="-8%" y="-8%" width="116%" height="116%">
+      <feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#22C55E" flood-opacity="0.38"/>
+    </filter>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect width="1200" height="680" rx="12" fill="#0B121C"/>
+
+  <!-- Topbar -->
+  <rect x="0" y="0" width="1200" height="68" rx="12" fill="#111927"/>
+  <rect x="0" y="56" width="1200" height="12" fill="#111927"/>
+  <line x1="0" y1="68" x2="1200" y2="68" stroke="#1E2D42" stroke-width="1"/>
+  <rect x="24" y="17" width="34" height="34" rx="9" fill="url(#brandGrad)"/>
+  <text x="41" y="40" text-anchor="middle" fill="#FFFFFF" font-size="16" font-weight="800">R</text>
+  <text x="70" y="29" fill="#00A3E0" font-size="10.5" font-weight="700" letter-spacing="0.6">ACME-APP · LIVE ROADMAP</text>
+  <text x="70" y="49" fill="#E8F0F8" font-size="17" font-weight="700">Development Roadmap Board</text>
+
+  <!-- Topbar View Buttons -->
+  <rect x="760" y="19" width="90" height="30" rx="6" fill="rgba(0,163,224,0.16)" stroke="#00A3E0"/>
+  <text x="805" y="38" text-anchor="middle" fill="#00A3E0" font-size="12" font-weight="600">Columns</text>
+  <rect x="858" y="19" width="84" height="30" rx="6" fill="#0B121C" stroke="#1E2D42"/>
+  <text x="900" y="38" text-anchor="middle" fill="#8BA3BD" font-size="12" font-weight="600">By Epic</text>
+  <rect x="950" y="19" width="132" height="30" rx="6" fill="#0B121C" stroke="#1E2D42"/>
+  <text x="1016" y="38" text-anchor="middle" fill="#8BA3BD" font-size="12" font-weight="600">Dependency Map</text>
+  <rect x="1090" y="19" width="86" height="30" rx="6" fill="#0B121C" stroke="#1E2D42"/>
+  <circle cx="1106" cy="34" r="4" fill="#22C55E"/>
+  <text x="1142" y="38" text-anchor="middle" fill="#E8F0F8" font-size="11.5" font-weight="600">Live (3s)</text>
+
+  <!-- Toolbar -->
+  <rect x="0" y="69" width="1200" height="48" fill="#111927"/>
+  <line x1="0" y1="117" x2="1200" y2="117" stroke="#1E2D42" stroke-width="1"/>
+  <text x="24" y="97" fill="#8BA3BD" font-size="11.5" font-weight="600">EPIC</text>
+  <rect x="62" y="79" width="130" height="28" rx="6" fill="#0B121C" stroke="#1E2D42"/>
+  <text x="74" y="97" fill="#E8F0F8" font-size="12">All Epics (6)</text>
+  <rect x="208" y="79" width="236" height="28" rx="6" fill="#0B121C" stroke="#1E2D42"/>
+  <rect x="211" y="82" width="54" height="22" rx="4" fill="#111927"/>
+  <text x="238" y="97" text-anchor="middle" fill="#E8F0F8" font-size="11.5" font-weight="600">All</text>
+  <text x="295" y="97" text-anchor="middle" fill="#8BA3BD" font-size="11.5">Ready</text>
+  <text x="352" y="97" text-anchor="middle" fill="#8BA3BD" font-size="11.5">Active</text>
+  <text x="410" y="97" text-anchor="middle" fill="#8BA3BD" font-size="11.5">Done</text>
+
+  <!-- Agents Pill + Auto-Start Toggle -->
+  <rect x="716" y="79" width="224" height="28" rx="6" fill="rgba(0,163,224,0.14)" stroke="#00A3E0"/>
+  <text x="828" y="97" text-anchor="middle" fill="#00A3E0" font-size="12" font-weight="600">Agents: claude → codex → agy</text>
+  <rect x="956" y="84" width="34" height="18" rx="9" fill="#22C55E"/>
+  <circle cx="981" cy="93" r="6.5" fill="#FFFFFF"/>
+  <text x="998" y="97" fill="#E8F0F8" font-size="12" font-weight="600">Auto-Start</text>
+  <rect x="1076" y="84" width="34" height="18" rx="9" fill="#1B283A" stroke="#1E2D42"/>
+  <circle cx="1085" cy="93" r="6.5" fill="#8BA3BD"/>
+  <text x="1118" y="97" fill="#8BA3BD" font-size="12">Hide Done</text>
+
+  <!-- KPI Strip -->
+  <g transform="translate(24, 134)">
+    <rect x="0" y="0" width="276" height="78" rx="10" fill="#111927" stroke="#1E2D42"/>
+    <text x="16" y="23" fill="#8BA3BD" font-size="10.5" font-weight="700" letter-spacing="0.6">OVERALL PROGRESS</text>
+    <text x="16" y="49" fill="#E8F0F8" font-size="22" font-weight="800">50%</text>
+    <text x="72" y="49" fill="#8BA3BD" font-size="12">3 / 6 tickets shipped</text>
+    <rect x="16" y="60" width="244" height="6" rx="3" fill="#1B283A"/>
+    <rect x="16" y="60" width="122" height="6" rx="3" fill="url(#brandGrad)"/>
+
+    <rect x="292" y="0" width="276" height="78" rx="10" fill="#111927" stroke="#1E2D42"/>
+    <text x="308" y="23" fill="#8BA3BD" font-size="10.5" font-weight="700" letter-spacing="0.6">NEXT READY IN DEV ORDER</text>
+    <text x="308" y="48" fill="#00A3E0" font-size="14" font-weight="700">APP-301 · Live Activity Feed</text>
+    <text x="308" y="66" fill="#8BA3BD" font-size="11.5">All dependencies met</text>
+
+    <rect x="584" y="0" width="276" height="78" rx="10" fill="#111927" stroke="#1E2D42"/>
+    <text x="600" y="23" fill="#8BA3BD" font-size="10.5" font-weight="700" letter-spacing="0.6">IN PROGRESS</text>
+    <text x="600" y="49" fill="#34D399" font-size="22" font-weight="800">1</text>
+    <text x="622" y="49" fill="#8BA3BD" font-size="12">APP-202 (worktree)</text>
+    <text x="600" y="66" fill="#8BA3BD" font-size="11.5">Stage 2/3 · Builder: codex</text>
+
+    <rect x="876" y="0" width="276" height="78" rx="10" fill="#111927" stroke="#1E2D42"/>
+    <text x="892" y="23" fill="#8BA3BD" font-size="10.5" font-weight="700" letter-spacing="0.6">EPICS COMPLETE</text>
+    <text x="892" y="49" fill="#E8F0F8" font-size="22" font-weight="800">1 / 3</text>
+    <text x="892" y="66" fill="#8BA3BD" font-size="11.5">Filter by epic above</text>
+  </g>
+
+  <!-- Column 1: TO DO -->
+  <g transform="translate(24, 228)">
+    <rect x="0" y="0" width="368" height="426" rx="12" fill="#111927" stroke="#1E2D42"/>
+    <text x="16" y="28" fill="#8BA3BD" font-size="12" font-weight="700" letter-spacing="0.7">TO DO</text>
+    <rect x="330" y="14" width="24" height="20" rx="10" fill="#1B283A"/>
+    <text x="342" y="28" text-anchor="middle" fill="#8BA3BD" font-size="11" font-weight="700">2</text>
+
+    <!-- Card APP-203 -->
+    <rect x="14" y="44" width="340" height="122" rx="8" fill="#0B121C" stroke="#1E2D42"/>
+    <text x="28" y="66" fill="#00A3E0" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">APP-203</text>
+    <rect x="314" y="52" width="28" height="18" rx="9" fill="#111927" stroke="#1E2D42"/>
+    <text x="328" y="65" text-anchor="middle" fill="#8BA3BD" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">#5</text>
+    <text x="28" y="90" fill="#E8F0F8" font-size="13.5" font-weight="600">Usage Metering &amp; Invoice History</text>
+    <text x="28" y="110" fill="#8BA3BD" font-size="11.5">Track monthly API requests and downloadable invoices.</text>
+    <rect x="28" y="128" width="96" height="22" rx="11" fill="rgba(251,191,36,0.14)"/>
+    <text x="76" y="143" text-anchor="middle" fill="#FBBF24" font-size="10.5" font-weight="600">After APP-202</text>
+    <text x="340" y="143" text-anchor="end" fill="#8BA3BD" font-size="11">EPIC 2: Billing</text>
+
+    <!-- Card APP-301 -->
+    <rect x="14" y="178" width="340" height="122" rx="8" fill="#0B121C" stroke="#1E2D42"/>
+    <text x="28" y="200" fill="#00A3E0" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">APP-301</text>
+    <rect x="314" y="186" width="28" height="18" rx="9" fill="#111927" stroke="#1E2D42"/>
+    <text x="328" y="199" text-anchor="middle" fill="#8BA3BD" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">#6</text>
+    <text x="28" y="224" fill="#E8F0F8" font-size="13.5" font-weight="600">Live Activity Feed &amp; CSV Export</text>
+    <text x="28" y="244" fill="#8BA3BD" font-size="11.5">Filterable audit trails with one-click CSV download.</text>
+    <rect x="28" y="262" width="54" height="22" rx="11" fill="rgba(52,211,153,0.14)"/>
+    <text x="55" y="277" text-anchor="middle" fill="#34D399" font-size="10.5" font-weight="600">Ready</text>
+    <text x="340" y="277" text-anchor="end" fill="#8BA3BD" font-size="11">EPIC 3: Analytics</text>
+  </g>
+
+  <!-- Column 2: IN PROGRESS -->
+  <g transform="translate(416, 228)">
+    <rect x="0" y="0" width="368" height="426" rx="12" fill="#111927" stroke="#1E2D42"/>
+    <text x="16" y="28" fill="#34D399" font-size="12" font-weight="700" letter-spacing="0.7">IN PROGRESS</text>
+    <rect x="330" y="14" width="24" height="20" rx="10" fill="rgba(52,211,153,0.16)"/>
+    <text x="342" y="28" text-anchor="middle" fill="#34D399" font-size="11" font-weight="700">1</text>
+
+    <!-- Active Glowing Card APP-202 -->
+    <rect x="14" y="44" width="340" height="142" rx="8" fill="#111927" stroke="#22C55E" stroke-width="1.5" filter="url(#greenGlow)"/>
+    <text x="28" y="66" fill="#00A3E0" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">APP-202</text>
+    <rect x="314" y="52" width="28" height="18" rx="9" fill="#0B121C" stroke="#1E2D42"/>
+    <text x="328" y="65" text-anchor="middle" fill="#8BA3BD" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">#4</text>
+    <text x="28" y="90" fill="#E8F0F8" font-size="13.5" font-weight="700">Stripe Subscriptions &amp; Webhook Sync</text>
+    <text x="28" y="110" fill="#8BA3BD" font-size="11.5">Verify raw-body Stripe-Signature HMAC headers with</text>
+    <text x="28" y="126" fill="#8BA3BD" font-size="11.5">idempotent event storage and plan tier sync.</text>
+    <rect x="28" y="144" width="166" height="22" rx="11" fill="rgba(52,211,153,0.16)"/>
+    <text x="111" y="159" text-anchor="middle" fill="#34D399" font-size="10.5" font-weight="700">Stage 2/3 · builder: codex</text>
+    <text x="340" y="159" text-anchor="end" fill="#8BA3BD" font-size="11">EPIC 2: Billing</text>
+  </g>
+
+  <!-- Column 3: DONE -->
+  <g transform="translate(808, 228)">
+    <rect x="0" y="0" width="368" height="426" rx="12" fill="#111927" stroke="#1E2D42"/>
+    <text x="16" y="28" fill="#8BA3BD" font-size="12" font-weight="700" letter-spacing="0.7">DONE (NEWEST FIRST)</text>
+    <rect x="330" y="14" width="24" height="20" rx="10" fill="#1B283A"/>
+    <text x="342" y="28" text-anchor="middle" fill="#8BA3BD" font-size="11" font-weight="700">3</text>
+
+    <!-- Card APP-201 -->
+    <rect x="14" y="44" width="340" height="104" rx="8" fill="#0B121C" stroke="#1E2D42"/>
+    <rect x="14" y="44" width="3" height="104" rx="1.5" fill="#34D399"/>
+    <text x="28" y="66" fill="#00A3E0" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">APP-201</text>
+    <text x="28" y="90" fill="#E8F0F8" font-size="13.5" font-weight="600">Team Workspaces &amp; Member Invites</text>
+    <rect x="28" y="108" width="52" height="22" rx="11" fill="rgba(52,211,153,0.14)"/>
+    <text x="54" y="123" text-anchor="middle" fill="#34D399" font-size="10.5" font-weight="700">Done</text>
+    <text x="340" y="123" text-anchor="end" fill="#8BA3BD" font-size="11">EPIC 2: Billing</text>
+
+    <!-- Card APP-102 -->
+    <rect x="14" y="160" width="340" height="104" rx="8" fill="#0B121C" stroke="#1E2D42"/>
+    <rect x="14" y="160" width="3" height="104" rx="1.5" fill="#34D399"/>
+    <text x="28" y="182" fill="#00A3E0" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">APP-102</text>
+    <text x="28" y="206" fill="#E8F0F8" font-size="13.5" font-weight="600">Email/Password Auth &amp; Session Tokens</text>
+    <rect x="28" y="224" width="52" height="22" rx="11" fill="rgba(52,211,153,0.14)"/>
+    <text x="54" y="239" text-anchor="middle" fill="#34D399" font-size="10.5" font-weight="700">Done</text>
+    <text x="340" y="239" text-anchor="end" fill="#8BA3BD" font-size="11">EPIC 1: Core</text>
+
+    <!-- Card APP-101 -->
+    <rect x="14" y="276" width="340" height="104" rx="8" fill="#0B121C" stroke="#1E2D42"/>
+    <rect x="14" y="276" width="3" height="104" rx="1.5" fill="#34D399"/>
+    <text x="28" y="298" fill="#00A3E0" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">APP-101</text>
+    <text x="28" y="322" fill="#E8F0F8" font-size="13.5" font-weight="600">Project Scaffolding &amp; Database Schema</text>
+    <rect x="28" y="340" width="52" height="22" rx="11" fill="rgba(52,211,153,0.14)"/>
+    <text x="54" y="355" text-anchor="middle" fill="#34D399" font-size="10.5" font-weight="700">Done</text>
+    <text x="340" y="355" text-anchor="end" fill="#8BA3BD" font-size="11">EPIC 1: Core</text>
+  </g>
+</svg>
