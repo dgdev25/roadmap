@@ -1111,66 +1111,82 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
                 pass
 
 
+_SPAWN_LOCK = threading.Lock()
+
+
 def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem, *, append_log: bool = False) -> dict | None:
     """Spawn a detached pipeline runner (Planner -> Builder -> Tester) for `item`."""
-    existing = active_run_info(roadmap_path)
-    if existing and existing.get("id", "").upper() == item.id.upper():
-        return existing
+    with _SPAWN_LOCK:
+        existing = active_run_info(roadmap_path)
+        if existing:
+            if existing.get("id", "").upper() == item.id.upper():
+                return existing
+            return None
 
-    cfg = load_config(roadmap_path)
-    roles = effective_roles(cfg)
-    if roles["builder"] == "none" and not os.environ.get("ROADMAP_AGENT_CMD", "").strip():
-        return None
-    stages = [
-        (r, roles[r]) for r in ("planner", "builder", "tester")
-        if roles[r] != "none"
-    ]
-    if not stages:
-        return None
-    first_stage, first_cli = stages[0]
+        cfg = load_config(roadmap_path)
+        roles = effective_roles(cfg)
+        if roles["builder"] == "none" and not os.environ.get("ROADMAP_AGENT_CMD", "").strip():
+            return None
+        stages = [
+            (r, roles[r]) for r in ("planner", "builder", "tester")
+            if roles[r] != "none"
+        ]
+        if not stages:
+            return None
+        first_stage, first_cli = stages[0]
 
-    rdir = runs_dir_for(roadmap_path)
-    rdir.mkdir(parents=True, exist_ok=True)
-    log_path = rdir / f"{item.id}.log"
-    _ensure_safe_target(log_path, rdir)
-    chain_str = " -> ".join(f"{r}:{c}" for r, c in stages)
-    log_mode = "ab" if append_log else "wb"
-    with open(log_path, log_mode) as lf:
-        prefix = "\n" if append_log else ""
-        lf.write(f"{prefix}=== Starting pipeline ({chain_str}) for {item.id}: {item.title} ===\n".encode("utf-8"))
+        rdir = runs_dir_for(roadmap_path)
+        rdir.mkdir(parents=True, exist_ok=True)
+        log_path = rdir / f"{item.id}.log"
+        _ensure_safe_target(log_path, rdir)
+        chain_str = " -> ".join(f"{r}:{c}" for r, c in stages)
+        log_mode = "ab" if append_log else "wb"
+        with open(log_path, log_mode) as lf:
+            prefix = "\n" if append_log else ""
+            lf.write(f"{prefix}=== Starting pipeline ({chain_str}) for {item.id}: {item.title} ===\n".encode("utf-8"))
 
-    cmd = [
-        sys.executable,
-        "-B",
-        str(Path(__file__).resolve()),
-        "_run-ticket",
-        item.id,
-        str(roadmap_path.resolve()),
-    ]
-    proc = subprocess.Popen(
-        cmd,
-        cwd=str(roadmap_path.resolve().parent),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-    info = {
-        "id": item.id,
-        "stage": first_stage,
-        "stage_index": 1,
-        "stage_total": len(stages),
-        "agent": first_cli,
-        "pid": proc.pid,
-        "started_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "log": str(log_path),
-        "roles": roles,
-    }
-    ap = rdir / "active.json"
-    _ensure_safe_target(ap, rdir)
-    ap.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
-    threading.Thread(target=proc.wait, daemon=True).start()
-    return info
+        cmd = [
+            sys.executable,
+            "-B",
+            str(Path(__file__).resolve()),
+            "_run-ticket",
+            item.id,
+            str(roadmap_path.resolve()),
+        ]
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(roadmap_path.resolve().parent),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        info = {
+            "id": item.id,
+            "stage": first_stage,
+            "stage_index": 1,
+            "stage_total": len(stages),
+            "agent": first_cli,
+            "pid": proc.pid,
+            "started_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "log": str(log_path),
+            "roles": roles,
+        }
+        ap = rdir / "active.json"
+        _ensure_safe_target(ap, rdir)
+        # Only write initial stub if the child has not already written richer state or exited.
+        already_written = False
+        if ap.exists():
+            try:
+                cur = json.loads(ap.read_text(encoding="utf-8"))
+                if int(cur.get("pid", 0)) == proc.pid:
+                    already_written = True
+            except Exception:
+                pass
+        if not already_written and proc.poll() is None:
+            ap.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+        threading.Thread(target=proc.wait, daemon=True).start()
+        return info
 
 
 def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -> dict | None:
