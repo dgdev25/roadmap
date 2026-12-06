@@ -1594,17 +1594,81 @@ function openModal(id, preferredTab) {
       });
     }
 
+    let renderedFilter = null;
+    let renderedLastNo = 0;
+    let renderedEmpty = false;
+    const cursorEl = document.createElement("span");
+    cursorEl.className = "console-cursor";
+
+    function buildLineRow(l) {
+      const row = document.createElement("div");
+      row.className = "cline";
+      row.dataset.no = String(l.no);
+      const lno = document.createElement("span");
+      lno.className = "lno";
+      lno.textContent = String(l.no);
+      const ltxt = document.createElement("span");
+      ltxt.className = "ltxt " + l.cls;
+      ltxt.textContent = l.txt;
+      row.appendChild(lno);
+      row.appendChild(ltxt);
+      return row;
+    }
+
     function drawLines() {
       const q = (filterEl.value || "").trim().toLowerCase();
       const shown = q ? lines.filter((l) => l.txt.toLowerCase().includes(q)) : lines;
       const visible = shown.length > 600 ? shown.slice(-600) : shown;
-      const curHtml = (isLive && !streamPaused) ? '<span class="console-cursor"></span>' : "";
+      const showCursor = Boolean(isLive && !streamPaused);
+
       if (!visible.length) {
-        logBox.innerHTML = `<div class="cline"><span class="lno">·</span><span class="ltxt l-dim">${lines.length ? "No lines match filter." : "Waiting for agent output..."}${curHtml}</span></div>`;
+        if (!renderedEmpty || renderedFilter !== q) {
+          logBox.innerHTML = "";
+          const row = document.createElement("div");
+          row.className = "cline";
+          const lno = document.createElement("span");
+          lno.className = "lno";
+          lno.textContent = "·";
+          const ltxt = document.createElement("span");
+          ltxt.className = "ltxt l-dim";
+          ltxt.textContent = lines.length ? "No lines match filter." : "Waiting for agent output...";
+          row.appendChild(lno);
+          row.appendChild(ltxt);
+          logBox.appendChild(row);
+          renderedEmpty = true;
+          renderedFilter = q;
+          renderedLastNo = 0;
+        }
+        const lastTxt = logBox.lastElementChild && logBox.lastElementChild.querySelector(".ltxt");
+        if (lastTxt) {
+          if (showCursor && cursorEl.parentNode !== lastTxt) lastTxt.appendChild(cursorEl);
+          else if (!showCursor && cursorEl.parentNode) cursorEl.remove();
+        }
       } else {
-        logBox.innerHTML = visible.map((l, i) =>
-          `<div class="cline"><span class="lno">${l.no}</span><span class="ltxt ${l.cls}">${esc(l.txt)}${i === visible.length - 1 ? curHtml : ""}</span></div>`
-        ).join("");
+        const canAppend = !renderedEmpty && renderedFilter === q && renderedLastNo > 0 && visible[visible.length - 1].no >= renderedLastNo;
+        if (canAppend) {
+          const frag = document.createDocumentFragment();
+          for (const l of visible) {
+            if (l.no > renderedLastNo) frag.appendChild(buildLineRow(l));
+          }
+          if (frag.childNodes.length) {
+            logBox.appendChild(frag);
+            while (logBox.children.length > 600) logBox.firstElementChild.remove();
+          }
+        } else {
+          logBox.innerHTML = "";
+          const frag = document.createDocumentFragment();
+          for (const l of visible) frag.appendChild(buildLineRow(l));
+          logBox.appendChild(frag);
+        }
+        renderedEmpty = false;
+        renderedFilter = q;
+        renderedLastNo = visible[visible.length - 1].no;
+        const lastTxt = logBox.lastElementChild && logBox.lastElementChild.querySelector(".ltxt");
+        if (lastTxt) {
+          if (showCursor && cursorEl.parentNode !== lastTxt) lastTxt.appendChild(cursorEl);
+          else if (!showCursor && cursorEl.parentNode) cursorEl.remove();
+        }
       }
       footLeft.textContent = `.roadmap/runs/${it.id}.log · ${lines.length} lines${q ? ` (${shown.length} matching)` : ""}`;
       if (autoScroll) logBox.scrollTop = logBox.scrollHeight;
@@ -1614,6 +1678,7 @@ function openModal(id, preferredTab) {
       if (needsResetOnNextBatch) {
         lines = [];
         totalLinesSeen = 0;
+        renderedLastNo = 0;
         needsResetOnNextBatch = false;
       }
       for (const raw of arr) {
