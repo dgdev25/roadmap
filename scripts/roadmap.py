@@ -787,6 +787,15 @@ def default_roles(installed: list[str]) -> dict[str, str]:
     return {"planner": "none", "builder": "none", "tester": "none"}
 
 
+def allowed_clis_for_role(role: str, installed: list[str]) -> set[str]:
+    allowed = set(installed)
+    if os.environ.get("ROADMAP_AGENT_CMD", "").strip():
+        allowed.add("custom")
+    if role != "builder":
+        allowed.add("none")
+    return allowed
+
+
 def effective_roles(cfg: dict, installed: list[str] | None = None) -> dict[str, str]:
     avail = installed if installed is not None else detect_installed_clis()
     defaults = default_roles(avail)
@@ -1536,7 +1545,7 @@ def main() -> int:
             val = getattr(args, role, None)
             if val is not None:
                 v = val.strip().lower()
-                allowed = set(installed) | (set() if role == "builder" else {"none"})
+                allowed = allowed_clis_for_role(role, installed)
                 if v not in allowed:
                     print(f"Invalid {role} CLI '{val}'. Available: {', '.join(sorted(allowed))}", file=sys.stderr)
                     return 2
@@ -1621,44 +1630,53 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
         def log_message(self, fmt: str, *args: object) -> None:
             return
 
+        def _send_json(self, status: int, data: object) -> None:
+            payload = json.dumps(data, ensure_ascii=True).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def _read_json_body(self, max_bytes: int = 4096, *, allow_empty: bool = False) -> tuple[dict | None, bool]:
+            try:
+                length = max(0, min(int(self.headers.get("Content-Length", "0")), max_bytes))
+            except ValueError:
+                length = 0
+            raw = self.rfile.read(length)
+            if not raw and allow_empty:
+                return {}, True
+            try:
+                parsed = json.loads(raw)
+                if not isinstance(parsed, dict):
+                    return None, False
+                return parsed, True
+            except Exception:
+                return None, False
+
         def _validate_host(self) -> bool:
             host = (self.headers.get("Host") or "").strip().lower()
             if host not in allowed_hosts:
-                self.send_response(403)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(json.dumps({"ok": False, "error": "Forbidden Host header"}).encode("utf-8"))
+                self._send_json(403, {"ok": False, "error": "Forbidden Host header"})
                 return False
             return True
 
         def _validate_post_request(self) -> bool:
             ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
             if ctype != "application/json":
-                self.send_response(415)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(json.dumps({"ok": False, "error": "Content-Type must be application/json"}).encode("utf-8"))
+                self._send_json(415, {"ok": False, "error": "Content-Type must be application/json"})
                 return False
             origin = (self.headers.get("Origin") or "").strip()
             if origin and origin not in allowed_origins:
-                self.send_response(403)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(json.dumps({"ok": False, "error": "Forbidden origin"}).encode("utf-8"))
+                self._send_json(403, {"ok": False, "error": "Forbidden origin"})
                 return False
             sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
             if sfs and sfs not in ("same-origin", "none"):
-                self.send_response(403)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(json.dumps({"ok": False, "error": "Forbidden cross-site request"}).encode("utf-8"))
+                self._send_json(403, {"ok": False, "error": "Forbidden cross-site request"})
                 return False
             token = self.headers.get("X-Roadmap-Token") or ""
             if not token or not hmac.compare_digest(token, session_token):
-                self.send_response(403)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(json.dumps({"ok": False, "error": "Missing or invalid session token"}).encode("utf-8"))
+                self._send_json(403, {"ok": False, "error": "Missing or invalid session token"})
                 return False
             return True
 
@@ -1667,22 +1685,12 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 return
             path = self.path.split("?")[0]
             if path == "/health":
-                payload = json.dumps({"ok": True, "roadmap": str(roadmap_path.resolve()), "pid": os.getpid()}).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(payload)
+                self._send_json(200, {"ok": True, "roadmap": str(roadmap_path.resolve()), "pid": os.getpid()})
             elif path == "/api/state":
                 items = parse_roadmap(roadmap_path)
                 enriched, meta, _ = build_board_state(items, repo_root.name, roadmap_path, api_token=None)
                 meta.pop("api_token", None)
-                payload = json.dumps({"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")}, ensure_ascii=True).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(payload)
+                self._send_json(200, {"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")})
             elif path.startswith("/api/mockup/"):
                 rest = path.split("/api/mockup/", 1)[1].strip("/")
                 parts = rest.split("/", 1)
@@ -1800,91 +1808,57 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 return
             path = self.path.split("?", 1)[0]
             if path == "/api/auto-start":
-                try:
-                    length = max(0, min(int(self.headers.get("Content-Length", "0")), 4096))
-                except ValueError:
-                    length = 0
-                raw = self.rfile.read(length)
-                try:
-                    payload = json.loads(raw)
-                    if not isinstance(payload, dict) or "enabled" not in payload:
-                        raise ValueError("expected JSON object with 'enabled'")
-                    enabled = bool(payload["enabled"])
-                except Exception:
-                    self.send_response(400)
-                    self.send_header("Content-Type", "application/json")
-                    self.end_headers()
-                    self.wfile.write(json.dumps({"ok": False, "error": "Invalid JSON body; expected {\"enabled\": bool}"}).encode("utf-8"))
+                payload, ok = self._read_json_body(4096)
+                if not ok or payload is None or "enabled" not in payload:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body; expected {\"enabled\": bool}"})
                     return
+                enabled = bool(payload["enabled"])
                 save_config(roadmap_path, {"auto_start": enabled})
                 started, run_info = start_next_ready(roadmap_path, spawn=True) if enabled else (None, None)
                 regenerate()
-                resp = json.dumps({
+                self._send_json(200, {
                     "auto_start": enabled,
                     "started": started.id if started else None,
                     "agent": run_info["agent"] if run_info else None,
                     "pid": run_info["pid"] if run_info else None,
-                }).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(resp)
+                })
             elif path == "/api/agents":
-                length = int(self.headers.get("Content-Length", "0"))
-                raw = self.rfile.read(min(length, 4096))
+                incoming, _ = self._read_json_body(4096, allow_empty=True)
+                incoming = incoming or {}
                 installed = detect_installed_clis()
                 cfg = load_config(roadmap_path)
                 roles = effective_roles(cfg, installed)
-                try:
-                    incoming = json.loads(raw)
-                except Exception:
-                    incoming = {}
                 for role in ("planner", "builder", "tester"):
                     val = str(incoming.get(role, "")).strip().lower()
-                    allowed = set(installed) | (set() if role == "builder" else {"none"})
-                    if val in allowed:
+                    if val in allowed_clis_for_role(role, installed):
                         roles[role] = val
                 updates: dict[str, object] = {"roles": roles}
                 if "worktrees" in incoming:
                     updates["worktrees"] = bool(incoming.get("worktrees"))
                 saved = save_config(roadmap_path, updates)
                 regenerate()
-                resp = json.dumps({
+                self._send_json(200, {
                     "roles": roles,
                     "worktrees": bool(saved.get("worktrees", True)),
                     "installed_clis": installed,
-                }).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(resp)
+                })
             elif path.startswith("/api/ticket/") and path.endswith("/resume"):
                 tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/resume")].strip("/"))).name
-                length = int(self.headers.get("Content-Length", "0"))
-                raw = self.rfile.read(min(length, 16384))
-                try:
-                    incoming = json.loads(raw) if raw else {}
-                except Exception:
-                    incoming = {}
+                incoming, _ = self._read_json_body(16384, allow_empty=True)
+                incoming = incoming or {}
                 action = "approve" if str(incoming.get("action", "")).lower() == "approve" else "feedback"
                 msg = str(incoming.get("message", ""))
                 run_info = resume_ticket(roadmap_path, tid, action, msg)
                 regenerate()
                 if not run_info:
-                    self.send_response(400)
-                    self.send_header("Content-Type", "application/json")
-                    self.end_headers()
-                    self.wfile.write(json.dumps({"ok": False, "error": "Could not resume ticket"}).encode("utf-8"))
+                    self._send_json(400, {"ok": False, "error": "Could not resume ticket"})
                     return
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(json.dumps({
+                self._send_json(200, {
                     "ok": True,
                     "id": tid,
                     "stage": run_info.get("stage"),
                     "agent": run_info.get("agent"),
-                }).encode("utf-8"))
+                })
             else:
                 self.send_response(404)
                 self.end_headers()
