@@ -986,36 +986,54 @@ function filteredItems() {
   }).sort((a, b) => a.order - b.order);
 }
 
+let lastEpicOptionsKey = "";
+let quickSegInitialized = false;
+
 function renderToolbar(shownCount) {
   const sel = document.getElementById("epic-select");
-  sel.innerHTML = "";
-  for (const e of EPICS) {
+  const epicEntries = EPICS.map((e) => {
     const subset = e.id === "all" ? ITEMS : ITEMS.filter((i) => i.epic === e.id);
     const open = subset.filter((i) => i.status !== "done").length;
-    const opt = document.createElement("option");
-    opt.value = e.id;
-    opt.textContent = e.id === "all"
+    const label = e.id === "all"
       ? `All Epics (${ITEMS.length})`
       : `${e.label} (${open === 0 ? "Done" : open + " open"})`;
-    if (activeEpic === e.id) opt.selected = true;
-    sel.appendChild(opt);
+    return { id: e.id, label };
+  });
+  const epicKey = epicEntries.map((e) => `${e.id}:${e.label}`).join("|");
+  if (epicKey !== lastEpicOptionsKey) {
+    lastEpicOptionsKey = epicKey;
+    sel.innerHTML = "";
+    for (const e of epicEntries) {
+      const opt = document.createElement("option");
+      opt.value = e.id;
+      opt.textContent = e.label;
+      sel.appendChild(opt);
+    }
   }
+  sel.value = activeEpic;
 
   const seg = document.getElementById("quick-seg");
-  seg.innerHTML = "";
-  for (const f of QUICK_FILTERS) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.role = "tab";
-    btn.setAttribute("aria-selected", String(activeQuick === f.id));
-    btn.className = "seg-btn" + (activeQuick === f.id ? " active" : "");
-    btn.textContent = f.label;
-    btn.onclick = () => {
-      activeQuick = f.id;
-      sessionStorage.setItem("roadmap_quick", activeQuick);
-      render();
-    };
-    seg.appendChild(btn);
+  if (!quickSegInitialized) {
+    quickSegInitialized = true;
+    seg.innerHTML = "";
+    for (const f of QUICK_FILTERS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("role", "tab");
+      btn.dataset.quick = f.id;
+      btn.textContent = f.label;
+      btn.onclick = () => {
+        activeQuick = f.id;
+        sessionStorage.setItem("roadmap_quick", activeQuick);
+        render();
+      };
+      seg.appendChild(btn);
+    }
+  }
+  for (const btn of seg.querySelectorAll("[data-quick]")) {
+    const active = btn.dataset.quick === activeQuick;
+    btn.setAttribute("aria-selected", String(active));
+    btn.className = "seg-btn" + (active ? " active" : "");
   }
 
   document.getElementById("auto-start-btn").setAttribute("aria-checked", String(autoStart));
