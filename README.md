@@ -16,13 +16,13 @@ A standalone, zero-dependency skill for **Claude Code**, **Codex**, **AGY**, and
 All previews below use sample `acme-app` data and render directly on GitHub as crisp vector SVGs:
 
 ### Live Kanban Board
-![Kanban Board Preview](docs/mockups/kanban-board-preview.svg)
+<img src="docs/mockups/kanban-board-preview.svg" alt="Kanban Board Preview" width="100%" />
 
 ### Agent Pipeline Roles (`Planner → Builder → Tester`) & Git Worktree Isolation
-![Agent Roles Configuration](docs/mockups/agent-roles-mockup.svg)
+<img src="docs/mockups/agent-roles-mockup.svg" alt="Agent Roles Configuration" width="100%" />
 
 ### SSE Live Streaming Console
-![Live Streaming Console](docs/mockups/live-console-mockup.svg)
+<img src="docs/mockups/live-console-mockup.svg" alt="Live Streaming Console" width="100%" />
 
 ## Quick Install
 
