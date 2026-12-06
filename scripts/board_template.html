@@ -1238,6 +1238,10 @@ function render() {
 }
 
 function renderDependencyCanvas(mount, list) {
+  if (!list.length) {
+    mount.innerHTML = `<div class="empty">No tickets match the current filter.</div>`;
+    return;
+  }
   const shell = document.createElement("div");
   shell.className = "canvas-shell";
   shell.innerHTML = `
