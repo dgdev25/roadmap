@@ -207,13 +207,6 @@
     border-color: var(--ink-border);
     box-shadow: 0 1px 2px rgba(36,50,61,.06);
   }
-  .seg-cnt {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    font-weight: 600;
-    color: var(--ink-muted);
-  }
-  .seg-btn.active .seg-cnt { color: var(--brand); }
   .toolbar-right {
     margin-left: auto;
     display: inline-flex;
@@ -857,11 +850,6 @@ let activeId = null;
 
 document.getElementById("search").value = searchQ;
 
-const prevStatus = JSON.parse(sessionStorage.getItem("roadmap_prev") || "{}");
-const nextStatus = {};
-ITEMS.forEach((i) => { nextStatus[i.id] = i.status; });
-sessionStorage.setItem("roadmap_prev", JSON.stringify(nextStatus));
-
 function esc(s) {
   return String(s)
     .replace(/&/g, "&amp;")
@@ -1115,11 +1103,10 @@ async function copyText(text, label) {
 const LINK_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`;
 
 function makeCard(it) {
-  const moved = prevStatus[it.id] && prevStatus[it.id] !== it.status;
   const card = document.createElement("div");
   card.setAttribute("role", "button");
   card.tabIndex = 0;
-  card.className = "card" + (moved ? " moved" : "");
+  card.className = "card";
   card.dataset.id = it.id;
   card.dataset.status = it.status;
   card.onclick = () => openModal(it.id);
@@ -1755,14 +1742,6 @@ function openModal(id, preferredTab) {
       try {
         const d = JSON.parse(ev.data);
         if (d && Array.isArray(d.lines)) pushLines(d.lines);
-      } catch (_) {}
-    });
-
-    es.addEventListener("line", (ev) => {
-      if (streamPaused) return;
-      try {
-        const d = JSON.parse(ev.data);
-        pushLines([d.text || ""]);
       } catch (_) {}
     });
 

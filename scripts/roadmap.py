@@ -1705,17 +1705,6 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         return
                 self.send_response(404)
                 self.end_headers()
-            elif path.startswith("/api/run-log/"):
-                tid = Path(urllib.parse.unquote(path.split("/api/run-log/", 1)[1].strip())).name
-                rdir = runs_dir_for(roadmap_path)
-                lp = rdir / f"{tid}.log"
-                txt = lp.read_text(encoding="utf-8", errors="replace")[-16000:] if (_is_safe_contained_path(lp, rdir) and lp.exists()) else ""
-                payload = json.dumps({"id": tid, "log": txt, "active": active_run_info(roadmap_path)}).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(payload)
             elif path.startswith("/api/run-stream/"):
                 tid = Path(urllib.parse.unquote(path.split("/api/run-stream/", 1)[1].strip())).name
                 rdir = runs_dir_for(roadmap_path)
