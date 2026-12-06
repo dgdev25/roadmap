@@ -22,6 +22,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -349,6 +350,101 @@ def _detached_popen_kwargs() -> dict:
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
         return {"creationflags": flags}
     return {"start_new_session": True}
+
+
+def _terminate_pid(pid: int, *, group: bool = False) -> bool:
+    if pid <= 0 or not _pid_is_alive(pid):
+        return False
+    try:
+        if group and hasattr(os, "killpg") and not sys.platform.startswith("win"):
+            os.killpg(pid, signal.SIGTERM)
+        else:
+            os.kill(pid, signal.SIGTERM)
+        return True
+    except OSError:
+        return False
+
+
+def stop_server(roadmap_path: Path) -> tuple[bool, str]:
+    sp = server_state_path(roadmap_path)
+    if not sp.exists() or sp.is_symlink():
+        return False, "No running board server found."
+    try:
+        info = json.loads(sp.read_text(encoding="utf-8"))
+        pid = int(info.get("pid", 0))
+    except Exception:
+        pid = 0
+    stopped = _terminate_pid(pid)
+    try:
+        sp.unlink()
+    except OSError:
+        pass
+    if stopped:
+        return True, f"Stopped board server (PID {pid})."
+    return False, "Removed stale server.json (server was not running)."
+
+
+def cancel_active_run(roadmap_path: Path, item_id: str | None = None) -> tuple[bool, str]:
+    act = active_run_info(roadmap_path)
+    if not act:
+        return False, "No active agent pipeline is running."
+    if item_id and act.get("id", "").upper() != item_id.upper():
+        return False, f"Active run is for {act.get('id')}, not {item_id}."
+    pid = int(act.get("pid", 0))
+    killed = _terminate_pid(pid, group=True)
+    rdir = runs_dir_for(roadmap_path)
+    log_path = rdir / f"{act.get('id', 'run')}.log"
+    if _is_safe_contained_path(log_path, rdir):
+        try:
+            with open(log_path, "ab") as lf:
+                lf.write(f"\n=== Pipeline cancelled by user (PID {pid}) ===\n".encode("utf-8"))
+        except OSError:
+            pass
+    ap = rdir / "active.json"
+    if ap.exists() and not ap.is_symlink():
+        try:
+            ap.unlink()
+        except OSError:
+            pass
+    return killed, f"Cancelled active pipeline for {act.get('id')} (PID {pid})."
+
+
+def prune_orphan_worktrees(roadmap_path: Path, *, force: bool = False) -> list[str]:
+    repo_root = roadmap_path.resolve().parent
+    if not is_git_repo(repo_root):
+        return []
+    wt_root = repo_root / ".roadmap" / "worktrees"
+    if not wt_root.exists():
+        return []
+    items = {it.id.upper(): it for it in parse_roadmap(roadmap_path)}
+    act = active_run_info(roadmap_path)
+    active_id = act.get("id", "").upper() if act else ""
+    removed: list[str] = []
+    for entry in sorted(wt_root.iterdir()):
+        if not entry.is_dir() or entry.is_symlink():
+            continue
+        eid = entry.name.upper()
+        if eid == active_id:
+            continue
+        it = items.get(eid)
+        if it is not None and it.status == "in_progress" and not force:
+            continue
+        if not force:
+            st = subprocess.run(["git", "-C", str(entry), "status", "--porcelain"], capture_output=True, text=True, check=False)
+            dirty = [ln for ln in (st.stdout or "").splitlines() if ln.strip() and not ln[3:].strip().startswith(".roadmap/")]
+            if dirty:
+                continue
+        cmd = ["git", "-C", str(repo_root), "worktree", "remove"]
+        if force:
+            cmd.append("--force")
+        cmd.append(str(entry))
+        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        if res.returncode == 0:
+            removed.append(entry.name)
+            branch = worktree_branch_for(entry.name)
+            subprocess.run(["git", "-C", str(repo_root), "branch", "-d", branch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    subprocess.run(["git", "-C", str(repo_root), "worktree", "prune"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    return removed
 
 
 def ensure_server_running(roadmap_path: Path) -> str:
@@ -1499,6 +1595,17 @@ def main() -> int:
     p_serve.add_argument("--port", type=int, default=47950)
     p_serve.add_argument("--open", action="store_true")
 
+    p_cancel = sub.add_parser("cancel", help="Terminate the currently running agent pipeline")
+    p_cancel.add_argument("file", nargs="?", default="ROADMAP.md")
+    p_cancel.add_argument("--id", default=None, help="Only cancel if this ticket ID is active")
+
+    p_stop = sub.add_parser("stop-server", help="Stop the detached local board HTTP server")
+    p_stop.add_argument("file", nargs="?", default="ROADMAP.md")
+
+    p_prune = sub.add_parser("prune-worktrees", help="Remove orphaned/completed ticket git worktrees")
+    p_prune.add_argument("file", nargs="?", default="ROADMAP.md")
+    p_prune.add_argument("--force", action="store_true", help="Also remove dirty or in-progress worktrees")
+
     args = parser.parse_args()
     cmd = args.cmd or "status"
     roadmap_path = Path(getattr(args, "file", "ROADMAP.md"))
@@ -1562,6 +1669,18 @@ def main() -> int:
         return run_ticket_pipeline(roadmap_path, args.id)
     elif cmd == "serve":
         return serve_board(roadmap_path, args.port, args.open)
+    elif cmd == "cancel":
+        ok, msg = cancel_active_run(roadmap_path, getattr(args, "id", None))
+        print(msg, file=sys.stdout if ok else sys.stderr)
+        return 0 if ok else 1
+    elif cmd == "stop-server":
+        ok, msg = stop_server(roadmap_path)
+        print(msg, file=sys.stdout if ok else sys.stderr)
+        return 0 if ok else 1
+    elif cmd == "prune-worktrees":
+        pruned = prune_orphan_worktrees(roadmap_path, force=getattr(args, "force", False))
+        print(f"Pruned {len(pruned)} worktree(s): {', '.join(pruned)}" if pruned else "No orphan worktrees to prune.")
+        return 0
 
     items = parse_roadmap(roadmap_path)
     repo_root = roadmap_path.resolve().parent
@@ -1859,6 +1978,16 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "stage": run_info.get("stage"),
                     "agent": run_info.get("agent"),
                 })
+            elif path == "/api/cancel":
+                incoming, _ = self._read_json_body(1024, allow_empty=True)
+                tid = str((incoming or {}).get("id", "")).strip() or None
+                ok, msg = cancel_active_run(roadmap_path, tid)
+                regenerate()
+                self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+            elif path == "/api/shutdown":
+                self._send_json(200, {"ok": True, "message": "Shutting down board server"})
+                stop_event.set()
+                threading.Thread(target=server.shutdown, daemon=True).start()
             else:
                 self.send_response(404)
                 self.end_headers()

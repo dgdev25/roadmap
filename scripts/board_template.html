@@ -1490,6 +1490,7 @@ function openModal(id, preferredTab) {
     const filterEl = bodyEl.querySelector("#c-filter");
     const autoBtn = bodyEl.querySelector("#c-autoscroll");
     const pauseBtn = bodyEl.querySelector("#c-pause");
+    const cancelBtn = bodyEl.querySelector("#c-cancel");
     const copyBtn = bodyEl.querySelector("#c-copy");
     const stepperEl = bodyEl.querySelector("#c-stepper");
     const hitlMockupsEl = bodyEl.querySelector("#c-hitl-mockups");
@@ -1503,6 +1504,7 @@ function openModal(id, preferredTab) {
     function syncHitlState(mockups) {
       if (hitlApprove) hitlApprove.disabled = isLive;
       if (hitlSend) hitlSend.disabled = isLive;
+      if (cancelBtn) cancelBtn.style.display = isLive ? "inline-flex" : "none";
       if (hitlHint) {
         hitlHint.textContent = isLive
           ? "Agent is running — controls unlock when this stage pauses."
@@ -1778,6 +1780,28 @@ function openModal(id, preferredTab) {
       }
       drawLines();
     };
+    if (cancelBtn) {
+      cancelBtn.onclick = async () => {
+        cancelBtn.disabled = true;
+        try {
+          const res = await fetch("/api/cancel", {
+            method: "POST",
+            headers: apiHeaders(),
+            body: JSON.stringify({ id: it.id }),
+          });
+          const d = await res.json().catch(() => ({}));
+          showToast(d.message || (res.ok ? `Cancelled ${it.id}` : "Could not cancel run."));
+          if (res.ok) {
+            isLive = false;
+            syncHitlState();
+          }
+        } catch (_) {
+          showToast("Could not reach local board server to cancel run.");
+        } finally {
+          cancelBtn.disabled = false;
+        }
+      };
+    }
     copyBtn.onclick = () => {
       copyText(lines.map((l) => l.txt).join("\n"), `Copied ${lines.length} log lines`);
     };
@@ -1818,6 +1842,7 @@ function openModal(id, preferredTab) {
               <input class="c-search" id="c-filter" type="search" placeholder="Filter output..." />
               <button class="c-btn on" id="c-autoscroll" type="button">Auto-scroll: ON</button>
               <button class="c-btn" id="c-pause" type="button">Pause</button>
+              <button class="c-btn" id="c-cancel" type="button" style="display:none;border-color:rgba(248,113,113,.5);color:#FCA5A5;">Cancel Run</button>
               <button class="c-btn" id="c-copy" type="button">Copy Log</button>
             </div>
           </div>

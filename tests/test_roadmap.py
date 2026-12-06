@@ -239,6 +239,18 @@ class WorktreeSafetyTests(unittest.TestCase):
         self.assertTrue((repo / ".roadmap" / ".gitignore").exists())
         self.assertIn(".roadmap/", (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8"))
 
+    def test_prune_orphan_worktrees_removes_done_only(self) -> None:
+        repo = self._init_repo()
+        wt_info = roadmap.ensure_ticket_worktree(repo, "RM-01")
+        self.assertIsNotNone(wt_info)
+        # While RM-01 is in_progress, default prune leaves it alone
+        self.assertEqual(roadmap.prune_orphan_worktrees(repo / "ROADMAP.md"), [])
+        # Once marked done, prune removes it
+        roadmap.set_item_status(repo / "ROADMAP.md", "RM-01", "done", None, "Done")
+        pruned = roadmap.prune_orphan_worktrees(repo / "ROADMAP.md")
+        self.assertEqual(pruned, ["RM-01"])
+        self.assertFalse((repo / ".roadmap" / "worktrees" / "RM-01").exists())
+
 
 class HttpServerIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
