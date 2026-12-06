@@ -233,6 +233,12 @@ class WorktreeSafetyTests(unittest.TestCase):
         self.assertTrue((repo / "feature.txt").exists())
         self.assertFalse(wt.exists())
 
+    def test_write_board_auto_ignores_roadmap_dir(self) -> None:
+        repo = self._init_repo()
+        roadmap.write_board_atomic(repo / ".roadmap" / "board.html", "<html></html>")
+        self.assertTrue((repo / ".roadmap" / ".gitignore").exists())
+        self.assertIn(".roadmap/", (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8"))
+
 
 class HttpServerIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
