@@ -11,12 +11,24 @@ A standalone, zero-dependency skill for **Claude Code**, **Codex**, **AGY**, and
 - **Rich Completion History** — Done column sorted newest-first with dedicated **Done** tab (commit SHA, UTC timestamp, summary, and verification bullets) plus one-click copyable `#ID` deep links.
 - **100% Portable** — Python 3.10+ standard library only, zero external packages, zero hardcoded paths.
 
+## How It Builds & Organizes Your Roadmap
+
+Whether you are starting a **greenfield** repo or adopting `/roadmap` in a **brownfield** project:
+
+1. **Reads Existing Docs & Git History** — Scans `README.md`, `PRD.md`, `docs/`, ADRs, `TODO`s, existing `ROADMAP.md` (if present), and recent `git log` commits so completed work is preserved as Done and remaining work is captured accurately.
+2. **Extracts Explicit Dependencies (`[depends: ID]`)** — Links every task to its upstream prerequisites (for example, `APP-101` schema → `APP-102` auth → `APP-201` workspaces → `APP-202` billing).
+3. **Topologically Sorts into Dev Order (`#1..#N`)** — `scripts/roadmap.py` resolves the dependency graph so foundations always precede features that build on them, flags unmet prerequisites (`After APP-202`), and automatically identifies the next unblocked **Ready** ticket for **Auto-Start**.
+4. **Populates All Board Views Automatically** — Renders the **Columns**, **By Epic**, and **Dependency Map** views directly from `ROADMAP.md` with zero manual board maintenance.
+
 ## Previews & Mockups
 
-All previews below use sample `acme-app` data and render directly on GitHub as crisp vector SVGs:
+All previews below use sample `acme-app` data and render directly on GitHub as animated vector SVGs:
 
 ### Live Kanban Board
 <img src="docs/mockups/kanban-board-preview.svg" alt="Kanban Board Preview" width="100%" />
+
+### Interactive Dependency Map
+<img src="docs/mockups/dependency-map-mockup.svg" alt="Dependency Map Preview" width="100%" />
 
 ### Agent Pipeline Roles (`Planner → Builder → Tester`) & Git Worktree Isolation
 <img src="docs/mockups/agent-roles-mockup.svg" alt="Agent Roles Configuration" width="100%" />
