@@ -571,6 +571,29 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(stages_run, ["builder"])
         self.assertEqual(roadmap.load_run_statuses(self.rm).get("PL-01", {}).get("state"), "completed")
 
+    def test_ensure_auto_started_kicks_off_first_ready_ticket_autonomously(self) -> None:
+        self.rm.write_text("# Roadmap\n\n## Core\n- [ ] AU-01 First task\n- [ ] AU-02 Second task [depends: AU-01]\n", encoding="utf-8")
+        roadmap.save_config(self.rm, {"auto_start": True, "worktrees": False})
+        spawned: list[str] = []
+
+        def fake_spawn(rp: Path, item: roadmap.RoadmapItem, append_log: bool = False):
+            spawned.append(item.id)
+            return {"id": item.id, "stage": "builder", "agent": "codex", "pid": os.getpid()}
+
+        with mock.patch.object(roadmap, "spawn_agent_for_ticket", side_effect=fake_spawn):
+            item, info = roadmap.ensure_auto_started(self.rm)
+        self.assertIsNotNone(item)
+        self.assertEqual(item.id, "AU-01")
+        self.assertEqual(spawned, ["AU-01"])
+
+        # Does not re-spawn a ticket paused in awaiting_approval
+        roadmap.record_run_status(self.rm, "AU-01", "awaiting_approval", stage="builder", exit_code=0)
+        spawned.clear()
+        with mock.patch.object(roadmap, "spawn_agent_for_ticket", side_effect=fake_spawn):
+            item2, info2 = roadmap.ensure_auto_started(self.rm)
+        self.assertIsNone(item2)
+        self.assertEqual(spawned, [])
+
 
 if __name__ == "__main__":
     unittest.main()

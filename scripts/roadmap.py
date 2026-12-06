@@ -1621,14 +1621,43 @@ def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -
 
 def start_next_ready(roadmap_path: Path, spawn: bool = False) -> tuple[RoadmapItem | None, dict | None]:
     items = parse_roadmap(roadmap_path)
-    active = next((i for i in items if i.status == "in_progress"), None)
+    active_ids = {r.get("id", "").upper() for r in active_runs_info(roadmap_path)}
+    statuses = load_run_statuses(roadmap_path)
+    paused_states = {"awaiting_approval", "failed", "cancelled"}
+    active = next(
+        (
+            i
+            for i in items
+            if i.status == "in_progress"
+            and i.id.upper() not in active_ids
+            and (statuses.get(i.id) or {}).get("state") not in paused_states
+        ),
+        None,
+    )
     if active is None:
+        # Don't start another ticket if an existing in_progress ticket is running or paused and we're at capacity
+        cfg = load_config(roadmap_path)
+        max_parallel = max(1, int(cfg.get("max_parallel", 1) or 1)) if cfg.get("worktrees", True) else 1
+        in_prog_count = sum(1 for i in items if i.status == "in_progress")
+        if in_prog_count >= max_parallel:
+            return None, None
         active = next((i for i in items if i.status == "todo" and not i.waiting_on), None)
         if not active:
             return None, None
         set_item_status(roadmap_path, active.id, "in_progress", None, None)
     run_info = spawn_agent_for_ticket(roadmap_path, active) if spawn else None
     return active, run_info
+
+
+def ensure_auto_started(roadmap_path: Path) -> tuple[RoadmapItem | None, dict | None]:
+    """If auto_start is enabled and capacity is available, kick off the next ready ticket autonomously."""
+    cfg = load_config(roadmap_path)
+    if not cfg.get("auto_start", False):
+        return None, None
+    max_parallel = max(1, int(cfg.get("max_parallel", 1) or 1)) if cfg.get("worktrees", True) else 1
+    if len(active_runs_info(roadmap_path)) >= max_parallel:
+        return None, None
+    return start_next_ready(roadmap_path, spawn=True)
 
 
 def finish_active(
@@ -2006,6 +2035,17 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             return render_board_html(items, repo_root.name, roadmap_path, api_token=session_token)
         return board_path.read_text(encoding="utf-8")
 
+    auto_start_lock = threading.Lock()
+
+    def maybe_auto_start() -> None:
+        if not auto_start_lock.acquire(blocking=False):
+            return
+        try:
+            ensure_auto_started(roadmap_path)
+        finally:
+            auto_start_lock.release()
+
+    maybe_auto_start()
     regenerate(force_write=True)
 
     class Handler(BaseHTTPRequestHandler):
@@ -2069,6 +2109,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             if path == "/health":
                 self._send_json(200, {"ok": True, "roadmap": str(roadmap_path.resolve()), "pid": os.getpid()})
             elif path == "/api/state":
+                maybe_auto_start()
                 items = parse_roadmap(roadmap_path)
                 enriched, meta, _ = build_board_state(items, repo_root.name, roadmap_path, api_token=None)
                 meta.pop("api_token", None)
