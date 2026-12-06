@@ -893,27 +893,40 @@ function apiHeaders() {
   return h;
 }
 
+let autoStartBusy = false;
 document.getElementById("auto-start-btn").onclick = async () => {
-  const nextVal = !autoStart;
-  if (location.protocol === "http:" || location.protocol === "https:") {
-    try {
-      const res = await fetch("/api/auto-start", {
-        method: "POST",
-        headers: apiHeaders(),
-        body: JSON.stringify({ enabled: nextVal }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        autoStart = Boolean(data.auto_start);
-        document.getElementById("auto-start-btn").setAttribute("aria-checked", String(autoStart));
-        const agentMsg = data.agent ? ` & spawned ${data.agent} (PID ${data.pid})` : "";
-        showToast(data.started ? `Auto-Start ON — ${data.started}${agentMsg}` : `Auto-Start ${autoStart ? "ON" : "OFF"}`);
-        if (data.started) setTimeout(() => location.reload(), 400);
-        return;
-      }
-    } catch (_) {}
+  if (autoStartBusy) return;
+  if (location.protocol !== "http:" && location.protocol !== "https:") {
+    showToast("Static file mode cannot write to disk — run 'roadmap.py serve --open' for live UI toggle, or 'roadmap.py auto-start on'.");
+    return;
   }
-  showToast("Static file mode cannot write to disk — run 'roadmap.py serve --open' for live UI toggle, or 'roadmap.py auto-start on'.");
+  const btn = document.getElementById("auto-start-btn");
+  const nextVal = !autoStart;
+  autoStartBusy = true;
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/auto-start", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({ enabled: nextVal }),
+    });
+    let data = {};
+    try { data = await res.json(); } catch (_) {}
+    if (res.ok) {
+      autoStart = Boolean(data.auto_start);
+      btn.setAttribute("aria-checked", String(autoStart));
+      const agentMsg = data.agent ? ` & spawned ${data.agent} (PID ${data.pid})` : "";
+      showToast(data.started ? `Auto-Start ON — ${data.started}${agentMsg}` : `Auto-Start ${autoStart ? "ON" : "OFF"}`);
+      if (data.started) setTimeout(() => pollBoardState(), 350);
+    } else {
+      showToast((data && data.error) || `Could not update Auto-Start (HTTP ${res.status}).`);
+    }
+  } catch (_) {
+    showToast("Could not reach local board server to update Auto-Start.");
+  } finally {
+    autoStartBusy = false;
+    btn.disabled = false;
+  }
 };
 
 document.getElementById("hide-done-btn").onclick = () => {
