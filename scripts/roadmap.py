@@ -1,0 +1,1460 @@
+#!/usr/bin/env python3
+"""Deterministic ROADMAP.md parser, dependency-sorted terminal checklist, and F1 Williams live Kanban.
+
+Zero external dependencies, zero web server required.
+- Parses both checkbox roadmaps and Jira/Epic story headings with full body text.
+- Sorts tasks in topological development order (respecting depends/blocked-by/requires tags).
+- Atomically regenerates `.roadmap/board.html` styled with the Atlassian Williams Racing tokens,
+  clickable ticket detail modals, and quiet 3-second auto-refresh (auto-paused while modal is open).
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import heapq
+import html
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+CHECKBOX_RE = re.compile(r"^(\s*-\s*)\[([ xX~!/])\]\s+(.*)$")
+STORY_HEADING_RE = re.compile(r"^(#{3,4})\s+`?([A-Z][A-Z0-9]+-\d+)`?\s*[—–-]\s*(.+)$")
+ID_PREFIX_RE = re.compile(r"^`?([A-Z][A-Z0-9]+-\d+)`?[\s:—–-]+(.+)$")
+TAG_RE = re.compile(r"\[([^\]]+)\]")
+DEP_TAG_RE = re.compile(r"^(?:depends(?:-on)?|blocked(?:-by)?|requires|after)\s*:\s*(.+)$", re.IGNORECASE)
+DEP_LINE_RE = re.compile(r"(?:depends\s+on|blocked\s+by|requires)\s*:\s*(.+)$", re.IGNORECASE)
+ID_TOKEN_RE = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
+
+
+@dataclass
+class RoadmapItem:
+    id: str
+    title: str
+    section: str
+    status: str  # todo | in_progress | blocked | done
+    tags: list[str]
+    line: int
+    kind: str  # checkbox | story_heading
+    details: list[str] = field(default_factory=list)
+    depends_on: list[str] = field(default_factory=list)
+    waiting_on: list[str] = field(default_factory=list)
+    order: int = 0
+    completed_summary: str = ""
+    completed_details: list[str] = field(default_factory=list)
+
+
+def extract_deps(tags: list[str], details: list[str], self_id: str) -> list[str]:
+    deps: list[str] = []
+    for t in tags:
+        m = DEP_TAG_RE.match(t.strip())
+        if m:
+            deps.extend(ID_TOKEN_RE.findall(m.group(1).upper()))
+    for line in details:
+        m = DEP_LINE_RE.search(line)
+        if m:
+            deps.extend(ID_TOKEN_RE.findall(m.group(1).upper()))
+    seen: set[str] = set()
+    out: list[str] = []
+    for d in deps:
+        if d != self_id and d not in seen:
+            seen.add(d)
+            out.append(d)
+    return out
+
+
+def sort_dev_order(items: list[RoadmapItem]) -> list[RoadmapItem]:
+    """Topological sort by explicit dependencies, breaking ties by original document order."""
+    by_id = {it.id.upper(): idx for idx, it in enumerate(items)}
+    n = len(items)
+    in_deg = [0] * n
+    adj: list[list[int]] = [[] for _ in range(n)]
+
+    for idx, it in enumerate(items):
+        valid_deps: list[str] = []
+        for dep in it.depends_on:
+            dep_u = dep.upper()
+            if dep_u in by_id:
+                dep_idx = by_id[dep_u]
+                adj[dep_idx].append(idx)
+                in_deg[idx] += 1
+                valid_deps.append(items[dep_idx].id)
+        it.depends_on = valid_deps
+
+    heap: list[int] = [i for i in range(n) if in_deg[i] == 0]
+    heapq.heapify(heap)
+    ordered_indices: list[int] = []
+    visited = [False] * n
+
+    while len(ordered_indices) < n:
+        if not heap:
+            # Break any dependency cycle deterministically by document order
+            next_unvisited = next(i for i in range(n) if not visited[i])
+            heapq.heappush(heap, next_unvisited)
+        u = heapq.heappop(heap)
+        if visited[u]:
+            continue
+        visited[u] = True
+        ordered_indices.append(u)
+        for v in adj[u]:
+            in_deg[v] -= 1
+            if in_deg[v] == 0 and not visited[v]:
+                heapq.heappush(heap, v)
+
+    done_ids = {it.id.upper() for it in items if it.status == "done"}
+    result: list[RoadmapItem] = []
+    for pos, idx in enumerate(ordered_indices, 1):
+        it = items[idx]
+        it.order = pos
+        it.waiting_on = [d for d in it.depends_on if d.upper() not in done_ids]
+        result.append(it)
+    return result
+
+
+def parse_roadmap(path: Path) -> list[RoadmapItem]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    items: list[RoadmapItem] = []
+    current_h2 = "Roadmap"
+    current_h3 = ""
+    auto_idx = 0
+
+    i = 0
+    total_lines = len(lines)
+    while i < total_lines:
+        raw = lines[i]
+        lineno = i + 1
+        stripped = raw.strip()
+
+        if stripped.startswith("## ") and not stripped.startswith("### "):
+            current_h2 = stripped[3:].strip()
+            current_h3 = ""
+            i += 1
+            continue
+
+        sm = STORY_HEADING_RE.match(stripped)
+        if sm:
+            item_id = sm.group(2)
+            rest = sm.group(3).strip()
+            status = "todo"
+            if "✅" in rest or "[DONE]" in rest.upper():
+                status = "done"
+            elif "[IN PROGRESS]" in rest.upper() or "🔄" in rest:
+                status = "in_progress"
+            elif "[BLOCKED]" in rest.upper():
+                status = "blocked"
+            tags = [t for t in TAG_RE.findall(rest) if t.upper() not in ("DONE", "IN PROGRESS", "BLOCKED")]
+            clean_title = re.sub(r"`\s*`", "", TAG_RE.sub("", rest)).replace("✅", "").replace("🔄", "").strip()
+            section = f"{current_h2} · {current_h3}" if current_h3 else current_h2
+
+            details: list[str] = []
+            j = i + 1
+            while j < total_lines:
+                nxt = lines[j].strip()
+                if nxt.startswith("#") or nxt == "---":
+                    break
+                if nxt:
+                    details.append(lines[j].rstrip())
+                j += 1
+
+            deps = extract_deps(tags, details, item_id)
+            display_tags = [t for t in tags if not DEP_TAG_RE.match(t.strip())]
+            items.append(RoadmapItem(item_id, clean_title, section, status, display_tags, lineno, "story_heading", details, deps))
+            i = j
+            continue
+
+        if stripped.startswith("### "):
+            current_h3 = stripped[4:].strip()
+            i += 1
+            continue
+
+        cm = CHECKBOX_RE.match(raw)
+        if cm:
+            indent = len(raw) - len(raw.lstrip(" "))
+            mark = cm.group(2)
+            body = cm.group(3).strip()
+            if mark in ("x", "X"):
+                status = "done"
+            elif mark in ("~", "/"):
+                status = "in_progress"
+            elif mark == "!":
+                status = "blocked"
+            else:
+                status = "todo"
+            tags = TAG_RE.findall(body)
+            if status == "todo" and any(t.lower().startswith("blocked") for t in tags):
+                status = "blocked"
+            im = ID_PREFIX_RE.match(body)
+            if im:
+                item_id = im.group(1)
+                clean_title = re.sub(r"`\s*`", "", TAG_RE.sub("", im.group(2))).strip()
+            else:
+                auto_idx += 1
+                item_id = f"RM-{auto_idx:02d}"
+                clean_title = re.sub(r"`\s*`", "", TAG_RE.sub("", body)).strip()
+            section = f"{current_h2} · {current_h3}" if current_h3 else current_h2
+
+            details = []
+            j = i + 1
+            while j < total_lines:
+                nxt_raw = lines[j]
+                nxt = nxt_raw.strip()
+                if not nxt:
+                    j += 1
+                    continue
+                nxt_indent = len(nxt_raw) - len(nxt_raw.lstrip(" "))
+                if nxt.startswith("#") or nxt == "---" or nxt_indent <= indent:
+                    break
+                if CHECKBOX_RE.match(nxt_raw):
+                    break
+                details.append(nxt_raw.rstrip())
+                j += 1
+
+            deps = extract_deps(tags, details, item_id)
+            display_tags = [t for t in tags if not DEP_TAG_RE.match(t.strip())]
+            items.append(RoadmapItem(item_id, clean_title, section, status, display_tags, lineno, "checkbox", details, deps))
+            i = j
+            continue
+
+        i += 1
+
+    return sort_dev_order(items)
+
+
+def set_item_status(
+    path: Path,
+    target_id: str,
+    new_status: str,
+    sha: str | None,
+    summary: str | None = None,
+    done_details: list[str] | None = None,
+) -> bool:
+    items = parse_roadmap(path)
+    match = next((it for it in items if it.id.lower() == target_id.lower()), None)
+    if not match:
+        return False
+
+    lines = path.read_text(encoding="utf-8").splitlines()
+    idx = match.line - 1
+    orig = lines[idx]
+    today = datetime.date.today().isoformat()
+    stamp = f" ({today}, {sha[:7]})" if sha else f" ({today})"
+
+    if match.kind == "checkbox":
+        mark_map = {"todo": " ", "in_progress": "~", "blocked": "!", "done": "x"}
+        m = CHECKBOX_RE.match(orig)
+        if not m:
+            return False
+        body = re.sub(r"\s*\(\d{4}-\d{2}-\d{2}(?:,\s*[0-9a-f]{7,40})?\)\s*$", "", m.group(3)).strip()
+        suffix = stamp if new_status == "done" else ""
+        lines[idx] = f"{m.group(1)}[{mark_map[new_status]}] {body}{suffix}"
+        child_indent = " " * (len(orig) - len(orig.lstrip(" ")) + 2)
+    else:
+        cleaned = re.sub(r"\s*(\[DONE\]|\[IN PROGRESS\]|\[BLOCKED\]|✅|🔄)\s*", " ", orig).strip()
+        badge = {"todo": "", "in_progress": " [IN PROGRESS]", "blocked": " [BLOCKED]", "done": " ✅"}[new_status]
+        lines[idx] = f"{cleaned}{badge}"
+        child_indent = ""
+
+    if new_status == "done" and summary and summary.strip():
+        clean_sum = " ".join(summary.strip().split())
+        new_block = [f"{child_indent}- **Completed:** {clean_sum}{stamp}"]
+        for d in (done_details or []):
+            ds = " ".join(d.strip().split())
+            if ds:
+                new_block.append(f"{child_indent}  - {ds}")
+        end = idx + 1
+        existing_start = None
+        existing_end = None
+        base_indent = len(orig) - len(orig.lstrip(" "))
+        while end < len(lines):
+            nxt = lines[end]
+            nxt_s = nxt.strip()
+            if nxt_s.startswith("#") or nxt_s == "---":
+                break
+            if match.kind == "checkbox" and nxt_s:
+                nxt_indent = len(nxt) - len(nxt.lstrip(" "))
+                if nxt_indent <= base_indent or CHECKBOX_RE.match(nxt):
+                    break
+            if re.match(r"^\s*-\s*\*\*Completed:\*\*", nxt, re.IGNORECASE):
+                existing_start = end
+                comp_indent = len(nxt) - len(nxt.lstrip(" "))
+                j = end + 1
+                while j < len(lines) and lines[j].strip() and (len(lines[j]) - len(lines[j].lstrip(" "))) > comp_indent:
+                    j += 1
+                existing_end = j
+            end += 1
+        if existing_start is not None and existing_end is not None:
+            lines[existing_start:existing_end] = new_block
+        else:
+            insert_at = end
+            while insert_at > idx + 1 and not lines[insert_at - 1].strip():
+                insert_at -= 1
+            lines[insert_at:insert_at] = new_block
+
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if new_status == "done":
+        record_completion_time(path, match.id)
+    return True
+
+
+def server_state_path(roadmap_path: Path) -> Path:
+    return roadmap_path.resolve().parent / ".roadmap" / "server.json"
+
+
+def _server_alive(port: int) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=0.4) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def _pick_free_port(preferred: int = 47950) -> int:
+    for p in range(preferred, preferred + 50):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", p))
+                return p
+            except OSError:
+                continue
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def ensure_server_running(roadmap_path: Path) -> str:
+    """Start (or reuse) a detached local HTTP bridge for this repo so UI toggles work with zero flags."""
+    sp = server_state_path(roadmap_path)
+    if sp.exists():
+        try:
+            info = json.loads(sp.read_text(encoding="utf-8"))
+            port = int(info.get("port", 0))
+            if port and _server_alive(port):
+                return f"http://127.0.0.1:{port}/"
+        except Exception:
+            pass
+
+    port = _pick_free_port(47950)
+    cmd = [sys.executable, "-B", str(Path(__file__).resolve()), "serve", str(roadmap_path.resolve()), "--port", str(port)]
+    if sys.platform.startswith("linux") and shutil.which("setsid"):
+        subprocess.run(
+            ["setsid", "-f", *cmd],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    else:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        proc.returncode = 0
+
+    for _ in range(20):
+        if _server_alive(port):
+            return f"http://127.0.0.1:{port}/"
+        time.sleep(0.1)
+    return (roadmap_path.resolve().parent / ".roadmap" / "board.html").as_uri()
+
+
+def render_terminal(items: list[RoadmapItem], roadmap_path: Path, board_url: str) -> str:
+    use_color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+    c_reset = "\033[0m" if use_color else ""
+    c_green = "\033[32m" if use_color else ""
+    c_yellow = "\033[33m" if use_color else ""
+    c_red = "\033[31m" if use_color else ""
+    c_dim = "\033[2m" if use_color else ""
+    c_bold = "\033[1m" if use_color else ""
+
+    total = len(items)
+    done = sum(1 for i in items if i.status == "done")
+    in_prog = sum(1 for i in items if i.status == "in_progress")
+    blocked = sum(1 for i in items if i.status == "blocked")
+    pct = int(round((done / total) * 100)) if total else 0
+    bar_w = 24
+    filled = int(round((done / total) * bar_w)) if total else 0
+    bar = "█" * filled + "░" * (bar_w - filled)
+
+    out = [
+        f"{c_bold}ROADMAP{c_reset}  [{c_green}{bar}{c_reset}] {done}/{total} ({pct}%)  "
+        f"{c_yellow}in-progress: {in_prog}{c_reset}  {c_red}blocked: {blocked}{c_reset}  (dev order)",
+        f"{c_dim}File:  file://{roadmap_path.resolve()}{c_reset}",
+        f"{c_dim}Board: {board_url}{c_reset}",
+        "",
+    ]
+
+    last_section = None
+    glyph = {
+        "done": f"{c_green}[x]{c_reset}",
+        "in_progress": f"{c_yellow}[~]{c_reset}",
+        "blocked": f"{c_red}[!]{c_reset}",
+        "todo": "[ ]",
+    }
+    for it in items:
+        if it.section != last_section:
+            out.append(f"{c_bold}{it.section}{c_reset}")
+            last_section = it.section
+        dep_str = f" {c_yellow}(after: {', '.join(it.waiting_on)}){c_reset}" if it.waiting_on else ""
+        tag_str = f" {c_dim}{' '.join('[' + t + ']' for t in it.tags)}{c_reset}" if it.tags else ""
+        out.append(f"  {glyph[it.status]} #{it.order:<2} {it.id:<10} {it.title}{dep_str}{tag_str}")
+
+    return "\n".join(out)
+
+
+def _epic_slug_and_label(section: str) -> tuple[str, str]:
+    label = section.split(" · ")[-1].strip() if " · " in section else section.strip()
+    label = re.sub(r"\s*\([^)]*\)\s*$", "", label).strip() or "Roadmap"
+    slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "roadmap"
+    return slug, label
+
+
+def _extract_completed_block(details: list[str]) -> tuple[str, list[str], list[str]]:
+    """Split ticket details into (completed_summary, completed_sub_bullets, remaining_overview_details)."""
+    summary = ""
+    comp_bullets: list[str] = []
+    overview: list[str] = []
+    i = 0
+    while i < len(details):
+        line = details[i]
+        m = re.match(r"^(\s*)-\s*\*\*Completed:\*\*\s*(.+)$", line, re.IGNORECASE)
+        if m:
+            comp_indent = len(m.group(1))
+            summary = m.group(2).strip()
+            i += 1
+            while i < len(details):
+                nxt = details[i]
+                nxt_indent = len(nxt) - len(nxt.lstrip(" "))
+                if nxt_indent > comp_indent:
+                    comp_bullets.append(re.sub(r"^\s*-\s*", "", nxt).strip())
+                    i += 1
+                else:
+                    break
+            continue
+        overview.append(line)
+        i += 1
+    return summary, comp_bullets, overview
+
+
+def _extract_completed_sha(summary: str) -> str:
+    m = re.search(r"\(\d{4}-\d{2}-\d{2},\s*([0-9a-f]{7,40})\)", summary)
+    return m.group(1) if m else ""
+
+
+def _extract_story(details: list[str]) -> str:
+    for line in details:
+        m = re.match(r"^\s*-\s*\*\*Story:\*\*\s*(.+)$", line, re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
+    for line in details:
+        if re.match(r"^\s*-\s*\*\*Completed:\*\*", line, re.IGNORECASE):
+            continue
+        s = re.sub(r"^\s*-\s*", "", line).strip()
+        if s and not s.lower().startswith("**acceptance criteria"):
+            return s
+    return ""
+
+
+def history_path_for(roadmap_path: Path) -> Path:
+    return roadmap_path.resolve().parent / ".roadmap" / "history.json"
+
+
+def load_history(roadmap_path: Path) -> dict[str, str]:
+    hp = history_path_for(roadmap_path)
+    if hp.exists():
+        try:
+            data = json.loads(hp.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {str(k).upper(): str(v) for k, v in data.items()}
+        except Exception:
+            pass
+    return {}
+
+
+def record_completion_time(roadmap_path: Path, item_id: str) -> None:
+    hist = load_history(roadmap_path)
+    hist[item_id.upper()] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    hp = history_path_for(roadmap_path)
+    hp.parent.mkdir(parents=True, exist_ok=True)
+    hp.write_text(json.dumps(hist, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def config_path_for(roadmap_path: Path) -> Path:
+    return roadmap_path.resolve().parent / ".roadmap" / "config.json"
+
+
+def load_config(roadmap_path: Path) -> dict:
+    cp = config_path_for(roadmap_path)
+    if cp.exists():
+        try:
+            data = json.loads(cp.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                out = dict(data)
+                out["auto_start"] = bool(out.get("auto_start", False))
+                out["worktrees"] = bool(out.get("worktrees", True))
+                return out
+        except Exception:
+            pass
+    return {"auto_start": False, "worktrees": True}
+
+
+def save_config(roadmap_path: Path, updates: dict) -> dict:
+    cp = config_path_for(roadmap_path)
+    cp.parent.mkdir(parents=True, exist_ok=True)
+    merged = load_config(roadmap_path)
+    merged.update(updates)
+    merged["auto_start"] = bool(merged.get("auto_start", False))
+    merged["worktrees"] = bool(merged.get("worktrees", True))
+    cp.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+    return merged
+
+
+def is_git_repo(repo_root: Path) -> bool:
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "--is-inside-work-tree"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        ).strip()
+        return out == "true"
+    except Exception:
+        return False
+
+
+def worktree_path_for(repo_root: Path, item_id: str) -> Path:
+    return repo_root / ".roadmap" / "worktrees" / item_id
+
+
+def worktree_branch_for(item_id: str) -> str:
+    slug = re.sub(r"[^a-z0-9._-]+", "-", item_id.lower()).strip("-") or "ticket"
+    return f"roadmap/{slug}"
+
+
+def ensure_ticket_worktree(repo_root: Path, item_id: str) -> tuple[Path, str] | None:
+    if not is_git_repo(repo_root):
+        return None
+    wt = worktree_path_for(repo_root, item_id)
+    branch = worktree_branch_for(item_id)
+    if (wt / ".git").exists():
+        return wt, branch
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    branch_exists = subprocess.run(
+        ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
+        check=False,
+    ).returncode == 0
+    cmd = (
+        ["git", "-C", str(repo_root), "worktree", "add", str(wt), branch]
+        if branch_exists
+        else ["git", "-C", str(repo_root), "worktree", "add", "-b", branch, str(wt), "HEAD"]
+    )
+    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    if res.returncode != 0:
+        return None
+    return wt, branch
+
+
+def merge_and_cleanup_worktree(repo_root: Path, item_id: str) -> bool:
+    if not is_git_repo(repo_root):
+        return False
+    wt = worktree_path_for(repo_root, item_id)
+    branch = worktree_branch_for(item_id)
+    if not wt.exists():
+        return False
+    merge_res = subprocess.run(
+        ["git", "-C", str(repo_root), "merge", "--no-edit", branch],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if merge_res.returncode != 0:
+        subprocess.run(
+            ["git", "-C", str(repo_root), "merge", "--abort"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        return False
+    subprocess.run(
+        ["git", "-C", str(repo_root), "worktree", "remove", "--force", str(wt)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    subprocess.run(
+        ["git", "-C", str(repo_root), "branch", "-d", branch],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return True
+
+
+def git_short_head(repo_root: Path) -> str | None:
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        ).strip()
+        return out or None
+    except Exception:
+        return None
+
+
+def runs_dir_for(roadmap_path: Path) -> Path:
+    return roadmap_path.resolve().parent / ".roadmap" / "runs"
+
+
+def active_run_info(roadmap_path: Path) -> dict | None:
+    ap = runs_dir_for(roadmap_path) / "active.json"
+    if not ap.exists():
+        return None
+    try:
+        info = json.loads(ap.read_text(encoding="utf-8"))
+        pid = int(info.get("pid", 0))
+        if pid > 0:
+            os.kill(pid, 0)
+            return info
+    except Exception:
+        pass
+    return None
+
+
+SUPPORTED_CLIS = ("claude", "codex", "agy")
+
+
+def detect_installed_clis() -> list[str]:
+    return [name for name in SUPPORTED_CLIS if shutil.which(name)]
+
+
+def default_roles(installed: list[str]) -> dict[str, str]:
+    if len(installed) >= 3:
+        return {"planner": installed[0], "builder": installed[1], "tester": installed[2]}
+    if len(installed) == 2:
+        return {"planner": installed[0], "builder": installed[1], "tester": installed[0]}
+    if len(installed) == 1:
+        return {"planner": "none", "builder": installed[0], "tester": "none"}
+    return {"planner": "none", "builder": "none", "tester": "none"}
+
+
+def effective_roles(cfg: dict, installed: list[str] | None = None) -> dict[str, str]:
+    avail = installed if installed is not None else detect_installed_clis()
+    defaults = default_roles(avail)
+    raw = cfg.get("roles") if isinstance(cfg.get("roles"), dict) else {}
+    custom_env = bool(os.environ.get("ROADMAP_AGENT_CMD", "").strip())
+    valid_opt = set(avail) | {"none"} | ({"custom"} if custom_env else set())
+    valid_req = set(avail) | ({"custom"} if custom_env else set())
+    out: dict[str, str] = {}
+    for role in ("planner", "builder", "tester"):
+        val = str(raw.get(role, "")).strip().lower()
+        allowed = valid_req if role == "builder" else valid_opt
+        if val in allowed:
+            out[role] = val
+        elif custom_env and role == "builder":
+            out[role] = "custom"
+        else:
+            out[role] = defaults[role]
+    return out
+
+
+def command_for_cli(cli: str, prompt: str) -> tuple[str, list[str]] | None:
+    custom = os.environ.get("ROADMAP_AGENT_CMD", "").strip()
+    if custom:
+        import shlex
+        return (cli if cli and cli != "none" else "custom"), shlex.split(custom) + [prompt]
+    name = cli.strip().lower()
+    if name not in SUPPORTED_CLIS:
+        return None
+    exe = shutil.which(name)
+    if not exe:
+        return None
+    if name == "claude":
+        return "claude", [exe, "-p", prompt, "--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose"]
+    if name == "codex":
+        return "codex", [exe, "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", prompt]
+    if name == "agy":
+        return "agy", [exe, "-p", prompt, "--dangerously-skip-permissions", "--output-format", "stream-json"]
+    return None
+
+
+def _stage_prompts(
+    item: RoadmapItem,
+    roadmap_path: Path,
+    plan_path: Path,
+    has_planner: bool,
+    has_tester: bool,
+) -> dict[str, str]:
+    script_path = Path(__file__).resolve()
+    details_txt = "\n".join(item.details) if item.details else "(see ROADMAP.md)"
+    header = (
+        f"Roadmap ticket {item.id}: {item.title}\n"
+        f"Section: {item.section}\n"
+        f"Details:\n{details_txt}\n\n"
+    )
+    finish_cmd = (
+        f'python3 "{script_path}" finish '
+        f'--summary "<concise summary of what was built>" '
+        f'--detail "<deliverable 1>" --detail "<verification>" '
+        f'"{roadmap_path.resolve()}"'
+    )
+    planner_prompt = (
+        header
+        + "Role: PLANNER (Stage 1).\n"
+        + f"1. Inspect the codebase and acceptance criteria for {item.id}.\n"
+        + f"2. Write a concise, concrete implementation & verification plan to: {plan_path}\n"
+        + "3. Do NOT edit production code or mark the ticket done; the Builder stage runs next.\n"
+    )
+    builder_steps = (
+        f"1. Read the implementation plan at {plan_path} if it exists.\n"
+        if has_planner
+        else ""
+    )
+    if has_tester:
+        builder_tail = (
+            "2. Implement the ticket cleanly and make sure the project compiles and passes lints.\n"
+            "3. Leave the working tree ready for the Tester stage (do NOT run roadmap.py finish yet).\n"
+        )
+    else:
+        builder_tail = (
+            "2. Implement the ticket cleanly and run all project tests/lints until passing.\n"
+            "3. Commit your changes.\n"
+            f"4. Finish the ticket by running:\n   {finish_cmd}\n"
+        )
+    builder_prompt = header + "Role: BUILDER.\n" + builder_steps + builder_tail
+    tester_prompt = (
+        header
+        + "Role: TESTER (Final Verification Stage).\n"
+        + "1. Review `git status` and `git diff` against the ticket acceptance criteria.\n"
+        + "2. Run the project's test suite, typechecks, and linters; fix any issues you find.\n"
+        + "3. Commit the verified changes cleanly.\n"
+        + f"4. Finish the ticket by running:\n   {finish_cmd}\n"
+    )
+    return {"planner": planner_prompt, "builder": builder_prompt, "tester": tester_prompt}
+
+
+def _summarize_tool_input(inp: object) -> str:
+    if not isinstance(inp, dict):
+        return str(inp)[:120] if inp else ""
+    for k in ("command", "CommandLine", "file_path", "path", "Path", "TargetFile", "pattern", "query", "toolSummary"):
+        v = inp.get(k)
+        if v:
+            s = str(v).replace("\n", " ").strip()
+            return s[:140] + ("..." if len(s) > 140 else "")
+    return ""
+
+
+def _format_stream_line(cli_name: str, raw_line: str, delta_buf: list[str]) -> list[str]:
+    stripped = raw_line.strip()
+    if not stripped:
+        return []
+    if cli_name not in ("claude", "agy") or not stripped.startswith("{"):
+        return [raw_line.rstrip("\r\n")]
+    try:
+        ev = json.loads(stripped)
+    except Exception:
+        return [raw_line.rstrip("\r\n")]
+    if not isinstance(ev, dict):
+        return []
+
+    out: list[str] = []
+    # Claude Code stream-json
+    etype = ev.get("type")
+    if etype == "system":
+        return []
+    if etype == "assistant":
+        msg = ev.get("message") or {}
+        for blk in msg.get("content") or []:
+            if not isinstance(blk, dict):
+                continue
+            btype = blk.get("type")
+            if btype == "tool_use":
+                name = blk.get("name", "tool")
+                arg = _summarize_tool_input(blk.get("input"))
+                out.append(f"▸ {name} {arg}".strip())
+            elif btype == "text":
+                for ln in str(blk.get("text", "")).splitlines():
+                    if ln.strip():
+                        out.append(ln)
+        return out
+    if etype == "user":
+        msg = ev.get("message") or {}
+        for blk in msg.get("content") or []:
+            if isinstance(blk, dict) and blk.get("type") == "tool_result" and blk.get("is_error"):
+                snippet = str(blk.get("content", ""))[:180].replace("\n", " ")
+                out.append(f"error: {snippet}")
+        return out
+    if etype == "result":
+        if ev.get("is_error"):
+            out.append(f"error: {str(ev.get('result', 'failed'))[:200]}")
+        else:
+            dur = ev.get("duration_ms")
+            dur_s = f" ({dur / 1000:.1f}s)" if isinstance(dur, (int, float)) else ""
+            out.append(f"✓ {cli_name} finished{dur_s}")
+        return out
+
+    # AGY CLI stream-json
+    aev = ev.get("event")
+    if aev == "init":
+        return [f"[{cli_name}] session initialized"]
+    if aev == "step_update":
+        su = ev.get("step_update") or {}
+        stype = str(su.get("step_type", ""))
+        state = str(su.get("state", ""))
+        delta = su.get("text_delta")
+        if delta:
+            delta_buf.append(str(delta))
+            joined = "".join(delta_buf)
+            if "\n" in joined:
+                parts = joined.split("\n")
+                for ln in parts[:-1]:
+                    if ln.strip():
+                        out.append(ln)
+                delta_buf.clear()
+                if parts[-1]:
+                    delta_buf.append(parts[-1])
+        elif stype and stype not in ("user_input", "agent_response", "thinking"):
+            tname = su.get("tool_name") or stype
+            arg = _summarize_tool_input(su.get("tool_input") or su.get("input") or su)
+            if state in ("ACTIVE", "RUNNING", ""):
+                out.append(f"▸ {tname} {arg}".strip())
+        if state == "DONE" and delta_buf:
+            rem = "".join(delta_buf).strip()
+            delta_buf.clear()
+            if rem:
+                out.append(rem)
+        return out
+    if aev == "result":
+        if delta_buf:
+            rem = "".join(delta_buf).strip()
+            delta_buf.clear()
+            if rem:
+                out.append(rem)
+        res = ev.get("result") or {}
+        status = str(res.get("status", "DONE"))
+        dur = res.get("duration_seconds")
+        dur_s = f" ({dur:.1f}s)" if isinstance(dur, (int, float)) else ""
+        prefix = "✓" if status.upper() == "SUCCESS" else "error:"
+        out.append(f"{prefix} {cli_name} {status.lower()}{dur_s}")
+        return out
+    return []
+
+
+def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
+    items = parse_roadmap(roadmap_path)
+    item = next((i for i in items if i.id.upper() == item_id.upper()), None)
+    if not item:
+        return 2
+    cfg = load_config(roadmap_path)
+    roles = effective_roles(cfg)
+    stages: list[tuple[str, str]] = []
+    if roles["planner"] != "none":
+        stages.append(("planner", roles["planner"]))
+    if roles["builder"] != "none":
+        stages.append(("builder", roles["builder"]))
+    if roles["tester"] != "none":
+        stages.append(("tester", roles["tester"]))
+    if not stages:
+        return 1
+
+    repo_root = roadmap_path.resolve().parent
+    work_cwd = repo_root
+    wt_branch: str | None = None
+    if cfg.get("worktrees", True):
+        wt_info = ensure_ticket_worktree(repo_root, item.id)
+        if wt_info:
+            work_cwd, wt_branch = wt_info
+
+    rdir = runs_dir_for(roadmap_path)
+    rdir.mkdir(parents=True, exist_ok=True)
+    log_path = rdir / f"{item.id}.log"
+    plan_path = rdir / f"{item.id}-plan.md"
+    prompts = _stage_prompts(
+        item,
+        roadmap_path,
+        plan_path,
+        has_planner=(roles["planner"] != "none"),
+        has_tester=(roles["tester"] != "none"),
+    )
+
+    def write_active(stage_name: str, cli_name: str, idx: int) -> None:
+        info = {
+            "id": item.id,
+            "stage": stage_name,
+            "stage_index": idx + 1,
+            "stage_total": len(stages),
+            "agent": cli_name,
+            "pid": os.getpid(),
+            "started_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "log": str(log_path),
+            "roles": roles,
+            "worktree": str(work_cwd) if wt_branch else None,
+            "branch": wt_branch,
+        }
+        (rdir / "active.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+
+    with open(log_path, "ab") as lf:
+        if wt_branch:
+            lf.write(f"=== Worktree: {work_cwd} (branch {wt_branch}) ===\n".encode("utf-8"))
+            lf.flush()
+        for idx, (stage_name, cli_name) in enumerate(stages):
+            if stage_name == "planner" and plan_path.exists() and plan_path.stat().st_size > 0:
+                lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: Planner ({cli_name}) reused existing plan ===\n".encode("utf-8"))
+                lf.flush()
+                continue
+            resolved = command_for_cli(cli_name, prompts[stage_name])
+            if not resolved:
+                lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({cli_name}) unavailable ===\n".encode("utf-8"))
+                lf.flush()
+                return 1
+            actual_cli, cmd = resolved
+            write_active(stage_name, actual_cli, idx)
+            lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({actual_cli}) ===\n".encode("utf-8"))
+            lf.flush()
+            env = os.environ.copy()
+            env["PYTHONUNBUFFERED"] = "1"
+            env["NO_COLOR"] = "1"
+            if wt_branch and (repo_root / "Cargo.toml").exists() and "CARGO_TARGET_DIR" not in env:
+                env["CARGO_TARGET_DIR"] = str(repo_root / "target")
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(work_cwd),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=env,
+                bufsize=1,
+            )
+            assert proc.stdout is not None
+            delta_buf: list[str] = []
+            for raw_line in proc.stdout:
+                decoded = raw_line.decode("utf-8", errors="replace")
+                for formatted in _format_stream_line(actual_cli, decoded, delta_buf):
+                    lf.write((formatted + "\n").encode("utf-8"))
+                    lf.flush()
+            if delta_buf:
+                rem = "".join(delta_buf).strip()
+                if rem:
+                    lf.write((rem + "\n").encode("utf-8"))
+                    lf.flush()
+            rc = proc.wait()
+            if rc != 0:
+                lf.write(f"\n=== Stage {stage_name.title()} failed (exit {rc}) — stopping pipeline ===\n".encode("utf-8"))
+                lf.flush()
+                return rc
+        lf.write(f"\n=== Pipeline completed for {item.id} ===\n".encode("utf-8"))
+        lf.flush()
+    return 0
+
+
+def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem) -> dict | None:
+    """Spawn a detached pipeline runner (Planner -> Builder -> Tester) for `item`."""
+    existing = active_run_info(roadmap_path)
+    if existing and existing.get("id", "").upper() == item.id.upper():
+        return existing
+
+    cfg = load_config(roadmap_path)
+    roles = effective_roles(cfg)
+    if roles["builder"] == "none" and not os.environ.get("ROADMAP_AGENT_CMD", "").strip():
+        return None
+    stages = [
+        (r, roles[r]) for r in ("planner", "builder", "tester")
+        if roles[r] != "none"
+    ]
+    if not stages:
+        return None
+    first_stage, first_cli = stages[0]
+
+    rdir = runs_dir_for(roadmap_path)
+    rdir.mkdir(parents=True, exist_ok=True)
+    log_path = rdir / f"{item.id}.log"
+    chain_str = " -> ".join(f"{r}:{c}" for r, c in stages)
+    with open(log_path, "wb") as lf:
+        lf.write(f"=== Starting pipeline ({chain_str}) for {item.id}: {item.title} ===\n".encode("utf-8"))
+
+    cmd = [
+        sys.executable,
+        "-B",
+        str(Path(__file__).resolve()),
+        "_run-ticket",
+        item.id,
+        str(roadmap_path.resolve()),
+    ]
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(roadmap_path.resolve().parent),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    info = {
+        "id": item.id,
+        "stage": first_stage,
+        "stage_index": 1,
+        "stage_total": len(stages),
+        "agent": first_cli,
+        "pid": proc.pid,
+        "started_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "log": str(log_path),
+        "roles": roles,
+    }
+    (rdir / "active.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+    proc.returncode = 0
+    return info
+
+
+def start_next_ready(roadmap_path: Path, spawn: bool = False) -> tuple[RoadmapItem | None, dict | None]:
+    items = parse_roadmap(roadmap_path)
+    active = next((i for i in items if i.status == "in_progress"), None)
+    if active is None:
+        active = next((i for i in items if i.status == "todo" and not i.waiting_on), None)
+        if not active:
+            return None, None
+        set_item_status(roadmap_path, active.id, "in_progress", None, None)
+    run_info = spawn_agent_for_ticket(roadmap_path, active) if spawn else None
+    return active, run_info
+
+
+def finish_active(
+    roadmap_path: Path,
+    summary: str | None,
+    sha: str | None,
+    done_details: list[str] | None = None,
+) -> tuple[RoadmapItem | None, RoadmapItem | None]:
+    items = parse_roadmap(roadmap_path)
+    active = next((i for i in items if i.status == "in_progress"), None)
+    if not active:
+        return None, None
+    repo_root = roadmap_path.resolve().parent
+    merge_and_cleanup_worktree(repo_root, active.id)
+    resolved_sha = sha or git_short_head(repo_root)
+    set_item_status(roadmap_path, active.id, "done", resolved_sha, summary, done_details)
+    ap = runs_dir_for(roadmap_path) / "active.json"
+    if ap.exists():
+        try:
+            ap.unlink()
+        except OSError:
+            pass
+    next_started = None
+    if load_config(roadmap_path).get("auto_start"):
+        next_started, _ = start_next_ready(roadmap_path, spawn=True)
+    return active, next_started
+
+
+def _extract_completed_date(summary: str) -> str:
+    m = re.search(r"(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?)", summary)
+    return m.group(1) if m else ""
+
+
+def render_board_html(items: list[RoadmapItem], project_name: str, roadmap_path: Path) -> str:
+    hist = load_history(roadmap_path)
+    enriched = []
+    for it in items:
+        epic_id, epic_label = _epic_slug_and_label(it.section)
+        comp_sum, comp_bullets, overview_details = _extract_completed_block(it.details)
+        row = asdict(it)
+        row["epic"] = epic_id
+        row["epicLabel"] = epic_label
+        row["details"] = overview_details
+        row["story"] = _extract_story(overview_details)
+        row["completed_summary"] = comp_sum
+        row["completed_details"] = comp_bullets
+        row["completed_sha"] = _extract_completed_sha(comp_sum)
+        row["completed_at"] = hist.get(it.id.upper()) or _extract_completed_date(comp_sum)
+        enriched.append(row)
+
+    cfg = load_config(roadmap_path)
+    installed = detect_installed_clis()
+    roles = effective_roles(cfg, installed)
+    run_info = active_run_info(roadmap_path)
+    srv_url = None
+    sp = server_state_path(roadmap_path)
+    if sp.exists():
+        try:
+            sd = json.loads(sp.read_text(encoding="utf-8"))
+            if sd.get("port"):
+                srv_url = f"http://127.0.0.1:{sd['port']}/"
+        except Exception:
+            pass
+    items_json = json.dumps(enriched, ensure_ascii=True).replace("</", "<\\/")
+    now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    meta_json = json.dumps(
+        {
+            "project": project_name,
+            "updated_at": now_str,
+            "roadmap_path": str(roadmap_path.resolve()),
+            "auto_start": bool(cfg.get("auto_start", False)),
+            "worktrees": bool(cfg.get("worktrees", True)),
+            "active_run": run_info,
+            "installed_clis": installed,
+            "roles": roles,
+            "server_url": srv_url,
+        },
+        ensure_ascii=True,
+    ).replace("</", "<\\/")
+
+    tpl_path = Path(__file__).resolve().parent / "board_template.html"
+    tpl = tpl_path.read_text(encoding="utf-8")
+    return (
+        tpl.replace("__PROJECT_NAME__", html.escape(project_name))
+        .replace("__UPDATED_AT__", html.escape(now_str))
+        .replace("__ITEMS_JSON__", items_json)
+        .replace("__META_JSON__", meta_json)
+    )
+
+
+def write_board_atomic(board_path: Path, html_str: str) -> None:
+    board_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=board_path.parent, prefix=".board-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(html_str)
+        os.replace(tmp_name, board_path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="ROADMAP.md terminal checklist & live static Kanban generator")
+    sub = parser.add_subparsers(dest="cmd")
+
+    p_status = sub.add_parser("status", help="Print dependency-sorted terminal checklist and regenerate Kanban HTML")
+    p_status.add_argument("file", nargs="?", default="ROADMAP.md")
+
+    p_board = sub.add_parser("board", help="Regenerate Kanban HTML (optionally open in browser)")
+    p_board.add_argument("file", nargs="?", default="ROADMAP.md")
+    p_board.add_argument("--open", action="store_true")
+
+    p_set = sub.add_parser("set", help="Move an item to todo|in_progress|blocked|done and update board")
+    p_set.add_argument("id")
+    p_set.add_argument("status", choices=["todo", "in_progress", "blocked", "done"])
+    p_set.add_argument("--sha", default=None)
+    p_set.add_argument("--summary", default=None, help="Short summary of what was built and verified (saved under the ticket when done)")
+    p_set.add_argument("--detail", action="append", default=[], help="Detailed bullet of what was built/verified (repeatable)")
+    p_set.add_argument("file", nargs="?", default="ROADMAP.md")
+
+    p_next = sub.add_parser("next", help="Auto-promote the next ready unblocked ticket in dev order to in_progress")
+    p_next.add_argument("file", nargs="?", default="ROADMAP.md")
+
+    p_fin = sub.add_parser("finish", help="Mark current in_progress ticket done (auto-detecting HEAD SHA) and auto-start next if enabled")
+    p_fin.add_argument("--summary", required=True)
+    p_fin.add_argument("--detail", action="append", default=[], help="Detailed bullet of what was built/verified (repeatable)")
+    p_fin.add_argument("--sha", default=None)
+    p_fin.add_argument("file", nargs="?", default="ROADMAP.md")
+
+    p_auto = sub.add_parser("auto-start", help="Toggle auto-start mode (on|off)")
+    p_auto.add_argument("state", choices=["on", "off"])
+    p_auto.add_argument("file", nargs="?", default="ROADMAP.md")
+
+    p_agents = sub.add_parser("agents", help="Show or configure Planner/Builder/Tester CLI roles and worktree isolation")
+    p_agents.add_argument("--planner", default=None, help="CLI for Planner stage (claude|codex|agy|none)")
+    p_agents.add_argument("--builder", default=None, help="CLI for Builder stage (claude|codex|agy)")
+    p_agents.add_argument("--tester", default=None, help="CLI for Tester stage (claude|codex|agy|none)")
+    p_agents.add_argument("--worktrees", choices=["on", "off"], default=None, help="Isolate each ticket in its own git worktree (default: on)")
+    p_agents.add_argument("file", nargs="?", default="ROADMAP.md")
+
+    p_run = sub.add_parser("_run-ticket", help=argparse.SUPPRESS)
+    p_run.add_argument("id")
+    p_run.add_argument("file", nargs="?", default="ROADMAP.md")
+
+    p_serve = sub.add_parser("serve", help="Run lightweight local HTTP bridge so the UI Auto-Start toggle writes to disk")
+    p_serve.add_argument("file", nargs="?", default="ROADMAP.md")
+    p_serve.add_argument("--port", type=int, default=47950)
+    p_serve.add_argument("--open", action="store_true")
+
+    args = parser.parse_args()
+    cmd = args.cmd or "status"
+    roadmap_path = Path(getattr(args, "file", "ROADMAP.md"))
+    if not roadmap_path.exists():
+        print(f"ROADMAP.md not found at {roadmap_path.resolve()}", file=sys.stderr)
+        return 1
+
+    if cmd == "set":
+        if not set_item_status(roadmap_path, args.id, args.status, args.sha, getattr(args, "summary", None), getattr(args, "detail", [])):
+            print(f"Item '{args.id}' not found in {roadmap_path}", file=sys.stderr)
+            return 2
+        if args.status == "done" and load_config(roadmap_path).get("auto_start"):
+            start_next_ready(roadmap_path, spawn=True)
+    elif cmd == "next":
+        started, run_info = start_next_ready(roadmap_path, spawn=load_config(roadmap_path).get("auto_start", False))
+        if not started:
+            print("No ready unblocked tickets remaining.", file=sys.stderr)
+        elif run_info:
+            print(f"Spawned {run_info['agent']} (PID {run_info['pid']}) for {started.id}")
+    elif cmd == "finish":
+        done_item, nxt = finish_active(roadmap_path, args.summary, args.sha, getattr(args, "detail", []))
+        if not done_item:
+            print("No ticket is currently in_progress.", file=sys.stderr)
+            return 2
+        if nxt:
+            print(f"Auto-started next ready ticket: {nxt.id} — {nxt.title}")
+    elif cmd == "auto-start":
+        enabled = args.state == "on"
+        save_config(roadmap_path, {"auto_start": enabled})
+        if enabled:
+            started, run_info = start_next_ready(roadmap_path, spawn=True)
+            if started and run_info:
+                print(f"Auto-Start ON: spawned {run_info['stage']}:{run_info['agent']} (PID {run_info['pid']}) for {started.id}")
+    elif cmd == "agents":
+        installed = detect_installed_clis()
+        cfg = load_config(roadmap_path)
+        roles = effective_roles(cfg, installed)
+        changed = False
+        for role in ("planner", "builder", "tester"):
+            val = getattr(args, role, None)
+            if val is not None:
+                v = val.strip().lower()
+                allowed = set(installed) | (set() if role == "builder" else {"none"})
+                if v not in allowed:
+                    print(f"Invalid {role} CLI '{val}'. Available: {', '.join(sorted(allowed))}", file=sys.stderr)
+                    return 2
+                roles[role] = v
+                changed = True
+        if changed:
+            save_config(roadmap_path, {"roles": roles})
+        if getattr(args, "worktrees", None) is not None:
+            save_config(roadmap_path, {"worktrees": args.worktrees == "on"})
+        wt_on = load_config(roadmap_path).get("worktrees", True)
+        print(f"Detected CLIs: {', '.join(installed) if installed else '(none)'}")
+        print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}")
+    elif cmd == "_run-ticket":
+        return run_ticket_pipeline(roadmap_path, args.id)
+    elif cmd == "serve":
+        return serve_board(roadmap_path, args.port, args.open)
+
+    items = parse_roadmap(roadmap_path)
+    repo_root = roadmap_path.resolve().parent
+    board_path = repo_root / ".roadmap" / "board.html"
+    write_board_atomic(board_path, render_board_html(items, repo_root.name, roadmap_path))
+    board_url = ensure_server_running(roadmap_path)
+
+    print(render_terminal(items, roadmap_path, board_url))
+
+    if cmd == "board" and getattr(args, "open", False):
+        open_uri(board_url, board_path if board_url.startswith("file://") else None)
+    return 0
+
+
+def open_uri(uri: str, local_path: Path | None = None) -> None:
+    if sys.platform.startswith("win") and local_path is not None:
+        os.startfile(str(local_path.resolve()))  # type: ignore[attr-defined]
+    elif sys.platform.startswith("linux") and shutil.which("setsid"):
+        subprocess.run(
+            ["setsid", "-f", "xdg-open", uri],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    else:
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        proc = subprocess.Popen(
+            [opener, uri],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        proc.returncode = 0
+
+
+def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
+    repo_root = roadmap_path.resolve().parent
+    board_path = repo_root / ".roadmap" / "board.html"
+
+    def regenerate() -> str:
+        items = parse_roadmap(roadmap_path)
+        html_str = render_board_html(items, repo_root.name, roadmap_path)
+        write_board_atomic(board_path, html_str)
+        return html_str
+
+    regenerate()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: object) -> None:
+            return
+
+        def do_GET(self) -> None:
+            path = self.path.split("?")[0]
+            if path == "/health":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.write(b"ok")
+            elif path.startswith("/api/run-log/"):
+                tid = Path(path.split("/api/run-log/", 1)[1].strip()).name
+                lp = runs_dir_for(roadmap_path) / f"{tid}.log"
+                txt = lp.read_text(encoding="utf-8", errors="replace")[-16000:] if lp.exists() else ""
+                payload = json.dumps({"id": tid, "log": txt, "active": active_run_info(roadmap_path)}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(payload)
+            elif path.startswith("/api/run-stream/"):
+                tid = Path(path.split("/api/run-stream/", 1)[1].strip()).name
+                lp = runs_dir_for(roadmap_path) / f"{tid}.log"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+
+                def send_sse(event: str, data: object) -> bool:
+                    msg = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=True)}\n\n".encode("utf-8")
+                    try:
+                        self.wfile.write(msg)
+                        self.wfile.flush()
+                        return True
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        return False
+
+                offset = 0
+                if lp.exists():
+                    size = lp.stat().st_size
+                    # Tail last 64KB on initial connect so huge logs open instantly
+                    if size > 65536:
+                        offset = size - 65536
+                last_status_key = None
+                idle_ticks = 0
+                while True:
+                    act = active_run_info(roadmap_path)
+                    running_here = bool(act and act.get("id", "").upper() == tid.upper())
+                    status_key = (running_here, act.get("stage") if running_here else None, act.get("agent") if running_here else None, act.get("pid") if running_here else None)
+                    if status_key != last_status_key:
+                        if not send_sse("status", {"running": running_here, "active": act if running_here else None}):
+                            break
+                        last_status_key = status_key
+
+                    if lp.exists():
+                        size = lp.stat().st_size
+                        if size < offset:
+                            offset = 0
+                        if size > offset:
+                            with open(lp, "rb") as fh:
+                                fh.seek(offset)
+                                chunk = fh.read(size - offset)
+                            if offset > 0 and b"\n" in chunk and idle_ticks == 0 and last_status_key is not None:
+                                # Drop partial first line when seeking mid-file
+                                pass
+                            offset = size
+                            batch = chunk.decode("utf-8", errors="replace").splitlines()
+                            if len(batch) > 600:
+                                batch = [f"... ({len(batch) - 600} earlier lines omitted) ..."] + batch[-600:]
+                            if batch:
+                                if not send_sse("batch", {"lines": batch}):
+                                    return
+                            idle_ticks = 0
+                            continue
+
+                    if not running_here and idle_ticks >= 4:
+                        send_sse("done", {"running": False})
+                        break
+                    idle_ticks += 1
+                    if idle_ticks % 20 == 0:
+                        if not send_sse("ping", {"t": int(time.time())}):
+                            break
+                    time.sleep(0.25)
+            elif path in ("/", "/board.html"):
+                body = regenerate().encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def do_POST(self) -> None:
+            if self.path == "/api/auto-start":
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(min(length, 4096))
+                try:
+                    enabled = bool(json.loads(raw).get("enabled", False))
+                except Exception:
+                    enabled = not load_config(roadmap_path).get("auto_start", False)
+                save_config(roadmap_path, {"auto_start": enabled})
+                started, run_info = start_next_ready(roadmap_path, spawn=True) if enabled else (None, None)
+                regenerate()
+                resp = json.dumps({
+                    "auto_start": enabled,
+                    "started": started.id if started else None,
+                    "agent": run_info["agent"] if run_info else None,
+                    "pid": run_info["pid"] if run_info else None,
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(resp)
+            elif self.path == "/api/agents":
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(min(length, 4096))
+                installed = detect_installed_clis()
+                cfg = load_config(roadmap_path)
+                roles = effective_roles(cfg, installed)
+                try:
+                    incoming = json.loads(raw)
+                except Exception:
+                    incoming = {}
+                for role in ("planner", "builder", "tester"):
+                    val = str(incoming.get(role, "")).strip().lower()
+                    allowed = set(installed) | (set() if role == "builder" else {"none"})
+                    if val in allowed:
+                        roles[role] = val
+                updates: dict[str, object] = {"roles": roles}
+                if "worktrees" in incoming:
+                    updates["worktrees"] = bool(incoming.get("worktrees"))
+                saved = save_config(roadmap_path, updates)
+                regenerate()
+                resp = json.dumps({
+                    "roles": roles,
+                    "worktrees": bool(saved.get("worktrees", True)),
+                    "installed_clis": installed,
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(resp)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    sp = server_state_path(roadmap_path)
+    sp.parent.mkdir(parents=True, exist_ok=True)
+    sp.write_text(json.dumps({"pid": os.getpid(), "port": port, "roadmap": str(roadmap_path.resolve())}) + "\n", encoding="utf-8")
+    url = f"http://127.0.0.1:{port}/"
+    print(f"Serving live Roadmap Kanban at {url} (Ctrl+C to stop)")
+    if should_open:
+        open_uri(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
