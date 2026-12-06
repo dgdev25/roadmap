@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic ROADMAP.md parser, dependency-sorted terminal checklist, and F1 Williams live Kanban.
 
-Zero external dependencies, zero web server required.
+Zero external dependencies (Python stdlib only); serves a lightweight localhost Kanban + SSE console.
 - Parses both checkbox roadmaps and Jira/Epic story headings with full body text.
 - Sorts tasks in topological development order (respecting depends/blocked-by/requires tags).
 - Atomically regenerates `.roadmap/board.html` styled with the Atlassian Williams Racing tokens,

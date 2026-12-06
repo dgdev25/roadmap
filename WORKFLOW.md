@@ -2,8 +2,8 @@
 name: roadmap
 description: >
   Maintains a persistent, dependency-ordered ROADMAP.md (creating or merging without clobbering
-  custom formats) with a deterministic terminal checklist, progress bar, and zero-server live
-  dark-mode Kanban board + interactive Dependency Map canvas (.roadmap/board.html). Supports four
+  custom formats) with a deterministic terminal checklist, progress bar, and live localhost
+  Kanban board + interactive Dependency Map canvas + 3-stage agent pipeline (Planner -> Builder -> Tester). Supports four
   explicit modes: /roadmap (create if missing, otherwise print checklist & board without coding),
   /roadmap add <item> (append/merge preserving format), /roadmap sync (reconcile against git/ADRs),
   and /roadmap run [ID] (execute ready tasks in topological dev order while automatically moving
@@ -13,7 +13,7 @@ description: >
 
 # Roadmap
 
-Produce, maintain, and track the strategic, forward-looking plan for a project in `ROADMAP.md` at the repo root, paired with a deterministic **terminal checklist** and a **zero-server live static Kanban board** (`.roadmap/board.html`) that automatically updates as the agent moves tasks across columns (`To Do` → `In Progress` → `Blocked` → `Done`).
+Produce, maintain, and track the strategic, forward-looking plan for a project in `ROADMAP.md` at the repo root, paired with a deterministic **terminal checklist**, a **live localhost Kanban board** (`.roadmap/board.html` served on `127.0.0.1`), and an optional **3-stage multi-CLI agent pipeline** (`Planner -> Builder -> Tester`) configured via `scripts/roadmap.py agents`.
 
 ## Modes (choose based on the user's invocation)
 
@@ -27,7 +27,7 @@ Run the bundled script located right beside this `WORKFLOW.md` (`scripts/roadmap
 - **`/roadmap sync`**:
   - Run Steps 0–5 to cross-check open items against `git log`, `docs/adr/`, and code; tick already-shipped items with date + commit SHA via `roadmap.py set <ID> done --sha <sha>`, reconcile summary totals, and print the refreshed checklist + Kanban link.
 - **`/roadmap run [ID]`**:
-  - Execute the next ready `Now` item (or the named `ID`) using `closeout` (Step 6). **Let `scripts/roadmap.py` drive all state transitions automatically**:
+  - Execute the next ready `Now` item (or the named `ID`) directly in this session (Step 6) or via the configured 3-stage agent pipeline (`scripts/roadmap.py agents`). **Let `scripts/roadmap.py` drive all state transitions automatically**:
     - Auto-start next ready ticket: `python3 scripts/roadmap.py next ROADMAP.md` (or `set <ID> in_progress` for a specific ID)
     - If blocked on user decision: `python3 scripts/roadmap.py set <ID> blocked ROADMAP.md`
     - After tests pass & commit lands: `python3 scripts/roadmap.py finish --summary "<what was built>" --detail "<key deliverable 1>" --detail "<key deliverable 2>" --detail "<verification checks passed>" ROADMAP.md` (auto-detects active ticket + HEAD SHA, writes structured completion details into the ticket's **Done** tab, and if **Auto-Start** is enabled, immediately promotes the next ready ticket into `In Progress`!)
@@ -175,8 +175,8 @@ just by size.
 ## Now
 ### [Epic] <name>
 *Why now:* <evidence-grounded one-liner> · **Size:** S/M/L · *Source:* <ADR 0031 / issue #42 / audit item 7 / ...>
-- [ ] <concrete sub-task>
-- [ ] <concrete sub-task>
+- [ ] RM-01 <concrete sub-task>
+- [ ] RM-02 <concrete sub-task> [depends: RM-01]
 
 ## Next
 ### [Epic] <name>
@@ -195,24 +195,24 @@ just by size.
 ```
 
 When every sub-task under an epic is checked, move the whole epic to **Shipped** with its completion
-date rather than leaving a fully-ticked epic cluttering Now/Next/Later.
+date rather than leaving a fully-ticked epic cluttering Now/Next/Later. Always assign explicit stable IDs (e.g., `RM-01`, `APP-101`) to every ticket so moving items never shifts IDs or breaks `[depends:]` links, history, or run logs.
 
 ## Step 6: Execute Now items only in `/roadmap run` mode (and drive the Kanban automatically)
 
-When invoked with `/roadmap run [ID]` (or when the user explicitly asks to start working the roadmap), invoke the `closeout` workflow with `ROADMAP.md` as its source:
+When invoked with `/roadmap run [ID]` (or when the user explicitly asks to start working the roadmap), execute the selected ticket end-to-end (or enable Auto-Start to run the configured `Planner -> Builder -> Tester` pipeline):
 
-1. Before starting each item, mark it in progress so the terminal checklist and `.roadmap/board.html` Kanban move the card into **In Progress** immediately:
+1. Before starting each item, mark it in progress so the terminal checklist and live Kanban move the card into **In Progress** immediately:
    ```bash
    python3 <skill_dir>/scripts/roadmap.py set <ID> in_progress ROADMAP.md
    ```
-2. Work the item until tests pass and changes are committed.
-3. Mark it done with the commit SHA and a concise completion summary so the card moves to **Done**, displays what was built right on the ticket card and modal, and records provenance in `ROADMAP.md`:
+2. Work the item until tests pass and changes are committed (for `[UI: HTML Mockup First]` tickets, build a standalone HTML mockup in `docs/mockups/` and pause for approval before production UI code).
+3. Mark it done with the commit SHA and a concise completion summary so the card moves to **Done**, merges any ticket worktree cleanly, and records provenance in `ROADMAP.md`:
    ```bash
-   python3 scripts/roadmap.py set <ID> done --sha $(git rev-parse --short HEAD) --summary "<1-2 sentence summary of what was built & verified>" ROADMAP.md
+   python3 scripts/roadmap.py finish --summary "<1-2 sentence summary of what was built & verified>" --detail "<key deliverable>" --detail "<verification checks>" ROADMAP.md
    ```
 4. If an item needs a user decision, mark it `blocked` (`roadmap.py set <ID> blocked ROADMAP.md`), ask one concise question, and continue with the next independent item.
 
-When invoked as plain `/roadmap`, `/roadmap add`, or `/roadmap sync`, **stop after printing the terminal checklist and `.roadmap/board.html` link** — do not start editing project code unprompted.
+When invoked as plain `/roadmap`, `/roadmap add`, or `/roadmap sync`, **stop after printing the terminal checklist and board link** — do not start editing project code unprompted.
 
 ## Step 7: Report
 
@@ -225,8 +225,7 @@ Report, in order:
 4. **What got dropped and why** — briefly note any epic Step 4's self-challenge killed, so the user
    can override if you were wrong to drop it. This is the accountability step that keeps the process
    honest instead of silently curating.
-5. **What's starting now** — name the first Now task and that `closeout` is beginning on it immediately.
-   If the user instead wants the flat tactical bug/feature list, point them at `/audit`.
+5. **What's starting now** — in `/roadmap run` mode, name the first ready task being started; in status/sync mode, list the next ready ticket and wait for user direction.
 
 ## Edge cases
 
