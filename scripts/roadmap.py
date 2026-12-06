@@ -485,11 +485,36 @@ def load_history(roadmap_path: Path) -> dict[str, str]:
     return {}
 
 
+def _is_safe_contained_path(path: Path, allowed_root: Path) -> bool:
+    """Return True only if `path` (and parents inside `allowed_root`) contains no symlinks and resolves inside `allowed_root`."""
+    try:
+        root_real = allowed_root.resolve()
+        if path.is_symlink():
+            return False
+        cur = path.parent
+        while cur != cur.parent:
+            if cur.is_symlink():
+                return False
+            if cur.resolve() == root_real:
+                break
+            cur = cur.parent
+        resolved = path.resolve()
+        return resolved == root_real or resolved.is_relative_to(root_real)
+    except OSError:
+        return False
+
+
+def _ensure_safe_target(path: Path, allowed_root: Path) -> None:
+    if not _is_safe_contained_path(path, allowed_root):
+        raise ValueError(f"Refusing unsafe or symlinked path outside {allowed_root}: {path}")
+
+
 def record_completion_time(roadmap_path: Path, item_id: str) -> None:
     hist = load_history(roadmap_path)
     hist[item_id.upper()] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     hp = history_path_for(roadmap_path)
     hp.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_safe_target(hp, hp.parent)
     hp.write_text(json.dumps(hist, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
@@ -515,6 +540,7 @@ def load_config(roadmap_path: Path) -> dict:
 def save_config(roadmap_path: Path, updates: dict) -> dict:
     cp = config_path_for(roadmap_path)
     cp.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_safe_target(cp, cp.parent)
     merged = load_config(roadmap_path)
     merged.update(updates)
     merged["auto_start"] = bool(merged.get("auto_start", False))
@@ -734,10 +760,14 @@ def find_ticket_mockups(repo_root: Path, item_id: str) -> list[str]:
 
 
 def resolve_ticket_mockup(repo_root: Path, item_id: str, filename: str) -> Path | None:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", item_id or ""):
+        return None
     safe = Path(filename).name
+    if not safe or not safe.lower().endswith(".html"):
+        return None
     for d in (worktree_path_for(repo_root, item_id) / "docs" / "mockups", repo_root / "docs" / "mockups"):
         cand = d / safe
-        if cand.exists() and cand.is_file():
+        if _is_safe_contained_path(cand, d) and cand.exists() and cand.is_file():
             return cand
     return None
 
@@ -966,8 +996,11 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
             "worktree": str(work_cwd) if wt_branch else None,
             "branch": wt_branch,
         }
-        (rdir / "active.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+        ap = rdir / "active.json"
+        _ensure_safe_target(ap, rdir)
+        ap.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
 
+    _ensure_safe_target(log_path, rdir)
     with open(log_path, "ab") as lf:
         if wt_branch:
             lf.write(f"=== Worktree: {work_cwd} (branch {wt_branch}) ===\n".encode("utf-8"))
@@ -1043,6 +1076,7 @@ def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem) -> dict | None
     rdir = runs_dir_for(roadmap_path)
     rdir.mkdir(parents=True, exist_ok=True)
     log_path = rdir / f"{item.id}.log"
+    _ensure_safe_target(log_path, rdir)
     chain_str = " -> ".join(f"{r}:{c}" for r, c in stages)
     with open(log_path, "wb") as lf:
         lf.write(f"=== Starting pipeline ({chain_str}) for {item.id}: {item.title} ===\n".encode("utf-8"))
@@ -1074,7 +1108,9 @@ def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem) -> dict | None
         "log": str(log_path),
         "roles": roles,
     }
-    (rdir / "active.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+    ap = rdir / "active.json"
+    _ensure_safe_target(ap, rdir)
+    ap.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
     proc.returncode = 0
     return info
 
@@ -1092,9 +1128,11 @@ def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -
     tag = "APPROVED" if action == "approve" else "FEEDBACK"
     note = message.strip() or ("Approved — proceed with full implementation and verification." if action == "approve" else "Please address requested changes and re-run.")
     fb_path = feedback_path_for(roadmap_path, item.id)
+    _ensure_safe_target(fb_path, rdir)
     with open(fb_path, "a", encoding="utf-8") as fh:
         fh.write(f"- [{ts}] [{tag}] {note}\n")
     log_path = rdir / f"{item.id}.log"
+    _ensure_safe_target(log_path, rdir)
     with open(log_path, "ab") as lf:
         lf.write(f"\n=== Human {tag}: {note} ===\n".encode("utf-8"))
     # Clear stale active.json if previous process exited
@@ -1472,8 +1510,9 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.end_headers()
             elif path.startswith("/api/run-log/"):
                 tid = Path(path.split("/api/run-log/", 1)[1].strip()).name
-                lp = runs_dir_for(roadmap_path) / f"{tid}.log"
-                txt = lp.read_text(encoding="utf-8", errors="replace")[-16000:] if lp.exists() else ""
+                rdir = runs_dir_for(roadmap_path)
+                lp = rdir / f"{tid}.log"
+                txt = lp.read_text(encoding="utf-8", errors="replace")[-16000:] if (_is_safe_contained_path(lp, rdir) and lp.exists()) else ""
                 payload = json.dumps({"id": tid, "log": txt, "active": active_run_info(roadmap_path)}).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -1482,7 +1521,12 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.wfile.write(payload)
             elif path.startswith("/api/run-stream/"):
                 tid = Path(path.split("/api/run-stream/", 1)[1].strip()).name
-                lp = runs_dir_for(roadmap_path) / f"{tid}.log"
+                rdir = runs_dir_for(roadmap_path)
+                lp = rdir / f"{tid}.log"
+                if not _is_safe_contained_path(lp, rdir):
+                    self.send_response(403)
+                    self.end_headers()
+                    return
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-cache")
@@ -1658,6 +1702,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     sp = server_state_path(roadmap_path)
     sp.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_safe_target(sp, sp.parent)
     sp.write_text(json.dumps({"pid": os.getpid(), "port": port, "roadmap": str(roadmap_path.resolve())}) + "\n", encoding="utf-8")
     url = f"http://127.0.0.1:{port}/"
     print(f"Serving live Roadmap Kanban at {url} (Ctrl+C to stop)")
