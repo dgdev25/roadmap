@@ -1111,7 +1111,7 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
                 pass
 
 
-def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem) -> dict | None:
+def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem, *, append_log: bool = False) -> dict | None:
     """Spawn a detached pipeline runner (Planner -> Builder -> Tester) for `item`."""
     existing = active_run_info(roadmap_path)
     if existing and existing.get("id", "").upper() == item.id.upper():
@@ -1134,8 +1134,10 @@ def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem) -> dict | None
     log_path = rdir / f"{item.id}.log"
     _ensure_safe_target(log_path, rdir)
     chain_str = " -> ".join(f"{r}:{c}" for r, c in stages)
-    with open(log_path, "wb") as lf:
-        lf.write(f"=== Starting pipeline ({chain_str}) for {item.id}: {item.title} ===\n".encode("utf-8"))
+    log_mode = "ab" if append_log else "wb"
+    with open(log_path, log_mode) as lf:
+        prefix = "\n" if append_log else ""
+        lf.write(f"{prefix}=== Starting pipeline ({chain_str}) for {item.id}: {item.title} ===\n".encode("utf-8"))
 
     cmd = [
         sys.executable,
@@ -1200,7 +1202,7 @@ def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -
                 ap.unlink()
             except OSError:
                 pass
-    return spawn_agent_for_ticket(roadmap_path, item)
+    return spawn_agent_for_ticket(roadmap_path, item, append_log=True)
 
 
 def start_next_ready(roadmap_path: Path, spawn: bool = False) -> tuple[RoadmapItem | None, dict | None]:
