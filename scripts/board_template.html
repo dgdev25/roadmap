@@ -1417,6 +1417,7 @@ function openModal(id, preferredTab) {
     const hitlSend = bodyEl.querySelector("#c-hitl-send");
     const hitlHint = bodyEl.querySelector("#c-hitl-hint");
     if (!logBox) return;
+    let isLive = isRunningHere;
 
     function syncHitlState(mockups) {
       if (hitlApprove) hitlApprove.disabled = isLive;
@@ -1504,7 +1505,6 @@ function openModal(id, preferredTab) {
     let lines = [];
     let streamPaused = false;
     let autoScroll = true;
-    let isLive = isRunningHere;
     let startedAtMs = activeRunHere && activeRunHere.started_at ? Date.parse(activeRunHere.started_at) : Date.now();
     let drawScheduled = false;
 
