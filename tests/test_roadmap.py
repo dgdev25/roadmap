@@ -1,0 +1,350 @@
+"""Automated test suite for scripts/roadmap.py and install.sh (stdlib unittest only)."""
+
+from __future__ import annotations
+
+import http.client
+import importlib.util
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPT_PATH = REPO_ROOT / "scripts" / "roadmap.py"
+TEMPLATE_PATH = REPO_ROOT / "scripts" / "board_template.html"
+INSTALL_SH = REPO_ROOT / "install.sh"
+
+_spec = importlib.util.spec_from_file_location("roadmap_mod", SCRIPT_PATH)
+assert _spec and _spec.loader
+roadmap = importlib.util.module_from_spec(_spec)
+sys.modules["roadmap_mod"] = roadmap
+_spec.loader.exec_module(roadmap)
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+class ParserAndSortTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.old_state = os.environ.get("ROADMAP_STATE_DIR")
+        os.environ["ROADMAP_STATE_DIR"] = str(self.root / "_state")
+
+    def tearDown(self) -> None:
+        if self.old_state is None:
+            os.environ.pop("ROADMAP_STATE_DIR", None)
+        else:
+            os.environ["ROADMAP_STATE_DIR"] = self.old_state
+        self.tmp.cleanup()
+
+    def test_parse_checkbox_and_topological_sort(self) -> None:
+        rm = self.root / "ROADMAP.md"
+        rm.write_text(
+            "# Roadmap\n\n"
+            "## Phase 1\n"
+            "- [ ] APP-02 Build UI [depends: APP-01] [UI: HTML Mockup First]\n"
+            "- [ ] APP-01 Setup DB\n"
+            "- [x] APP-00 Init repo\n",
+            encoding="utf-8",
+        )
+        items = roadmap.parse_roadmap(rm)
+        ids = [it.id for it in items]
+        self.assertLess(ids.index("APP-01"), ids.index("APP-02"))
+        by_id = {it.id: it for it in items}
+        self.assertEqual(by_id["APP-00"].status, "done")
+        self.assertEqual(by_id["APP-01"].waiting_on, [])
+        self.assertEqual(by_id["APP-02"].waiting_on, ["APP-01"])
+
+    def test_parse_story_headings_and_set_status(self) -> None:
+        rm = self.root / "ROADMAP.md"
+        rm.write_text(
+            "# Roadmap\n\n"
+            "## Epic 1 — Core\n"
+            "### STORY-101 — Add parser\n"
+            "- Status: `todo`\n"
+            "- Depends: none\n"
+            "Implement parser.\n",
+            encoding="utf-8",
+        )
+        items = roadmap.parse_roadmap(rm)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].id, "STORY-101")
+        self.assertEqual(items[0].status, "todo")
+
+        ok = roadmap.set_item_status(rm, "STORY-101", "done", "abc1234", "Added parser", ["Covered edge cases"])
+        self.assertTrue(ok)
+        updated = roadmap.parse_roadmap(rm)
+        self.assertEqual(updated[0].status, "done")
+        txt = rm.read_text(encoding="utf-8")
+        self.assertIn("abc1234", txt)
+        self.assertIn("Added parser", txt)
+
+    def test_cycle_breaks_deterministically(self) -> None:
+        rm = self.root / "ROADMAP.md"
+        rm.write_text(
+            "# Roadmap\n\n"
+            "## Core\n"
+            "- [ ] CYC-01 First [depends: CYC-02]\n"
+            "- [ ] CYC-02 Second [depends: CYC-01]\n",
+            encoding="utf-8",
+        )
+        items = roadmap.parse_roadmap(rm)
+        self.assertEqual({it.id for it in items}, {"CYC-01", "CYC-02"})
+
+
+class SecurityBoundaryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.old_state = os.environ.get("ROADMAP_STATE_DIR")
+        os.environ["ROADMAP_STATE_DIR"] = str(self.root / "_state")
+
+    def tearDown(self) -> None:
+        if self.old_state is None:
+            os.environ.pop("ROADMAP_STATE_DIR", None)
+        else:
+            os.environ["ROADMAP_STATE_DIR"] = self.old_state
+        self.tmp.cleanup()
+
+    def test_template_placeholder_injection_is_blocked(self) -> None:
+        rm = self.root / "ROADMAP.md"
+        rm.write_text(
+            "# Roadmap\n\n## Core\n- [ ] RM-01 <img src=x onerror=alert(1)> __META_JSON__\n",
+            encoding="utf-8",
+        )
+        items = roadmap.parse_roadmap(rm)
+        html_out = roadmap.render_board_html(items, "__ITEMS_JSON__", rm)
+        self.assertIn("<em>__ITEMS_JSON__</em>", html_out)
+        self.assertNotIn("<img src=x", html_out)
+        # Ensure embedded JS parses cleanly
+        m = re.search(r"<script>(.*)</script>", html_out, re.S)
+        self.assertIsNotNone(m)
+
+    def test_symlink_and_extension_guards_in_mockup_resolution(self) -> None:
+        repo = self.root / "repo"
+        mockups = repo / "docs" / "mockups"
+        mockups.mkdir(parents=True)
+        outside = self.root / "secret.html"
+        outside.write_text("SECRET", encoding="utf-8")
+        (mockups / "ok.html").write_text("<h1>OK</h1>", encoding="utf-8")
+        (mockups / "notes.txt").write_text("TXT", encoding="utf-8")
+        (mockups / "leak.html").symlink_to(outside)
+
+        self.assertIsNotNone(roadmap.resolve_ticket_mockup(repo, "RM-01", "ok.html"))
+        self.assertIsNone(roadmap.resolve_ticket_mockup(repo, "RM-01", "notes.txt"))
+        self.assertIsNone(roadmap.resolve_ticket_mockup(repo, "RM-01", "leak.html"))
+        self.assertIsNone(roadmap.resolve_ticket_mockup(repo, "..", "ok.html"))
+
+    def test_repo_committed_config_is_not_trusted(self) -> None:
+        repo = self.root / "untrusted"
+        (repo / ".roadmap").mkdir(parents=True)
+        (repo / ".roadmap" / "config.json").write_text(json.dumps({"auto_start": True, "worktrees": False}), encoding="utf-8")
+        rm = repo / "ROADMAP.md"
+        rm.write_text("# Roadmap\n\n## Core\n- [ ] RM-01 Task\n", encoding="utf-8")
+        cfg = roadmap.load_config(rm)
+        self.assertFalse(cfg["auto_start"])
+        self.assertTrue(cfg["worktrees"])
+
+
+class WorktreeSafetyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.old_state = os.environ.get("ROADMAP_STATE_DIR")
+        os.environ["ROADMAP_STATE_DIR"] = str(self.root / "_state")
+
+    def tearDown(self) -> None:
+        if self.old_state is None:
+            os.environ.pop("ROADMAP_STATE_DIR", None)
+        else:
+            os.environ["ROADMAP_STATE_DIR"] = self.old_state
+        self.tmp.cleanup()
+
+    def _init_repo(self) -> Path:
+        repo = self.root / "gitrepo"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+        (repo / "ROADMAP.md").write_text("# Roadmap\n\n## Core\n- [~] RM-01 Work\n", encoding="utf-8")
+        (repo / "a.txt").write_text("base\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+        return repo
+
+    def test_dirty_worktree_refuses_finish(self) -> None:
+        repo = self._init_repo()
+        wt_info = roadmap.ensure_ticket_worktree(repo, "RM-01")
+        self.assertIsNotNone(wt_info)
+        wt, _ = wt_info
+        (wt / "uncommitted.txt").write_text("wip\n", encoding="utf-8")
+        with self.assertRaises(RuntimeError):
+            roadmap.finish_active(repo / "ROADMAP.md", "done", None)
+        self.assertTrue((wt / "uncommitted.txt").exists())
+        items = roadmap.parse_roadmap(repo / "ROADMAP.md")
+        self.assertEqual(items[0].status, "in_progress")
+
+    def test_clean_worktree_merges_and_cleans_up(self) -> None:
+        repo = self._init_repo()
+        wt_info = roadmap.ensure_ticket_worktree(repo, "RM-01")
+        self.assertIsNotNone(wt_info)
+        wt, _ = wt_info
+        (wt / "feature.txt").write_text("hello\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(wt), "add", "feature.txt"], check=True)
+        subprocess.run(["git", "-C", str(wt), "commit", "-q", "-m", "add feature"], check=True)
+
+        done_item, _ = roadmap.finish_active(repo / "ROADMAP.md", "Shipped feature", None)
+        self.assertIsNotNone(done_item)
+        self.assertTrue((repo / "feature.txt").exists())
+        self.assertFalse(wt.exists())
+
+
+class HttpServerIntegrationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.old_state = os.environ.get("ROADMAP_STATE_DIR")
+        os.environ["ROADMAP_STATE_DIR"] = str(self.root / "_state")
+        self.rm = self.root / "ROADMAP.md"
+        self.rm.write_text("# Roadmap\n\n## Core\n- [ ] RM-01 First task\n", encoding="utf-8")
+        mockups = self.root / "docs" / "mockups"
+        mockups.mkdir(parents=True)
+        (mockups / "rm-01.html").write_text("<h1>Mockup</h1>", encoding="utf-8")
+        self.port = _free_port()
+        self.proc = subprocess.Popen(
+            [sys.executable, str(SCRIPT_PATH), "serve", str(self.rm), "--port", str(self.port)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=os.environ.copy(),
+        )
+        deadline = time.time() + 5.0
+        while time.time() < deadline:
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=0.5)
+                conn.request("GET", "/health", headers={"Host": f"127.0.0.1:{self.port}"})
+                if conn.getresponse().status == 200:
+                    conn.close()
+                    break
+            except OSError:
+                time.sleep(0.1)
+
+    def tearDown(self) -> None:
+        self.proc.terminate()
+        try:
+            self.proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+        if self.old_state is None:
+            os.environ.pop("ROADMAP_STATE_DIR", None)
+        else:
+            os.environ["ROADMAP_STATE_DIR"] = self.old_state
+        self.tmp.cleanup()
+
+    def _req(self, method: str, path: str, headers: dict[str, str] | None = None, body: bytes = b"") -> tuple[int, dict[str, str], bytes]:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2.0)
+        hdrs = {"Host": f"127.0.0.1:{self.port}"}
+        if headers:
+            hdrs.update(headers)
+        conn.request(method, path, body=body, headers=hdrs)
+        resp = conn.getresponse()
+        data = resp.read()
+        resp_hdrs = {k.lower(): v for k, v in resp.getheaders()}
+        conn.close()
+        return resp.status, resp_hdrs, data
+
+    def test_host_csrf_csp_and_state_endpoints(self) -> None:
+        # Bad Host rejected (DNS rebinding protection)
+        status, _, _ = self._req("GET", "/health", headers={"Host": "evil.example:47950"})
+        self.assertEqual(status, 403)
+
+        # GET / returns token; static board.html does not leak it
+        status, _, body = self._req("GET", "/")
+        self.assertEqual(status, 200)
+        m = re.search(r'"api_token":\s*"([^"]+)"', body.decode("utf-8"))
+        self.assertIsNotNone(m)
+        token = m.group(1)
+        static_html = (self.root / ".roadmap" / "board.html").read_text(encoding="utf-8")
+        self.assertNotIn(token, static_html)
+
+        # GET /api/state returns items & fingerprint
+        status, _, data = self._req("GET", "/api/state")
+        self.assertEqual(status, 200)
+        st = json.loads(data)
+        self.assertEqual(len(st["items"]), 1)
+        self.assertTrue(st["fingerprint"])
+
+        # POST without application/json -> 415
+        status, _, _ = self._req("POST", "/api/auto-start", headers={"Content-Type": "text/plain"}, body=b'{"enabled":true}')
+        self.assertEqual(status, 415)
+
+        # POST without token -> 403
+        status, _, _ = self._req("POST", "/api/auto-start", headers={"Content-Type": "application/json"}, body=b'{"enabled":true}')
+        self.assertEqual(status, 403)
+
+        # POST with bad Origin -> 403
+        status, _, _ = self._req(
+            "POST",
+            "/api/auto-start",
+            headers={"Content-Type": "application/json", "Origin": "https://evil.example", "X-Roadmap-Token": token},
+            body=b'{"enabled":false}',
+        )
+        self.assertEqual(status, 403)
+
+        # POST malformed JSON with valid token -> 400
+        status, _, _ = self._req(
+            "POST",
+            "/api/auto-start",
+            headers={"Content-Type": "application/json", "X-Roadmap-Token": token},
+            body=b"not-json",
+        )
+        self.assertEqual(status, 400)
+
+        # POST valid JSON + token -> 200
+        status, _, data = self._req(
+            "POST",
+            "/api/auto-start",
+            headers={"Content-Type": "application/json", "X-Roadmap-Token": token},
+            body=b'{"enabled":false}',
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(data)["auto_start"])
+
+        # Mockup served with sandbox CSP and nosniff
+        status, hdrs, _ = self._req("GET", "/api/mockup/RM-01/rm-01.html")
+        self.assertEqual(status, 200)
+        self.assertIn("sandbox", hdrs.get("content-security-policy", ""))
+        self.assertEqual(hdrs.get("x-content-type-options"), "nosniff")
+
+
+class InstallScriptTests(unittest.TestCase):
+    def test_install_sh_syntax_and_inplace_guard(self) -> None:
+        subprocess.run(["bash", "-n", str(INSTALL_SH)], check=True)
+        with tempfile.TemporaryDirectory() as td:
+            skills_root = Path(td)
+            cloned = skills_root / "roadmap"
+            (cloned / "scripts").mkdir(parents=True)
+            for rel in ("SKILL.md", "WORKFLOW.md", "install.sh", "scripts/roadmap.py", "scripts/board_template.html"):
+                (cloned / rel).write_bytes((REPO_ROOT / rel).read_bytes())
+            res = subprocess.run(
+                ["bash", str(cloned / "install.sh"), "--targets", str(skills_root)],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("in-place", res.stdout)
+            self.assertTrue((cloned / "SKILL.md").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

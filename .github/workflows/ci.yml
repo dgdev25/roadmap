@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Syntax checks (Python, Bash, embedded JS)
+        run: |
+          python3 -m py_compile scripts/roadmap.py
+          bash -n install.sh
+          python3 -c '
+          import re, subprocess, tempfile
+          html = open("scripts/board_template.html").read()
+          m = re.search(r"<script>(.*)</script>", html, re.S)
+          js = m.group(1).replace("__ITEMS_JSON__", "[]").replace("__META_JSON__", "{}")
+          with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+              f.write(js); p = f.name
+          subprocess.check_call(["node", "--check", p])
+          '
+      - name: Run unit and integration tests
+        run: python3 -m unittest discover -s tests -v
