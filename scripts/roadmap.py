@@ -1191,6 +1191,15 @@ def _extract_completed_date(summary: str) -> str:
     return m.group(1) if m else ""
 
 
+def _safe_json_for_html(obj: object) -> str:
+    return (
+        json.dumps(obj, ensure_ascii=True)
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+    )
+
+
 def render_board_html(
     items: list[RoadmapItem],
     project_name: str,
@@ -1226,9 +1235,9 @@ def render_board_html(
                 srv_url = f"http://127.0.0.1:{sd['port']}/"
         except Exception:
             pass
-    items_json = json.dumps(enriched, ensure_ascii=True).replace("</", "<\\/")
+    items_json = _safe_json_for_html(enriched)
     now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-    meta_json = json.dumps(
+    meta_json = _safe_json_for_html(
         {
             "project": project_name,
             "updated_at": now_str,
@@ -1240,17 +1249,21 @@ def render_board_html(
             "roles": roles,
             "server_url": srv_url,
             "api_token": api_token,
-        },
-        ensure_ascii=True,
-    ).replace("</", "<\\/")
+        }
+    )
 
     tpl_path = Path(__file__).resolve().parent / "board_template.html"
     tpl = tpl_path.read_text(encoding="utf-8")
-    return (
-        tpl.replace("__PROJECT_NAME__", html.escape(project_name))
-        .replace("__UPDATED_AT__", html.escape(now_str))
-        .replace("__ITEMS_JSON__", items_json)
-        .replace("__META_JSON__", meta_json)
+    replacements = {
+        "__PROJECT_NAME__": html.escape(project_name),
+        "__UPDATED_AT__": html.escape(now_str),
+        "__ITEMS_JSON__": items_json,
+        "__META_JSON__": meta_json,
+    }
+    return re.sub(
+        r"__(?:PROJECT_NAME|UPDATED_AT|ITEMS_JSON|META_JSON)__",
+        lambda m: replacements[m.group(0)],
+        tpl,
     )
 
 
