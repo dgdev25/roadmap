@@ -1176,7 +1176,16 @@ def _stage_prompts(
         header
         + "Role: PLANNER (Stage 1).\n"
         + f"1. Inspect the codebase and acceptance criteria for {item.id}.\n"
-        + f"2. Write a concise, concrete implementation & verification plan to: {plan_path}\n"
+        + f"2. Write a concise, human-scannable plan to: {plan_path}\n"
+        + "   Use this exact compact structure (keep every bullet to 1 short line):\n"
+        + "   # <Short Plan Title>\n"
+        + "   Goal: <1 crisp sentence>\n"
+        + "   ## Steps\n"
+        + "   1. **<Action>** — <5-12 word summary>\n"
+        + "   ## Verification\n"
+        + "   - <short check 1>\n"
+        + "   ## Risks\n"
+        + "   - <short risk or 'None'>\n"
         + (
             f"   Note: This ticket is tagged [UI: HTML Mockup First]. Plan a standalone HTML mockup at docs/mockups/{item.id.lower()}-mockup.html first for human review.\n"
             if awaiting_mockup_approval

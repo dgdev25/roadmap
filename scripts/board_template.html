@@ -612,6 +612,22 @@
   .pulse-dot.amber { background: #F59E0B; box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7); }
   .modal-tab.tab-attention { color: #B45309; font-weight: 700; }
   [data-theme="dark"] .modal-tab.tab-attention { color: #FBBF24; }
+  .step.waiting { border-color: rgba(217, 119, 6, 0.55); background: rgba(245, 158, 11, 0.12); color: #B45309; font-weight: 700; }
+  [data-theme="dark"] .step.waiting { color: #FBBF24; }
+  .plan-exec { background: var(--surface); border: 1px solid var(--ink-border); border-radius: var(--radius-sm); padding: 12px 14px; display: grid; gap: 10px; }
+  .plan-goal { font-size: 13px; font-weight: 600; color: var(--ink); padding-bottom: 8px; border-bottom: 1px solid var(--ink-border); }
+  .plan-goal-tag { color: var(--brand); font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; margin-right: 6px; }
+  .plan-sec-lbl { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-muted); margin: 0 0 5px; }
+  .plan-steps-compact { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .plan-steps-compact li { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; }
+  .plan-snum { font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--brand); min-width: 16px; }
+  .plan-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding-top: 8px; border-top: 1px solid var(--ink-border); }
+  @media (max-width: 640px) { .plan-two-col { grid-template-columns: 1fr; } }
+  .plan-mini-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 12px; color: var(--ink); }
+  .plan-mini-list li { display: flex; gap: 6px; align-items: baseline; }
+  details.plan-raw-det { font-size: 11.5px; color: var(--ink-muted); border-top: 1px solid var(--ink-border); padding-top: 7px; }
+  details.plan-raw-det summary { cursor: pointer; font-weight: 600; color: var(--brand); user-select: none; }
+  details.plan-raw-det pre { margin: 7px 0 0; padding: 9px 10px; border-radius: var(--radius-sm); background: var(--ink-bg); font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; max-height: 220px; overflow: auto; }
   .hitl-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
   .hitl-input { width: 100%; min-height: 54px; resize: vertical; background: var(--surface); color: var(--ink); border: 1px solid var(--ink-border); border-radius: var(--radius-sm); padding: 8px 10px; font: inherit; font-size: 12.5px; }
   .hitl-input:focus { outline: none; border-color: var(--brand); }
@@ -1602,13 +1618,77 @@ function classifyLogLine(txt) {
   return "";
 }
 
+function renderConcisePlanHtml(mdText, ticketId) {
+  const raw = String(mdText || "").trim();
+  if (!raw) return `<div style="font-size:12px;color:var(--ink-muted);">No Planner output found yet.</div>`;
+  const lines = raw.split(/\r?\n/);
+  let goal = "";
+  const steps = [];
+  const checks = [];
+  const risks = [];
+  let sec = "intro";
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t) continue;
+    if (/^#\s+/.test(t)) continue;
+    const h2 = t.match(/^##\s+(.+)/);
+    if (h2) {
+      const h = h2[1].toLowerCase();
+      if (h.includes("step") || h.includes("plan") || h.includes("implement")) sec = "steps";
+      else if (h.includes("verif") || h.includes("test") || h.includes("check")) sec = "checks";
+      else if (h.includes("risk") || h.includes("watch") || h.includes("note")) sec = "risks";
+      else sec = "other";
+      continue;
+    }
+    if (sec === "intro") {
+      if (!goal) {
+        goal = t.replace(/^(?:\*\*Goal:\*\*|Goal:)\s*/i, "");
+      }
+      continue;
+    }
+    const isTopItem = /^(?:\d+\.\s+|[-*]\s+)/.test(line);
+    if (!isTopItem) continue;
+    const itemTxt = t.replace(/^(?:\d+\.\s+|[-*]\s+(?:\[[ xX]\]\s+)?)/, "").trim();
+    if (!itemTxt) continue;
+    if (sec === "steps" && steps.length < 8) steps.push(itemTxt);
+    else if (sec === "checks" && checks.length < 5) checks.push(itemTxt);
+    else if (sec === "risks" && risks.length < 4) risks.push(itemTxt);
+  }
+  const truncate = (s, n = 150) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
+  const parts = [];
+  if (goal) {
+    parts.push(`<div class="plan-goal"><span class="plan-goal-tag">Goal</span>${formatInline(truncate(goal, 180))}</div>`);
+  }
+  if (steps.length) {
+    parts.push(
+      `<div><div class="plan-sec-lbl">Plan (${steps.length} step${steps.length === 1 ? "" : "s"})</div>`
+      + `<ol class="plan-steps-compact">`
+      + steps.map((s, i) => `<li><span class="plan-snum">${i + 1}.</span><span>${formatInline(truncate(s, 140))}</span></li>`).join("")
+      + `</ol></div>`
+    );
+  }
+  if (checks.length || risks.length) {
+    const left = checks.length
+      ? `<div><div class="plan-sec-lbl">Verification</div><ul class="plan-mini-list">${checks.map((c) => `<li><span style="color:var(--green);font-weight:700;">✓</span><span>${formatInline(truncate(c, 110))}</span></li>`).join("")}</ul></div>`
+      : "";
+    const right = risks.length
+      ? `<div><div class="plan-sec-lbl">Risks</div><ul class="plan-mini-list">${risks.map((r) => `<li><span style="color:#F59E0B;font-weight:700;">!</span><span>${formatInline(truncate(r, 110))}</span></li>`).join("")}</ul></div>`
+      : "";
+    parts.push(`<div class="plan-two-col">${left}${right}</div>`);
+  }
+  parts.push(
+    `<details class="plan-raw-det"><summary>View full technical plan (.roadmap/runs/${esc(ticketId)}-plan.md)</summary><pre>${esc(raw)}</pre></details>`
+  );
+  return `<div class="plan-exec">${parts.join("")}</div>`;
+}
+
 function approvalGuidance(it, rs) {
   const stage = (rs && rs.stage || "").toLowerCase();
   const isMockup = (it.tags || []).some((t) => t.toLowerCase().includes("mockup"));
   if (stage === "planner") {
     return {
       title: "Waiting for human approval to proceed",
-      detail: "The Planner has drafted an implementation plan for this ticket and paused before the Builder starts. Review the plan in the Plan & Diff tab, then click Approve & Continue to start building — or enter requested adjustments below and click Send Feedback & Retry.",
+      detail: "Stage 1 (Planner) finished — review the plan below. Click Approve & Build to start Stage 2 (Builder), or enter feedback and click Revise Plan to iterate with the Planner.",
     };
   }
   if (stage === "builder" || isMockup) {
@@ -1730,15 +1810,20 @@ function openModal(id, preferredTab) {
       const labels = { planner: "1. Planner", builder: "2. Builder", tester: "3. Tester" };
       const curStage = act && act.stage ? act.stage : null;
       const curIdx = curStage ? order.indexOf(curStage) : -1;
+      const waitStage = (!isLive && isAwaitingApproval && rs && rs.stage) ? String(rs.stage).toLowerCase() : null;
+      const waitIdx = waitStage ? order.indexOf(waitStage) : -1;
       stepperEl.innerHTML = order.map((r, i) => {
         const cli = roles[r] || "none";
         if (cli === "none") {
           return `<div class="step skipped"><span class="step-name">– ${labels[r]}</span><span class="step-cli">skipped</span></div>`;
         }
+        if (waitStage === r) {
+          return `<div class="step waiting"><span class="step-name"><span class="pulse-dot amber"></span> ${labels[r]}</span><span class="step-cli">${esc(cli)} · awaiting approval</span></div>`;
+        }
         if (curStage === r) {
           return `<div class="step running"><span class="step-name"><span class="pulse-dot"></span> ${labels[r]}</span><span class="step-cli">${esc(cli)} · running</span></div>`;
         }
-        if ((curIdx > i) || it.status === "done") {
+        if ((curIdx > i) || (waitIdx > i) || it.status === "done") {
           return `<div class="step done"><span class="step-name">✓ ${labels[r]}</span><span class="step-cli">${esc(cli)}</span></div>`;
         }
         return `<div class="step"><span class="step-name">○ ${labels[r]}</span><span class="step-cli">${esc(cli)} · queued</span></div>`;
@@ -2031,24 +2116,17 @@ function openModal(id, preferredTab) {
               <div class="approval-banner-body">${esc(guide.detail)}</div>
             </div>
           </div>` : ""}
-          ${isPlanGate ? `
-          <div style="display:grid;gap:6px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-              <strong style="font-size:12px;color:var(--ink);">Planner Output (<code>.roadmap/runs/${esc(it.id)}-plan.md</code>)</strong>
-              <button type="button" class="btn" id="c-open-plan-tab" style="padding:3px 9px;font-size:11.5px;">Open Plan &amp; Diff Tab</button>
-            </div>
-            <pre id="c-hitl-plan-preview" style="margin:0;padding:10px 12px;border-radius:var(--radius-sm);background:var(--surface);border:1px solid var(--ink-border);font-family:var(--mono);font-size:11.5px;white-space:pre-wrap;max-height:200px;overflow:auto;">Loading plan...</pre>
-          </div>` : ""}
+          ${isPlanGate ? `<div id="c-hitl-plan-preview" style="font-size:12px;color:var(--ink-muted);">Loading plan...</div>` : ""}
           <div class="hitl-top">
-            <strong style="font-size:12px;color:var(--ink);">Approval &amp; Feedback</strong>
+            <strong style="font-size:12px;color:var(--ink);">${isPlanGate ? "Plan Approval" : "Approval &amp; Feedback"}</strong>
             <div style="display:flex;gap:6px;flex-wrap:wrap;" id="c-hitl-mockups"></div>
           </div>
-          <textarea class="hitl-input" id="c-hitl-input" placeholder="${isPlanGate ? "Optional approval note or requested plan changes (e.g. 'Plan approved — proceed' or 'Use existing helper instead of adding a new module')..." : "Optional approval note or requested changes (e.g. 'Mockup approved — implement React UI' or 'Adjust form fields to email/name/role')..."}"></textarea>
+          <textarea class="hitl-input" id="c-hitl-input" placeholder="${isPlanGate ? "Optional note or requested plan changes..." : "Optional approval note or requested changes (e.g. 'Mockup approved — implement React UI' or 'Adjust form fields to email/name/role')..."}"></textarea>
           <div class="hitl-actions">
-            <span style="font-size:11.5px;color:var(--ink-muted);" id="c-hitl-hint">${isPlanGate ? "Approve the implementation plan or send feedback to revise it." : "Approve a mockup or send feedback to resume the pipeline."}</span>
+            <span style="font-size:11.5px;color:var(--ink-muted);" id="c-hitl-hint">${isPlanGate ? "Approving starts Builder; Revise Plan iterates in Stage 1 (Planner)." : "Approve a mockup or send feedback to resume the pipeline."}</span>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn" id="c-hitl-send">Send Feedback &amp; Retry</button>
-              <button type="button" class="btn btn-approve" id="c-hitl-approve">Approve &amp; Continue</button>
+              <button type="button" class="btn" id="c-hitl-send">${isPlanGate ? "Revise Plan" : "Send Feedback &amp; Retry"}</button>
+              <button type="button" class="btn btn-approve" id="c-hitl-approve">${isPlanGate ? "Approve &amp; Build" : "Approve &amp; Continue"}</button>
             </div>
           </div>
         </div>` : "";
@@ -2127,12 +2205,10 @@ function openModal(id, preferredTab) {
     if (modalTab === "agent") {
       attachLiveConsole(bodyEl);
       const planPrev = bodyEl.querySelector("#c-hitl-plan-preview");
-      const openPlanBtn = bodyEl.querySelector("#c-open-plan-tab");
-      if (openPlanBtn) openPlanBtn.onclick = () => { modalTab = "plan"; renderModalBody(); };
       if (planPrev && (location.protocol === "http:" || location.protocol === "https:")) {
         fetch(`/api/ticket/${encodeURIComponent(it.id)}/plan`, { cache: "no-store" })
           .then((r) => r.json())
-          .then((d) => { if (planPrev && activeId === it.id) planPrev.textContent = (d && d.plan) ? d.plan : "No Planner output found yet."; })
+          .then((d) => { if (planPrev && activeId === it.id) planPrev.innerHTML = renderConcisePlanHtml(d && d.plan, it.id); })
           .catch(() => { if (planPrev) planPrev.textContent = "Could not load plan."; });
       }
     } else if (modalTab === "plan") {
