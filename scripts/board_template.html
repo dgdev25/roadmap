@@ -1112,7 +1112,13 @@ function sortColItems(colKey, items) {
   });
 }
 
+let mapDragController = null;
+
 function render() {
+  if (mapDragController) {
+    mapDragController.abort();
+    mapDragController = null;
+  }
   updateKpis();
   const list = filteredItems();
   renderToolbar(list.length);
@@ -1339,6 +1345,10 @@ function renderDependencyCanvas(mount, list) {
   }
   fitView();
 
+  if (mapDragController) mapDragController.abort();
+  mapDragController = new AbortController();
+  const dragSig = { signal: mapDragController.signal };
+
   frame.onmousedown = (e) => {
     if (e.target.closest(".node") || e.target.closest(".canvas-hud")) return;
     dragging = true; sx = e.clientX - tx; sy = e.clientY - ty;
@@ -1348,8 +1358,8 @@ function renderDependencyCanvas(mount, list) {
     if (!dragging) return;
     tx = e.clientX - sx; ty = e.clientY - sy;
     applyTransform();
-  });
-  window.addEventListener("mouseup", () => { dragging = false; frame.classList.remove("grabbing"); });
+  }, dragSig);
+  window.addEventListener("mouseup", () => { dragging = false; frame.classList.remove("grabbing"); }, dragSig);
   frame.addEventListener("wheel", (e) => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.1 : 0.9;
