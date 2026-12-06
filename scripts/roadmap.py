@@ -343,6 +343,13 @@ def _pick_free_port(preferred: int = 47950) -> int:
         return int(s.getsockname()[1])
 
 
+def _detached_popen_kwargs() -> dict:
+    if sys.platform.startswith("win"):
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+        return {"creationflags": flags}
+    return {"start_new_session": True}
+
+
 def ensure_server_running(roadmap_path: Path) -> str:
     """Start (or reuse) a detached local HTTP bridge for this repo so UI toggles work with zero flags."""
     sp = server_state_path(roadmap_path)
@@ -371,9 +378,9 @@ def ensure_server_running(roadmap_path: Path) -> str:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
+            **_detached_popen_kwargs(),
         )
-        proc.returncode = 0
+        threading.Thread(target=proc.wait, daemon=True).start()
 
     for _ in range(20):
         if _server_alive(port, expected_roadmap=roadmap_path):
@@ -703,6 +710,22 @@ def runs_dir_for(roadmap_path: Path) -> Path:
 def _pid_is_alive(pid: int) -> bool:
     if pid <= 0:
         return False
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            handle = kernel32.OpenProcess(0x1000, False, pid)
+            if not handle:
+                return False
+            try:
+                exit_code = ctypes.c_ulong()
+                if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return exit_code.value == 259  # STILL_ACTIVE
+                return False
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return False
     if hasattr(os, "waitpid") and hasattr(os, "WNOHANG"):
         try:
             waited_pid, _ = os.waitpid(pid, os.WNOHANG)
@@ -1186,7 +1209,7 @@ def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem, *, append_log:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
+            **_detached_popen_kwargs(),
         )
         info = {
             "id": item.id,
@@ -1523,8 +1546,9 @@ def main() -> int:
 
 
 def open_uri(uri: str, local_path: Path | None = None) -> None:
-    if sys.platform.startswith("win") and local_path is not None:
-        os.startfile(str(local_path.resolve()))  # type: ignore[attr-defined]
+    if sys.platform.startswith("win"):
+        target = str(local_path.resolve()) if local_path is not None else uri
+        os.startfile(target)  # type: ignore[attr-defined]
     elif sys.platform.startswith("linux") and shutil.which("setsid"):
         subprocess.run(
             ["setsid", "-f", "xdg-open", uri],
@@ -1540,9 +1564,9 @@ def open_uri(uri: str, local_path: Path | None = None) -> None:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
+            **_detached_popen_kwargs(),
         )
-        proc.returncode = 0
+        threading.Thread(target=proc.wait, daemon=True).start()
 
 
 def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
