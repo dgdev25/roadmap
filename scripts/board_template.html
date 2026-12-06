@@ -1081,12 +1081,20 @@ const LINK_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 
 function makeCard(it) {
   const moved = prevStatus[it.id] && prevStatus[it.id] !== it.status;
-  const card = document.createElement("button");
-  card.type = "button";
+  const card = document.createElement("div");
+  card.setAttribute("role", "button");
+  card.tabIndex = 0;
   card.className = "card" + (moved ? " moved" : "");
   card.dataset.id = it.id;
   card.dataset.status = it.status;
   card.onclick = () => openModal(it.id);
+  card.onkeydown = (e) => {
+    if (e.target !== card) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openModal(it.id);
+    }
+  };
 
   const activeRun = ROADMAP_META && ROADMAP_META.active_run && ROADMAP_META.active_run.id === it.id ? ROADMAP_META.active_run : null;
   const activeStageLbl = activeRun
@@ -1105,7 +1113,7 @@ function makeCard(it) {
     <div class="card-top">
       <div style="display:flex;align-items:center;gap:4px;">
         <span class="cid">${esc(it.id)}</span>
-        <span class="copy-btn" data-copy-link="${esc(it.id)}" title="Copy link to ${esc(it.id)}" role="button" tabindex="0">${LINK_SVG}</span>
+        <button type="button" class="copy-btn" data-copy-link="${esc(it.id)}" title="Copy link to ${esc(it.id)}" aria-label="Copy link to ${esc(it.id)}">${LINK_SVG}</button>
       </div>
       <span class="corder">#${it.order}</span>
     </div>
@@ -1121,6 +1129,11 @@ function makeCard(it) {
     cp.onclick = (e) => {
       e.stopPropagation();
       copyText(ticketUrl(it.id), `Copied link to ${it.id}`);
+    };
+    cp.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.stopPropagation();
+      }
     };
   }
   return card;
