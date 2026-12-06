@@ -156,6 +156,15 @@ class SecurityBoundaryTests(unittest.TestCase):
         self.assertFalse(cfg["auto_start"])
         self.assertTrue(cfg["worktrees"])
 
+    def test_invalid_server_json_port_is_ignored(self) -> None:
+        repo = self.root / "badport"
+        (repo / ".roadmap").mkdir(parents=True)
+        (repo / ".roadmap" / "server.json").write_text(json.dumps({"port": '47950" onclick="alert(1)'}), encoding="utf-8")
+        rm = repo / "ROADMAP.md"
+        rm.write_text("# Roadmap\n\n## Core\n- [ ] RM-01 Task\n", encoding="utf-8")
+        _, meta, _ = roadmap.build_board_state(roadmap.parse_roadmap(rm), "badport", rm)
+        self.assertIsNone(meta["server_url"])
+
 
 class WorktreeSafetyTests(unittest.TestCase):
     def setUp(self) -> None:

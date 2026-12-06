@@ -1285,11 +1285,12 @@ def build_board_state(
     run_info = active_run_info(roadmap_path)
     srv_url = None
     sp = server_state_path(roadmap_path)
-    if sp.exists():
+    if sp.exists() and not sp.is_symlink():
         try:
             sd = json.loads(sp.read_text(encoding="utf-8"))
-            if sd.get("port"):
-                srv_url = f"http://127.0.0.1:{sd['port']}/"
+            raw_port = sd.get("port")
+            if isinstance(raw_port, int) and not isinstance(raw_port, bool) and 1 <= raw_port <= 65535:
+                srv_url = f"http://127.0.0.1:{raw_port}/"
         except Exception:
             pass
     now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")

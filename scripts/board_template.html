@@ -859,7 +859,12 @@ ITEMS.forEach((i) => { nextStatus[i.id] = i.status; });
 sessionStorage.setItem("roadmap_prev", JSON.stringify(nextStatus));
 
 function esc(s) {
-  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 function formatInline(s) {
   return esc(s)
