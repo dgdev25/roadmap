@@ -1250,6 +1250,8 @@ function renderDependencyCanvas(mount, list) {
         <span id="z-lbl" style="font-family:var(--mono);font-size:11.5px;min-width:42px;text-align:center;">100%</span>
         <button class="btn" id="z-in" type="button" title="Zoom in">+</button>
         <button class="btn" id="z-fit" type="button">Fit</button>
+        <button class="btn" id="z-crit" type="button" aria-pressed="false" title="Highlight longest open dependency chain">Critical Path</button>
+        <span id="z-warn" class="badge badge-amber" style="display:none;"></span>
       </div>
       <div class="canvas-legend">
         <span class="leg-item"><span class="leg-line" style="background:var(--green);"></span>Dependency Done</span>
@@ -1440,6 +1442,36 @@ function renderDependencyCanvas(mount, list) {
   shell.querySelector("#z-in").onclick = () => { scale = Math.min(1.6, scale * 1.15); applyTransform(); };
   shell.querySelector("#z-out").onclick = () => { scale = Math.max(0.35, scale * 0.85); applyTransform(); };
   shell.querySelector("#z-fit").onclick = fitView;
+
+  const depInfo = (ROADMAP_META && ROADMAP_META.dep_analysis) || {};
+  const critSet = new Set(depInfo.critical_path || []);
+  const warnEl = shell.querySelector("#z-warn");
+  const warnParts = [];
+  if (Array.isArray(depInfo.missing_deps) && depInfo.missing_deps.length) warnParts.push(`${depInfo.missing_deps.length} broken dep`);
+  if (Array.isArray(depInfo.cycles) && depInfo.cycles.length) warnParts.push(`cycle: ${depInfo.cycles.join(", ")}`);
+  if (warnEl && warnParts.length) {
+    warnEl.textContent = "⚠ " + warnParts.join(" · ");
+    warnEl.style.display = "inline-flex";
+  }
+  let critActive = false;
+  const critBtn = shell.querySelector("#z-crit");
+  if (critBtn) {
+    critBtn.onclick = () => {
+      critActive = !critActive;
+      critBtn.setAttribute("aria-pressed", String(critActive));
+      critBtn.classList.toggle("active", critActive);
+      nodeEls.forEach((n) => {
+        const hit = critSet.has(n.dataset.id);
+        n.classList.toggle("hl", critActive && hit);
+        n.classList.toggle("dim", critActive && !hit);
+      });
+      edges.forEach((ed) => {
+        const hit = critSet.has(ed.dataset.from) && critSet.has(ed.dataset.to);
+        ed.classList.toggle("hl", critActive && hit);
+        ed.classList.toggle("dim", critActive && !hit);
+      });
+    };
+  }
 }
 
 let activeConsoleEs = null;

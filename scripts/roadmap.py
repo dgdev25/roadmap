@@ -54,6 +54,7 @@ class RoadmapItem:
     kind: str  # checkbox | story_heading
     details: list[str] = field(default_factory=list)
     depends_on: list[str] = field(default_factory=list)
+    missing_depends: list[str] = field(default_factory=list)
     waiting_on: list[str] = field(default_factory=list)
     order: int = 0
     completed_summary: str = ""
@@ -79,6 +80,66 @@ def extract_deps(tags: list[str], details: list[str], self_id: str) -> list[str]
     return out
 
 
+def analyze_dependencies(items: list[RoadmapItem]) -> dict:
+    """Detect unknown dependency IDs, dependency cycles, and the longest open critical path."""
+    by_id = {it.id.upper(): it for it in items}
+    missing_deps: list[dict] = []
+    indeg: dict[str, int] = {it.id.upper(): 0 for it in items}
+    children: dict[str, list[str]] = {it.id.upper(): [] for it in items}
+    for it in items:
+        uid = it.id.upper()
+        missing = list(it.missing_depends)
+        for dep in it.depends_on:
+            du = dep.upper()
+            if du not in by_id:
+                if dep not in missing:
+                    missing.append(dep)
+            elif du != uid:
+                children[du].append(uid)
+                indeg[uid] += 1
+        if missing:
+            missing_deps.append({"id": it.id, "missing": missing})
+
+    q = [uid for uid, deg in indeg.items() if deg == 0]
+    visited = 0
+    while q:
+        u = q.pop()
+        visited += 1
+        for v in children[u]:
+            indeg[v] -= 1
+            if indeg[v] == 0:
+                q.append(v)
+    cycle_ids = [by_id[uid].id for uid, deg in indeg.items() if deg > 0]
+
+    # Longest open dependency chain (ignoring cycles)
+    open_ids = {it.id.upper() for it in items if it.status != "done" and it.id not in cycle_ids}
+    memo: dict[str, list[str]] = {}
+
+    def longest_from(uid: str) -> list[str]:
+        if uid in memo:
+            return memo[uid]
+        best: list[str] = []
+        for ch in children.get(uid, []):
+            if ch in open_ids:
+                cand = longest_from(ch)
+                if len(cand) > len(best):
+                    best = cand
+        memo[uid] = [by_id[uid].id] + best
+        return memo[uid]
+
+    critical_path: list[str] = []
+    for uid in open_ids:
+        chain = longest_from(uid)
+        if len(chain) > len(critical_path):
+            critical_path = chain
+
+    return {
+        "missing_deps": missing_deps,
+        "cycles": cycle_ids,
+        "critical_path": critical_path,
+    }
+
+
 def sort_dev_order(items: list[RoadmapItem]) -> list[RoadmapItem]:
     """Topological sort by explicit dependencies, breaking ties by original document order."""
     by_id = {it.id.upper(): idx for idx, it in enumerate(items)}
@@ -88,6 +149,7 @@ def sort_dev_order(items: list[RoadmapItem]) -> list[RoadmapItem]:
 
     for idx, it in enumerate(items):
         valid_deps: list[str] = []
+        missing: list[str] = []
         for dep in it.depends_on:
             dep_u = dep.upper()
             if dep_u in by_id:
@@ -95,7 +157,10 @@ def sort_dev_order(items: list[RoadmapItem]) -> list[RoadmapItem]:
                 adj[dep_idx].append(idx)
                 in_deg[idx] += 1
                 valid_deps.append(items[dep_idx].id)
+            else:
+                missing.append(dep)
         it.depends_on = valid_deps
+        it.missing_depends = missing
 
     heap: list[int] = [i for i in range(n) if in_deg[i] == 0]
     heapq.heapify(heap)
@@ -1567,6 +1632,7 @@ def build_board_state(
         "roles": roles,
         "server_url": srv_url,
         "api_token": api_token,
+        "dep_analysis": analyze_dependencies(items),
     }
     fp_payload = json.dumps(
         {

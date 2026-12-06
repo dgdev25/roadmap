@@ -141,6 +141,22 @@ class ParserAndSortTests(unittest.TestCase):
         self.assertEqual(enriched[0]["run_status"]["state"], "failed")
         self.assertEqual(enriched[0]["run_status"]["exit_code"], 2)
 
+    def test_analyze_dependencies_reports_missing_cycles_and_critical_path(self) -> None:
+        rm = self.root / "ROADMAP.md"
+        rm.write_text(
+            "# Roadmap\n\n## Core\n"
+            "- [ ] CP-01 Start\n"
+            "- [ ] CP-02 Middle [depends: CP-01]\n"
+            "- [ ] CP-03 End [depends: CP-02, GHOST-99]\n"
+            "- [ ] CY-01 Cycle A [depends: CY-02]\n"
+            "- [ ] CY-02 Cycle B [depends: CY-01]\n",
+            encoding="utf-8",
+        )
+        info = roadmap.analyze_dependencies(roadmap.parse_roadmap(rm))
+        self.assertEqual(info["critical_path"], ["CP-01", "CP-02", "CP-03"])
+        self.assertEqual(set(info["cycles"]), {"CY-01", "CY-02"})
+        self.assertEqual(info["missing_deps"], [{"id": "CP-03", "missing": ["GHOST-99"]}])
+
 
 class SecurityBoundaryTests(unittest.TestCase):
     def setUp(self) -> None:
