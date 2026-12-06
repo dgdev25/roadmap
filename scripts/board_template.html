@@ -606,6 +606,14 @@
   .console-cursor { display: inline-block; width: 7px; height: 12px; background: #38BDF8; vertical-align: -2px; margin-left: 4px; animation: cBlink 1s steps(1) infinite; }
   @keyframes cBlink { 50% { opacity: 0; } }
   .console-foot { background: #0D1522; border-top: 1px solid #1E2D42; padding: 6px 11px; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-family: var(--mono); font-size: 10.5px; color: #7C93B0; flex-wrap: wrap; }
+  .hitl-box { background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 10px; }
+  .hitl-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .hitl-input { width: 100%; min-height: 54px; resize: vertical; background: var(--surface); color: var(--ink); border: 1px solid var(--ink-border); border-radius: var(--radius-sm); padding: 8px 10px; font: inherit; font-size: 12.5px; }
+  .hitl-input:focus { outline: none; border-color: var(--brand); }
+  .hitl-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn-approve { background: #16A34A; border-color: #16A34A; color: #fff; }
+  .btn-approve:hover { background: #15803D; border-color: #15803D; color: #fff; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 </style>
 </head>
 <body>
@@ -1403,7 +1411,61 @@ function openModal(id, preferredTab) {
     const pauseBtn = bodyEl.querySelector("#c-pause");
     const copyBtn = bodyEl.querySelector("#c-copy");
     const stepperEl = bodyEl.querySelector("#c-stepper");
+    const hitlMockupsEl = bodyEl.querySelector("#c-hitl-mockups");
+    const hitlInput = bodyEl.querySelector("#c-hitl-input");
+    const hitlApprove = bodyEl.querySelector("#c-hitl-approve");
+    const hitlSend = bodyEl.querySelector("#c-hitl-send");
+    const hitlHint = bodyEl.querySelector("#c-hitl-hint");
     if (!logBox) return;
+
+    function syncHitlState(mockups) {
+      if (hitlApprove) hitlApprove.disabled = isLive;
+      if (hitlSend) hitlSend.disabled = isLive;
+      if (hitlHint) {
+        hitlHint.textContent = isLive
+          ? "Agent is running — controls unlock when this stage pauses."
+          : "Approve a mockup or send feedback to resume the pipeline.";
+      }
+      if (hitlMockupsEl && Array.isArray(mockups)) {
+        hitlMockupsEl.innerHTML = mockups.map((fn) =>
+          `<a class="btn" href="/api/mockup/${encodeURIComponent(it.id)}/${encodeURIComponent(fn)}" target="_blank" rel="noopener" style="padding:3px 9px;font-size:11.5px;text-decoration:none;">Open Mockup: ${esc(fn)}</a>`
+        ).join("");
+      }
+    }
+
+    function triggerResume(action) {
+      const message = (hitlInput && hitlInput.value || "").trim();
+      if (action === "feedback" && !message) {
+        showToast("Enter your feedback or requested changes first.");
+        if (hitlInput) hitlInput.focus();
+        return;
+      }
+      if (hitlApprove) hitlApprove.disabled = true;
+      if (hitlSend) hitlSend.disabled = true;
+      fetch(`/api/ticket/${encodeURIComponent(it.id)}/resume`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, message }),
+      })
+        .then((r) => r.json())
+        .then((d) => {
+          if (d && d.ok) {
+            if (hitlInput) hitlInput.value = "";
+            showToast(`${action === "approve" ? "Approved" : "Feedback sent"} — resumed ${it.id} (${d.stage}: ${d.agent})`);
+            attachLiveConsole(bodyEl);
+          } else {
+            showToast((d && d.error) || "Could not resume ticket.");
+            syncHitlState();
+          }
+        })
+        .catch(() => {
+          showToast("Could not reach local board server to resume ticket.");
+          syncHitlState();
+        });
+    }
+    if (hitlApprove) hitlApprove.onclick = () => triggerResume("approve");
+    if (hitlSend) hitlSend.onclick = () => triggerResume("feedback");
+    syncHitlState([]);
 
     function renderStepper(act) {
       if (!stepperEl) return;
@@ -1502,6 +1564,7 @@ function openModal(id, preferredTab) {
         isLive = Boolean(d.running);
         if (d.active && d.active.started_at) startedAtMs = Date.parse(d.active.started_at);
         renderStepper(d.active || null);
+        syncHitlState(d.mockups);
         if (isLive && !streamPaused) {
           pill.className = "live-pill";
           pill.innerHTML = '<span class="pulse-dot"></span>SSE STREAMING';
@@ -1533,6 +1596,7 @@ function openModal(id, preferredTab) {
       isLive = false;
       pill.className = "live-pill idle";
       pill.textContent = lines.length ? "✓ STREAM COMPLETE" : "NO LOG YET";
+      syncHitlState();
       scheduleDraw();
       stopConsoleStream();
     });
@@ -1610,6 +1674,21 @@ function openModal(id, preferredTab) {
             <span id="c-foot-right">Connecting to SSE stream...</span>
           </div>
         </div>
+        ${it.status !== "done" ? `
+        <div class="hitl-box">
+          <div class="hitl-top">
+            <strong style="font-size:12px;color:var(--ink);">Approval &amp; Feedback</strong>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;" id="c-hitl-mockups"></div>
+          </div>
+          <textarea class="hitl-input" id="c-hitl-input" placeholder="Optional approval note or requested changes (e.g. 'Mockup approved — implement React UI' or 'Adjust form fields to email/name/role')..."></textarea>
+          <div class="hitl-actions">
+            <span style="font-size:11.5px;color:var(--ink-muted);" id="c-hitl-hint">Approve a mockup or send feedback to resume the pipeline.</span>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn" id="c-hitl-send">Send Feedback &amp; Retry</button>
+              <button type="button" class="btn btn-approve" id="c-hitl-approve">Approve &amp; Continue</button>
+            </div>
+          </div>
+        </div>` : ""}
       `;
     } else if (modalTab === "done") {
       const metaChips = [

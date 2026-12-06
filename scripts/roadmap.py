@@ -691,6 +691,40 @@ def command_for_cli(cli: str, prompt: str) -> tuple[str, list[str]] | None:
     return None
 
 
+def feedback_path_for(roadmap_path: Path, item_id: str) -> Path:
+    return runs_dir_for(roadmap_path) / f"{item_id}-feedback.md"
+
+
+def find_ticket_mockups(repo_root: Path, item_id: str) -> list[str]:
+    slug_variants = {
+        item_id.lower(),
+        item_id.lower().replace("-", ""),
+        item_id.lower().replace("_", ""),
+    }
+    found: list[str] = []
+    search_dirs = [
+        worktree_path_for(repo_root, item_id) / "docs" / "mockups",
+        repo_root / "docs" / "mockups",
+    ]
+    for d in search_dirs:
+        if not d.exists():
+            continue
+        for p in sorted(d.glob("*.html")):
+            low = p.name.lower()
+            if any(v in low for v in slug_variants) and p.name not in found:
+                found.append(p.name)
+    return found
+
+
+def resolve_ticket_mockup(repo_root: Path, item_id: str, filename: str) -> Path | None:
+    safe = Path(filename).name
+    for d in (worktree_path_for(repo_root, item_id) / "docs" / "mockups", repo_root / "docs" / "mockups"):
+        cand = d / safe
+        if cand.exists() and cand.is_file():
+            return cand
+    return None
+
+
 def _stage_prompts(
     item: RoadmapItem,
     roadmap_path: Path,
@@ -700,10 +734,21 @@ def _stage_prompts(
 ) -> dict[str, str]:
     script_path = Path(__file__).resolve()
     details_txt = "\n".join(item.details) if item.details else "(see ROADMAP.md)"
+    fb_path = feedback_path_for(roadmap_path, item.id)
+    fb_block = ""
+    if fb_path.exists():
+        fb_txt = fb_path.read_text(encoding="utf-8", errors="replace").strip()
+        if fb_txt:
+            fb_block = (
+                "\nHUMAN APPROVAL & FEEDBACK (follow strictly; if mockup is approved, proceed directly to implementing production UI code):\n"
+                + fb_txt
+                + "\n\n"
+            )
     header = (
         f"Roadmap ticket {item.id}: {item.title}\n"
         f"Section: {item.section}\n"
         f"Details:\n{details_txt}\n\n"
+        + fb_block
     )
     finish_cmd = (
         f'python3 "{script_path}" finish '
@@ -1017,6 +1062,35 @@ def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem) -> dict | None
     return info
 
 
+def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -> dict | None:
+    items = parse_roadmap(roadmap_path)
+    item = next((i for i in items if i.id.upper() == item_id.upper()), None)
+    if not item:
+        return None
+    if item.status != "in_progress":
+        set_item_status(roadmap_path, item.id, "in_progress", None, None)
+    rdir = runs_dir_for(roadmap_path)
+    rdir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    tag = "APPROVED" if action == "approve" else "FEEDBACK"
+    note = message.strip() or ("Approved — proceed with full implementation and verification." if action == "approve" else "Please address requested changes and re-run.")
+    fb_path = feedback_path_for(roadmap_path, item.id)
+    with open(fb_path, "a", encoding="utf-8") as fh:
+        fh.write(f"- [{ts}] [{tag}] {note}\n")
+    log_path = rdir / f"{item.id}.log"
+    with open(log_path, "ab") as lf:
+        lf.write(f"\n=== Human {tag}: {note} ===\n".encode("utf-8"))
+    # Clear stale active.json if previous process exited
+    if active_run_info(roadmap_path) is None:
+        ap = rdir / "active.json"
+        if ap.exists():
+            try:
+                ap.unlink()
+            except OSError:
+                pass
+    return spawn_agent_for_ticket(roadmap_path, item)
+
+
 def start_next_ready(roadmap_path: Path, spawn: bool = False) -> tuple[RoadmapItem | None, dict | None]:
     items = parse_roadmap(roadmap_path)
     active = next((i for i in items if i.status == "in_progress"), None)
@@ -1299,6 +1373,21 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.send_header("Content-Type", "text/plain")
                 self.end_headers()
                 self.wfile.write(b"ok")
+            elif path.startswith("/api/mockup/"):
+                rest = path.split("/api/mockup/", 1)[1].strip("/")
+                parts = rest.split("/", 1)
+                if len(parts) == 2:
+                    mp = resolve_ticket_mockup(repo_root, parts[0], parts[1])
+                    if mp:
+                        body = mp.read_bytes()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/html; charset=utf-8")
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                self.send_response(404)
+                self.end_headers()
             elif path.startswith("/api/run-log/"):
                 tid = Path(path.split("/api/run-log/", 1)[1].strip()).name
                 lp = runs_dir_for(roadmap_path) / f"{tid}.log"
@@ -1341,7 +1430,11 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     running_here = bool(act and act.get("id", "").upper() == tid.upper())
                     status_key = (running_here, act.get("stage") if running_here else None, act.get("agent") if running_here else None, act.get("pid") if running_here else None)
                     if status_key != last_status_key:
-                        if not send_sse("status", {"running": running_here, "active": act if running_here else None}):
+                        if not send_sse("status", {
+                            "running": running_here,
+                            "active": act if running_here else None,
+                            "mockups": find_ticket_mockups(repo_root, tid),
+                        }):
                             break
                         last_status_key = status_key
 
@@ -1435,6 +1528,33 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(resp)
+            elif self.path.startswith("/api/ticket/") and self.path.endswith("/resume"):
+                tid = Path(self.path[len("/api/ticket/"):-len("/resume")].strip("/")).name
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(min(length, 16384))
+                try:
+                    incoming = json.loads(raw) if raw else {}
+                except Exception:
+                    incoming = {}
+                action = "approve" if str(incoming.get("action", "")).lower() == "approve" else "feedback"
+                msg = str(incoming.get("message", ""))
+                run_info = resume_ticket(roadmap_path, tid, action, msg)
+                regenerate()
+                if not run_info:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"ok": False, "error": "Could not resume ticket"}).encode("utf-8"))
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({
+                    "ok": True,
+                    "id": tid,
+                    "stage": run_info.get("stage"),
+                    "agent": run_info.get("agent"),
+                }).encode("utf-8"))
             else:
                 self.send_response(404)
                 self.end_headers()
