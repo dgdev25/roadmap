@@ -102,6 +102,21 @@ class ParserAndSortTests(unittest.TestCase):
         items = roadmap.parse_roadmap(rm)
         self.assertEqual({it.id for it in items}, {"CYC-01", "CYC-02"})
 
+    def test_blocked_by_dependency_tag_does_not_force_blocked_status(self) -> None:
+        rm = self.root / "ROADMAP.md"
+        rm.write_text(
+            "# Roadmap\n\n"
+            "## Core\n"
+            "- [x] APP-01 Done dep\n"
+            "- [ ] APP-02 Ready now [blocked-by: APP-01]\n"
+            "- [ ] APP-03 Actually blocked [blocked]\n",
+            encoding="utf-8",
+        )
+        by_id = {it.id: it for it in roadmap.parse_roadmap(rm)}
+        self.assertEqual(by_id["APP-02"].status, "todo")
+        self.assertEqual(by_id["APP-02"].waiting_on, [])
+        self.assertEqual(by_id["APP-03"].status, "blocked")
+
 
 class SecurityBoundaryTests(unittest.TestCase):
     def setUp(self) -> None:

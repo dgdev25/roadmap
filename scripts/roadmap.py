@@ -195,7 +195,10 @@ def parse_roadmap(path: Path) -> list[RoadmapItem]:
             else:
                 status = "todo"
             tags = TAG_RE.findall(body)
-            if status == "todo" and any(t.lower().startswith("blocked") for t in tags):
+            if status == "todo" and any(
+                t.lower().startswith("blocked") and not DEP_TAG_RE.match(t.strip())
+                for t in tags
+            ):
                 status = "blocked"
             im = ID_PREFIX_RE.match(body)
             if im:
