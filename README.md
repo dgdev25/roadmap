@@ -11,6 +11,14 @@ A standalone, zero-dependency skill for **Claude Code**, **Codex**, **AGY**, and
 - **Rich Completion History** — Done column sorted newest-first with dedicated **Done** tab (commit SHA, UTC timestamp, summary, and verification bullets) plus one-click copyable `#ID` deep links.
 - **100% Portable** — Python 3.10+ standard library only, zero external packages, zero hardcoded paths.
 
+## Interactive Previews & Mockups
+
+Open any of these self-contained HTML previews locally in your browser (all populated with sample `acme-app` data):
+
+- [`docs/mockups/kanban-board-preview.html`](docs/mockups/kanban-board-preview.html) — Full interactive Kanban board, By Epic view, Dependency Map canvas, Done deliverables tab, and copyable `#ID` deep links.
+- [`docs/mockups/agent-roles-mockup.html`](docs/mockups/agent-roles-mockup.html) — **Agent Pipeline Roles** modal (`Planner → Builder → Tester`), detected CLI chips, quick presets, and CLI preview.
+- [`docs/mockups/live-console-mockup.html`](docs/mockups/live-console-mockup.html) — **Live Streaming Console** with 3-stage pipeline stepper, simulated SSE stream, color-coded diffs/tool calls, filter, pause, and auto-scroll.
+
 ## Quick Install
 
 Clone and run `./install.sh` — it auto-detects all installed coding CLIs on your machine (`~/.claude/skills`, `~/.codex/skills`, `~/.agents/skills`, `~/.gemini/antigravity-cli/skills`, `~/.grok/skills`):
