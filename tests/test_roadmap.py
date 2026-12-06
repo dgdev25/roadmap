@@ -594,6 +594,64 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIsNone(item2)
         self.assertEqual(spawned, [])
 
+    def test_restart_endpoint_respawns_server_on_same_port(self) -> None:
+        import http.client
+        import socket
+        import threading
+        import time
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+
+        respawned: list[list[str]] = []
+
+        def fake_popen(cmd, *args, **kwargs):
+            respawned.append(list(cmd))
+            return mock.MagicMock()
+
+        with mock.patch.object(roadmap.subprocess, "Popen", side_effect=fake_popen):
+            t = threading.Thread(target=roadmap.serve_board, args=(self.rm, port, False), daemon=True)
+            t.start()
+            token = ""
+            for _ in range(40):
+                try:
+                    c = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+                    c.request("GET", "/", headers={"Host": f"127.0.0.1:{port}"})
+                    r = c.getresponse()
+                    body = r.read().decode("utf-8", errors="replace")
+                    c.close()
+                    m = re.search(r'"api_token"\s*:\s*"([^"]+)"', body)
+                    if m:
+                        token = m.group(1)
+                        break
+                except OSError:
+                    time.sleep(0.05)
+            self.assertTrue(token)
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+            c.request(
+                "POST",
+                "/api/restart",
+                body="{}",
+                headers={
+                    "Host": f"127.0.0.1:{port}",
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "Content-Type": "application/json",
+                    "X-Roadmap-Token": token,
+                },
+            )
+            r = c.getresponse()
+            data = json.loads(r.read().decode("utf-8"))
+            c.close()
+            self.assertEqual(r.status, 200)
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["port"], port)
+            t.join(timeout=5)
+            self.assertFalse(t.is_alive())
+            self.assertEqual(len(respawned), 1)
+            self.assertIn("serve", respawned[0])
+            self.assertIn(str(port), respawned[0])
+
 
 if __name__ == "__main__":
     unittest.main()

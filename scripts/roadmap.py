@@ -2018,6 +2018,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
     stop_event = threading.Event()
+    restart_requested = threading.Event()
 
     last_written_fp: list[str | None] = [None]
 
@@ -2364,6 +2365,11 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self._send_json(200, {"ok": True, "message": "Shutting down board server"})
                 stop_event.set()
                 threading.Thread(target=server.shutdown, daemon=True).start()
+            elif path == "/api/restart":
+                self._send_json(200, {"ok": True, "message": "Restarting board server", "port": port})
+                restart_requested.set()
+                stop_event.set()
+                threading.Thread(target=server.shutdown, daemon=True).start()
             else:
                 self.send_response(404)
                 self.end_headers()
@@ -2394,6 +2400,24 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     sp.unlink()
             except Exception:
                 pass
+        if restart_requested.is_set():
+            cmd = [
+                sys.executable,
+                "-B",
+                str(Path(__file__).resolve()),
+                "serve",
+                "--port",
+                str(port),
+                str(roadmap_path.resolve()),
+            ]
+            subprocess.Popen(
+                cmd,
+                cwd=str(repo_root),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                **_detached_popen_kwargs(),
+            )
     return 0
 
 

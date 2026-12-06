@@ -649,6 +649,10 @@
       Dependency Map
     </button>
     <button class="btn" id="live-btn" type="button"><span class="pulse" id="pulse"></span><span id="live-lbl">Live (3s)</span></button>
+    <button class="btn" id="restart-btn" type="button" title="Restart the local Kanban board server">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+      <span id="restart-lbl">Restart Server</span>
+    </button>
     <button class="btn" id="theme-btn" type="button">Dark / Light</button>
   </div>
 </header>
@@ -969,6 +973,51 @@ document.getElementById("live-btn").onclick = () => {
   sessionStorage.setItem("roadmap_paused", paused ? "1" : "0");
   syncLiveUI();
 };
+(function initRestartBtn() {
+  const btn = document.getElementById("restart-btn");
+  const lbl = document.getElementById("restart-lbl");
+  if (!btn) return;
+  if (location.protocol !== "http:" && location.protocol !== "https:") {
+    btn.style.display = "none";
+    return;
+  }
+  btn.onclick = async () => {
+    btn.disabled = true;
+    if (lbl) lbl.textContent = "Restarting...";
+    showToast("Restarting Kanban board server...");
+    try {
+      const res = await fetch("/api/restart", {
+        method: "POST",
+        headers: apiHeaders(),
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) throw new Error("restart failed");
+    } catch (_) {
+      btn.disabled = false;
+      if (lbl) lbl.textContent = "Restart Server";
+      showToast("Could not restart board server.");
+      return;
+    }
+    const deadline = Date.now() + 12000;
+    const waitReady = async () => {
+      await new Promise((r) => setTimeout(r, 450));
+      while (Date.now() < deadline) {
+        try {
+          const r = await fetch("/api/state", { cache: "no-store" });
+          if (r.ok) {
+            location.reload();
+            return;
+          }
+        } catch (_) {}
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      btn.disabled = false;
+      if (lbl) lbl.textContent = "Restart Server";
+      showToast("Server did not respond after restart — reload manually.");
+    };
+    waitReady();
+  };
+})();
 document.getElementById("search").oninput = (e) => {
   searchQ = e.target.value.trim().toLowerCase();
   sessionStorage.setItem("roadmap_filter", searchQ);
