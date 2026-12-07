@@ -741,6 +741,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIn("Question:", prompts["planner"])
         tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn("<strong>Question:</strong> ${esc(guide.question)}", tpl)
+        self.assertIn("const hitlBlock = isAwaitingApproval ? `", tpl)
 
     def test_blocked_requires_reason_and_resolve_and_can_return_to_in_progress(self) -> None:
         with self.assertRaises(RuntimeError):

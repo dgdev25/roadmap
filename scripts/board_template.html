@@ -2042,15 +2042,13 @@ function openModal(id, preferredTab) {
       scheduleDraw();
       stopConsoleStream();
       if (location.protocol === "http:" || location.protocol === "https:") {
-        fetch("/api/state", { cache: "no-store" })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((data) => {
-            if (!data || !Array.isArray(data.items) || activeId !== it.id) return;
-            ITEMS = data.items;
-            if (data.meta) ROADMAP_META = Object.assign({}, ROADMAP_META, data.meta, { api_token: ROADMAP_META.api_token });
+        pollBoardState(true)
+          .then(() => {
+            if (activeId !== it.id) return;
             const refreshed = ITEMS.find((x) => x.id === it.id);
-            const nowAwaiting = refreshed && refreshed.status === "in_progress" && refreshed.run_status && refreshed.run_status.state === "awaiting_approval";
-            if (nowAwaiting && !isAwaitingApproval) {
+            if (!refreshed) return;
+            const nowAwaiting = refreshed.status === "in_progress" && refreshed.run_status && refreshed.run_status.state === "awaiting_approval";
+            if ((nowAwaiting && !isAwaitingApproval) || refreshed.status !== it.status) {
               openModal(it.id, "agent");
             }
           })
@@ -2141,7 +2139,7 @@ function openModal(id, preferredTab) {
     if (modalTab === "agent") {
       const guide = isAwaitingApproval ? approvalGuidance(it, rs) : null;
       const isPlanGate = isAwaitingApproval && rs && String(rs.stage || "").toLowerCase() === "planner";
-      const hitlBlock = it.status !== "done" ? `
+      const hitlBlock = isAwaitingApproval ? `
         <div class="hitl-box ${isAwaitingApproval ? "awaiting" : ""}">
           ${guide ? `
           <div class="approval-banner" role="alert">
