@@ -1095,8 +1095,42 @@ class PlanApprovalGateTests(unittest.TestCase):
         log_txt = roadmap.audit_log_path_for(rm).read_text(encoding="utf-8")
         self.assertIn("Phase 0: Security", log_txt)
 
+        # Verify active_audit_info handles live PID cleanly without NameError
+        ap = roadmap.audit_active_path_for(rm)
+        ap.parent.mkdir(parents=True, exist_ok=True)
+        ap.write_text(json.dumps({"pid": os.getpid(), "cli": "agy"}), encoding="utf-8")
+        act = roadmap.active_audit_info(rm)
+        self.assertIsNotNone(act)
+        self.assertEqual(act["pid"], os.getpid())
+        ap.unlink(missing_ok=True)
+
         tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
-        for needle in ("ag-pane-pipeline", "ag-pane-automation", "ag-pane-audit", "audit-backdrop", "/api/audit/stream", "/api/audit/import"):
+        for needle in (
+            "ag-pane-pipeline",
+            "ag-pane-automation",
+            "ag-pane-audit",
+            "audit-backdrop",
+            "/api/audit/stream",
+            "/api/audit/import",
+            "/api/audit/html?download=1",
+            "aud-cards",
+            "aud-fsearch",
+            "aud-export-link",
+            "aud-sel-open",
+        ):
+            self.assertIn(needle, tpl)
+
+    def test_ticket_category_pill_colors(self) -> None:
+        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        for needle in (
+            ".badge-orange",
+            ".badge-blue",
+            "function tagBadgeClass(tag)",
+            'if (/\\bbug(s|fix)?\\b/.test(t)) return "badge-red";',
+            'if (/\\bfeature(s)?\\b/.test(t)) return "badge-orange";',
+            'if (/\\bsecurity\\b/.test(t)) return "badge-blue";',
+            "badge ${tagBadgeClass(t)}",
+        ):
             self.assertIn(needle, tpl)
 
 

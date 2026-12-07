@@ -27,6 +27,7 @@
     --mono:         ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     --green: #15803D; --green-bg: #F0FDF4;
     --amber: #B45309; --amber-bg: #FFFBEB;
+    --orange: #C2410C; --orange-bg: #FFF7ED;
     --red:   #DC2626; --red-bg:   #FEF2F2;
     --gray:  #64748B; --gray-bg:  #F1F5F9;
   }
@@ -45,6 +46,7 @@
     --shadow-md:    0 12px 32px rgba(0,0,0,.55);
     --green: #86EFAC; --green-bg: rgba(21,128,61,0.22);
     --amber: #FCD34D; --amber-bg: rgba(180,83,9,0.22);
+    --orange: #FB923C; --orange-bg: rgba(234,88,12,0.22);
     --red:   #FCA5A5; --red-bg:   rgba(220,38,38,0.22);
     --gray:  #CBD5E1; --gray-bg:  rgba(100,116,139,0.22);
   }
@@ -436,11 +438,13 @@
   .card-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 2px; }
   .badges { display: flex; gap: 5px; flex-wrap: wrap; }
   .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 600; }
-  .badge-brand { background: var(--brand-light); color: var(--brand); }
-  .badge-green { background: var(--green-bg); color: var(--green); }
-  .badge-amber { background: var(--amber-bg); color: var(--amber); }
-  .badge-red   { background: var(--red-bg); color: var(--red); }
-  .badge-gray  { background: var(--gray-bg); color: var(--gray); }
+  .badge-brand  { background: var(--brand-light); color: var(--brand); }
+  .badge-blue   { background: var(--brand-light); color: var(--brand); }
+  .badge-green  { background: var(--green-bg); color: var(--green); }
+  .badge-amber  { background: var(--amber-bg); color: var(--amber); }
+  .badge-orange { background: var(--orange-bg); color: var(--orange); }
+  .badge-red    { background: var(--red-bg); color: var(--red); }
+  .badge-gray   { background: var(--gray-bg); color: var(--gray); }
   .empty { text-align: center; padding: 18px 8px; font-size: 12px; color: var(--ink-muted); }
 
   /* Interactive Dependency Map Canvas */
@@ -1565,6 +1569,14 @@ function activeRunFor(id) {
   return (ROADMAP_META.active_run && ROADMAP_META.active_run.id === id) ? ROADMAP_META.active_run : null;
 }
 
+function tagBadgeClass(tag) {
+  const t = String(tag || "").toLowerCase();
+  if (/\bbug(s|fix)?\b/.test(t)) return "badge-red";
+  if (/\bfeature(s)?\b/.test(t)) return "badge-orange";
+  if (/\bsecurity\b/.test(t)) return "badge-blue";
+  return "badge-brand";
+}
+
 function makeCard(it) {
   const card = document.createElement("div");
   card.setAttribute("role", "button");
@@ -1599,7 +1611,7 @@ function makeCard(it) {
             : it.waiting_on.length
               ? `<span class="badge badge-amber">After ${esc(it.waiting_on.join(", "))}</span>`
               : `<span class="badge badge-green">Ready</span>`;
-  const tagBadges = (it.tags || []).map((t) => `<span class="badge badge-brand">${esc(t)}</span>`).join("");
+  const tagBadges = (it.tags || []).map((t) => `<span class="badge ${tagBadgeClass(t)}">${esc(t)}</span>`).join("");
 
   card.innerHTML = `
     <div class="card-top">
