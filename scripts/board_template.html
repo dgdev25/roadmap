@@ -708,6 +708,36 @@
   .btn-done { background: #1868DB; border-color: #1868DB; color: #fff; }
   .btn-done:hover:not(:disabled) { background: #1458BA; border-color: #1458BA; color: #fff; }
   .btn:disabled, .jira-status-sel:disabled { opacity: 0.45; cursor: not-allowed; }
+  /* Tabbed Settings & Standalone Audit modal */
+  .btn-audit-entry { border-color: rgba(252,211,77,0.45); background: var(--amber-bg); color: var(--amber); }
+  .btn-audit-entry:hover { border-color: var(--amber); color: #FEF3C7; }
+  .ag-tabs { display: flex; gap: 4px; padding: 0 20px; border-bottom: 1px solid var(--ink-border); background: rgba(12,19,28,0.3); }
+  .ag-tab { border: none; border-bottom: 2px solid transparent; background: transparent; color: var(--ink-muted); font: inherit; font-size: 12.5px; font-weight: 600; padding: 9px 14px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  .ag-tab:hover { color: var(--ink); }
+  .ag-tab.active { color: var(--brand); border-bottom-color: var(--brand); }
+  .ag-tab-pill { font-family: var(--mono); font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--ink-bg); border: 1px solid var(--ink-border); }
+  .ag-tab.active .ag-tab-pill { background: var(--brand-light); border-color: rgba(76,154,255,0.4); color: var(--brand); }
+  .ag-pane { display: none; gap: 14px; }
+  .ag-pane.active { display: grid; }
+  .audit-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .audit-grid-2 { grid-template-columns: 1fr; } }
+  .audit-modal { width: min(1080px, 100%); max-height: 88vh; }
+  .audit-kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; }
+  @media (max-width: 640px) { .audit-kpi-row { grid-template-columns: 1fr 1fr; } }
+  .audit-kpi { background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: var(--radius); padding: 9px 12px; display: flex; align-items: center; justify-content: space-between; }
+  .audit-kpi-n { font-family: var(--mono); font-size: 18px; font-weight: 800; }
+  .audit-tbl-wrap { border: 1px solid var(--ink-border); border-radius: var(--radius); overflow: auto; max-height: 280px; background: var(--ink-bg); }
+  .audit-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .audit-tbl th, .audit-tbl td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--ink-border); vertical-align: top; }
+  .audit-tbl th { background: var(--surface); font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-muted); position: sticky; top: 0; }
+  .audit-tbl tr:last-child td { border-bottom: none; }
+  .sev-badge { font-family: var(--mono); font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; display: inline-block; }
+  .sev-P0 { background: var(--red-bg); color: var(--red); }
+  .sev-P1 { background: var(--amber-bg); color: var(--amber); }
+  .sev-P2 { background: var(--brand-light); color: var(--brand); }
+  .sev-P3 { background: var(--gray-bg); color: var(--gray); }
+  .audit-stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  @media (max-width: 720px) { .audit-stepper { grid-template-columns: 1fr 1fr; } }
 </style>
 </head>
 <body>
@@ -757,7 +787,10 @@
   <span class="v-sep" aria-hidden="true"></span>
   <div class="seg" id="quick-seg" role="tablist" aria-label="Ticket filters"></div>
   <div class="toolbar-right">
-    <button type="button" class="btn btn-agents" id="agents-btn" title="Configure Planner, Builder, and Tester CLIs">
+    <button type="button" class="btn btn-audit-entry" id="audit-btn" title="Run a standalone read-only codebase audit and import findings into ROADMAP.md">
+      <span id="audit-btn-lbl">Audit Repo</span>
+    </button>
+    <button type="button" class="btn btn-agents" id="agents-btn" title="Configure Planner, Builder, Tester, and Auditor settings">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/></svg>
       <span id="agents-btn-lbl">Agents</span>
     </button>
@@ -824,31 +857,33 @@
 
 <div class="modal-backdrop" id="agents-backdrop" role="dialog" aria-modal="true" aria-labelledby="agents-title">
   <div class="modal agents-modal">
-    <div class="modal-header">
+    <div class="modal-header" style="border-bottom:none;padding-bottom:10px;">
       <div>
-        <div class="modal-title" id="agents-title">Agent Pipeline Roles</div>
-        <div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">Assign which installed CLI handles planning, building, and testing when Auto-Start runs a ticket.</div>
+        <div class="modal-title" id="agents-title">Agent &amp; Pipeline Settings</div>
+        <div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">Configure ticket pipeline models, automation gates, and the standalone codebase auditor.</div>
       </div>
       <button class="btn" id="ag-close" type="button">Close</button>
     </div>
-    <div class="modal-body">
-      <div>
-        <div class="section-lbl">Detected Coding CLIs on This Machine</div>
+    <div class="ag-tabs" role="tablist">
+      <button type="button" class="ag-tab active" data-agtab="pipeline">Ticket Pipeline <span class="ag-tab-pill">3 stages</span></button>
+      <button type="button" class="ag-tab" data-agtab="automation">Automation &amp; Gates <span class="ag-tab-pill">4 toggles</span></button>
+      <button type="button" class="ag-tab" data-agtab="audit">Standalone Audit <span class="ag-tab-pill">Optional</span></button>
+    </div>
+    <div class="modal-body" style="min-height:360px;align-content:start;">
+      <!-- Tab 1: Ticket Pipeline -->
+      <div class="ag-pane active" id="ag-pane-pipeline">
         <div class="detected-row">
           <div class="cli-chips" id="ag-cli-chips"></div>
-          <div class="presets" id="ag-presets"></div>
-        </div>
-      </div>
-      <div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
-          <div class="section-lbl" style="margin:0;">Sequential Ticket Pipeline</div>
-          <button type="button" class="preset-btn" id="ag-refresh-models" title="Re-query installed CLIs for the latest available models">↻ Refresh Models</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <div class="presets" id="ag-presets"></div>
+            <button type="button" class="preset-btn" id="ag-refresh-models" title="Re-query installed CLIs for the latest available models">↻ Refresh Models</button>
+          </div>
         </div>
         <div class="pipeline-grid">
           <div class="stage-card" id="ag-card-planner">
             <div class="stage-top"><span class="badge badge-brand">Stage 1 · Planner</span><span style="font-size:11px;color:var(--ink-muted);">Optional</span></div>
             <div class="stage-title">Design &amp; Plan</div>
-            <div class="stage-desc">Reads ticket criteria &amp; codebase, writes <code>.roadmap/runs/&lt;ID&gt;-plan.md</code>.</div>
+            <div class="stage-desc">Writes concise plan to <code>.roadmap/runs/&lt;ID&gt;-plan.md</code>.</div>
             <select class="stage-sel" id="ag-sel-planner" aria-label="Planner CLI"></select>
             <select class="stage-sel" id="ag-model-planner" aria-label="Planner Model"></select>
             <input class="stage-sel" id="ag-model-planner-custom" type="text" placeholder="Custom model ID..." style="display:none;" aria-label="Custom Planner Model" />
@@ -857,7 +892,7 @@
           <div class="stage-card" id="ag-card-builder">
             <div class="stage-top"><span class="badge badge-brand">Stage 2 · Builder</span><span style="font-size:11px;color:var(--brand);font-weight:600;">Required</span></div>
             <div class="stage-title">Implement Code</div>
-            <div class="stage-desc">Follows the plan (if present), implements the ticket, and passes build &amp; lint.</div>
+            <div class="stage-desc">Implements the ticket and passes build &amp; lint checks.</div>
             <select class="stage-sel" id="ag-sel-builder" aria-label="Builder CLI"></select>
             <select class="stage-sel" id="ag-model-builder" aria-label="Builder Model"></select>
             <input class="stage-sel" id="ag-model-builder-custom" type="text" placeholder="Custom model ID..." style="display:none;" aria-label="Custom Builder Model" />
@@ -866,69 +901,108 @@
           <div class="stage-card" id="ag-card-tester">
             <div class="stage-top"><span class="badge badge-green">Stage 3 · Tester</span><span style="font-size:11px;color:var(--ink-muted);">Optional</span></div>
             <div class="stage-title">Verify &amp; Finish</div>
-            <div class="stage-desc">Runs full tests, audits diff against criteria, commits, and calls <code>roadmap.py finish</code>.</div>
+            <div class="stage-desc">Runs full tests, audits diff, commits, and calls <code>finish</code>.</div>
             <select class="stage-sel" id="ag-sel-tester" aria-label="Tester CLI"></select>
             <select class="stage-sel" id="ag-model-tester" aria-label="Tester Model"></select>
             <input class="stage-sel" id="ag-model-tester-custom" type="text" placeholder="Custom model ID..." style="display:none;" aria-label="Custom Tester Model" />
           </div>
         </div>
+        <div class="modal-box" style="padding:10px 14px;">
+          <div class="stage-pills" id="ag-preview-pills"></div>
+        </div>
       </div>
-      <div>
-        <div class="section-lbl">Workspace Isolation</div>
+
+      <!-- Tab 2: Automation & Gates -->
+      <div class="ag-pane" id="ag-pane-automation">
+        <div>
+          <div class="section-lbl">Git &amp; Workspace</div>
+          <div class="setting-row">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:var(--ink);">Git Worktree Isolation</div>
+              <div style="font-size:11.5px;color:var(--ink-muted);">Isolates each ticket in <code>.roadmap/worktrees/&lt;ID&gt;</code> on branch <code>roadmap/&lt;id&gt;</code> and merges on finish.</div>
+            </div>
+            <label class="toggle-lbl" for="ag-worktrees-btn">
+              <button type="button" role="switch" aria-checked="true" id="ag-worktrees-btn" class="toggle-switch"></button>
+              <span id="ag-worktrees-lbl">ON</span>
+            </label>
+          </div>
+          <div class="setting-row" style="margin-top:8px;">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:var(--ink);">Auto-Commit &amp; Push on Finish</div>
+              <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
+                <strong>ON:</strong> After merging a finished ticket, commits only <code>ROADMAP.md</code> and pushes to <code>origin HEAD</code>.<br />
+                <strong>OFF:</strong> Keeps merged commits local until you push manually.
+              </div>
+            </div>
+            <label class="toggle-lbl" for="ag-auto-push-btn">
+              <button type="button" role="switch" aria-checked="false" id="ag-auto-push-btn" class="toggle-switch"></button>
+              <span id="ag-auto-push-lbl">OFF</span>
+            </label>
+          </div>
+        </div>
+        <div>
+          <div class="section-lbl">Human Approval Gates</div>
+          <div class="setting-row">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:var(--ink);">Require Human Plan Approval</div>
+              <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
+                <strong>ON:</strong> Pauses after Planner on every ticket (skipped if Planner is off or resuming a Blocked ticket).<br />
+                <strong>OFF:</strong> Routine tickets run end-to-end; pauses only on explicit gate tags, prod/billing actions, or material ambiguity.
+              </div>
+            </div>
+            <label class="toggle-lbl" for="ag-plan-approval-btn">
+              <button type="button" role="switch" aria-checked="false" id="ag-plan-approval-btn" class="toggle-switch"></button>
+              <span id="ag-plan-approval-lbl">OFF</span>
+            </label>
+          </div>
+          <div class="setting-row" style="margin-top:8px;">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:var(--ink);">Require UI Mockups First</div>
+              <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
+                <strong>ON:</strong> Tickets tagged <code>[UI: HTML Mockup First]</code> pause for mockup approval before production UI.<br />
+                <strong>OFF:</strong> Skips HTML mockup pauses and builds production UI directly.
+              </div>
+            </div>
+            <label class="toggle-lbl" for="ag-mockup-first-btn">
+              <button type="button" role="switch" aria-checked="true" id="ag-mockup-first-btn" class="toggle-switch"></button>
+              <span id="ag-mockup-first-lbl">ON</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Standalone Audit -->
+      <div class="ag-pane" id="ag-pane-audit">
+        <div class="audit-grid-2">
+          <div class="stage-card">
+            <div class="stage-top"><span class="badge badge-amber">Standalone · Auditor</span><span style="font-size:11px;color:var(--ink-muted);">On-Demand</span></div>
+            <div class="stage-title">Codebase Auditor Agent</div>
+            <div class="stage-desc">Runs read-only repo audits via SSE and writes <code>docs/audits/audit-*.md</code> for one-click import into <code>ROADMAP.md</code>.</div>
+            <select class="stage-sel" id="ag-sel-auditor" aria-label="Auditor CLI"></select>
+            <select class="stage-sel" id="ag-model-auditor" aria-label="Auditor Model"></select>
+            <input class="stage-sel" id="ag-model-auditor-custom" type="text" placeholder="Custom model ID..." style="display:none;" aria-label="Custom Auditor Model" />
+          </div>
+          <div class="stage-card">
+            <div class="stage-top"><span class="badge badge-brand">Defaults</span><span style="font-size:11px;color:var(--ink-muted);">Overridable per run</span></div>
+            <div class="stage-title">Default Scope &amp; Depth</div>
+            <div class="stage-desc">Pre-selected when you click <strong>Audit Repo</strong> from the board toolbar.</div>
+            <div class="presets" id="ag-audit-scope-chips">
+              <button type="button" class="preset-btn active" data-ascope="bugs">Bugs &amp; Security</button>
+              <button type="button" class="preset-btn active" data-ascope="refactor">Refactoring</button>
+              <button type="button" class="preset-btn" data-ascope="features">Features &amp; Gaps</button>
+            </div>
+            <div class="presets" id="ag-audit-depth-chips">
+              <button type="button" class="preset-btn active" data-adepth="quick">Quick (Hot Paths)</button>
+              <button type="button" class="preset-btn" data-adepth="deep">Deep (Full Repo)</button>
+            </div>
+          </div>
+        </div>
         <div class="setting-row">
           <div>
-            <div style="font-size:13px;font-weight:700;color:var(--ink);">Git Worktree Isolation</div>
-            <div style="font-size:11.5px;color:var(--ink-muted);">Runs each ticket in <code>.roadmap/worktrees/&lt;ID&gt;</code> on branch <code>roadmap/&lt;id&gt;</code>, merges into current branch on finish, and keeps your main checkout clean.</div>
+            <div style="font-size:13px;font-weight:700;color:var(--ink);">Run a Codebase Audit Now</div>
+            <div style="font-size:11.5px;color:var(--ink-muted);">Streams live progress to the SSE console and lets you import selected findings into <code>ROADMAP.md</code>.</div>
           </div>
-          <label class="toggle-lbl" for="ag-worktrees-btn">
-            <button type="button" role="switch" aria-checked="true" id="ag-worktrees-btn" class="toggle-switch"></button>
-            <span id="ag-worktrees-lbl">ON</span>
-          </label>
-        </div>
-        <div class="setting-row" style="margin-top:8px;">
-          <div>
-            <div style="font-size:13px;font-weight:700;color:var(--ink);">Require Human Plan Approval</div>
-            <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
-              <strong>ON:</strong> Pauses after Stage 1 (Planner) on every ticket to review the plan before Builder starts (skipped if Planner is off or resuming a Blocked ticket).<br />
-              <strong>OFF:</strong> Routine tickets run end-to-end; pauses only happen for explicit gate tags (<code>[owner-gated]</code>, <code>[needs-approval]</code>, <code>[UI: HTML Mockup First]</code>), irreversible/prod/billing actions, or material unanswered ambiguity.
-            </div>
-          </div>
-          <label class="toggle-lbl" for="ag-plan-approval-btn">
-            <button type="button" role="switch" aria-checked="false" id="ag-plan-approval-btn" class="toggle-switch"></button>
-            <span id="ag-plan-approval-lbl">OFF</span>
-          </label>
-        </div>
-        <div class="setting-row" style="margin-top:8px;">
-          <div>
-            <div style="font-size:13px;font-weight:700;color:var(--ink);">Require UI Mockups First</div>
-            <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
-              <strong>ON:</strong> Tickets tagged <code>[UI: HTML Mockup First]</code> build a standalone HTML mockup and pause for your approval before implementing production UI.<br />
-              <strong>OFF:</strong> Skips HTML mockup pauses and builds production UI directly end-to-end.
-            </div>
-          </div>
-          <label class="toggle-lbl" for="ag-mockup-first-btn">
-            <button type="button" role="switch" aria-checked="true" id="ag-mockup-first-btn" class="toggle-switch"></button>
-            <span id="ag-mockup-first-lbl">ON</span>
-          </label>
-        </div>
-        <div class="setting-row" style="margin-top:8px;">
-          <div>
-            <div style="font-size:13px;font-weight:700;color:var(--ink);">Auto-Commit &amp; Push on Finish</div>
-            <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
-              <strong>ON:</strong> After merging a finished ticket's worktree, commits only <code>ROADMAP.md</code> (never unrelated files) and runs <code>git push origin HEAD</code>.<br />
-              <strong>OFF:</strong> Leaves <code>ROADMAP.md</code> uncommitted and keeps merged commits local until you push manually.
-            </div>
-          </div>
-          <label class="toggle-lbl" for="ag-auto-push-btn">
-            <button type="button" role="switch" aria-checked="false" id="ag-auto-push-btn" class="toggle-switch"></button>
-            <span id="ag-auto-push-lbl">OFF</span>
-          </label>
-        </div>
-      </div>
-      <div>
-        <div class="section-lbl">Pipeline Preview</div>
-        <div class="modal-box">
-          <div class="stage-pills" id="ag-preview-pills"></div>
+          <button type="button" class="btn btn-audit-entry" id="ag-open-audit-runner">Open Audit Runner →</button>
         </div>
       </div>
     </div>
@@ -936,7 +1010,106 @@
       <span style="font-size:12px;color:var(--ink-muted);">Saved per-repo to <code>.roadmap/config.json</code></span>
       <div style="display:flex;gap:8px;">
         <button class="btn" id="ag-cancel" type="button">Cancel</button>
-        <button class="btn btn-primary" id="ag-save" type="button">Save Agent Roles</button>
+        <button class="btn btn-primary" id="ag-save" type="button">Save Settings</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Standalone Codebase Audit Modal -->
+<div class="modal-backdrop" id="audit-backdrop" role="dialog" aria-modal="true" aria-labelledby="audit-title">
+  <div class="modal audit-modal">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title" id="audit-title">Codebase Audit <span class="badge badge-amber" style="margin-left:6px;vertical-align:middle;">Standalone</span></div>
+        <div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">Read-only repo audit streaming live via SSE — select findings to add as Roadmap tickets.</div>
+      </div>
+      <button class="btn" id="aud-close" type="button">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="modal-box" style="gap:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="section-lbl" style="margin:0 4px 0 0;">Scope</span>
+            <button type="button" class="preset-btn active" data-rscope="bugs">Bugs &amp; Security</button>
+            <button type="button" class="preset-btn active" data-rscope="refactor">Refactoring</button>
+            <button type="button" class="preset-btn" data-rscope="features">Features &amp; Gaps</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="section-lbl" style="margin:0 4px 0 0;">Depth</span>
+            <button type="button" class="preset-btn active" data-rdepth="quick">Quick (Hot Paths)</button>
+            <button type="button" class="preset-btn" data-rdepth="deep">Deep (Full Repo)</button>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <select class="stage-sel" id="aud-cli" style="width:auto;min-width:140px;" aria-label="Audit CLI"></select>
+          <select class="stage-sel" id="aud-model" style="width:auto;min-width:190px;" aria-label="Audit Model"></select>
+          <input class="stage-sel" id="aud-focus" type="text" style="flex:1;min-width:200px;" placeholder="Optional focus (e.g. auth, billing, SQL migrations)..." />
+          <button type="button" class="btn btn-approve" id="aud-run-btn">Run Audit</button>
+          <button type="button" class="btn btn-block" id="aud-cancel-btn" style="display:none;">Cancel</button>
+        </div>
+      </div>
+
+      <div class="audit-stepper" id="aud-stepper"></div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div class="modal-tabs" role="tablist">
+          <button type="button" class="modal-tab active" data-audtab="console" id="aud-tab-console">Live SSE Console</button>
+          <button type="button" class="modal-tab" data-audtab="findings" id="aud-tab-findings">Findings Backlog (0)</button>
+        </div>
+        <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);" id="aud-file-meta">No audit report yet</span>
+      </div>
+
+      <div id="aud-pane-console">
+        <div class="console-shell">
+          <div class="console-bar">
+            <div class="console-bar-left">
+              <span class="live-pill idle" id="aud-live-pill">IDLE</span>
+              <span style="font-family:var(--mono);color:#8BA3BD;" id="aud-elapsed">00:00</span>
+            </div>
+            <div class="console-bar-right">
+              <input class="c-search" id="aud-filter" type="search" placeholder="Filter output..." />
+              <button class="c-btn on" id="aud-autoscroll" type="button">Auto-scroll: ON</button>
+              <button class="c-btn" id="aud-copy" type="button">Copy Log</button>
+            </div>
+          </div>
+          <div class="console-body" id="aud-log-body" style="height:220px;"></div>
+          <div class="console-foot">
+            <span>.roadmap/runs/AUDIT.log</span>
+            <span id="aud-foot-right">SSE /api/audit/stream</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="aud-pane-findings" style="display:none;gap:10px;">
+        <div class="audit-kpi-row" id="aud-kpis"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div class="presets" id="aud-fcat-chips">
+            <button type="button" class="preset-btn active" data-fcat="all">All</button>
+            <button type="button" class="preset-btn" data-fcat="Bugs">Bugs &amp; Security</button>
+            <button type="button" class="preset-btn" data-fcat="Refactoring">Refactoring</button>
+            <button type="button" class="preset-btn" data-fcat="Features">Features &amp; Gaps</button>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="btn" id="aud-sel-p01">Select P0/P1</button>
+            <button type="button" class="btn" id="aud-sel-none">Clear</button>
+          </div>
+        </div>
+        <div class="audit-tbl-wrap">
+          <table class="audit-tbl">
+            <thead>
+              <tr><th style="width:30px;"></th><th style="width:54px;">Sev</th><th style="width:92px;">Category</th><th>Finding &amp; Impact</th><th style="width:170px;">Location</th></tr>
+            </thead>
+            <tbody id="aud-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <span style="font-size:12px;color:var(--ink-muted);" id="aud-sel-summary">Select findings to import as Roadmap tickets.</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a class="btn" id="aud-html-link" href="/api/audit/html" target="_blank" rel="noopener" style="display:none;text-decoration:none;">Open Full HTML Report</a>
+        <button type="button" class="btn btn-done" id="aud-import-btn" disabled>+ Add Selected to Roadmap (0)</button>
       </div>
     </div>
   </div>
@@ -2704,9 +2877,16 @@ document.getElementById("m-close").onclick = closeModal;
 document.getElementById("modal-backdrop").onclick = (e) => { if (e.target.id === "modal-backdrop") closeModal(); };
 
 let agentsOpen = false;
+let auditOpen = false;
 const INSTALLED_CLIS = (ROADMAP_META && ROADMAP_META.installed_clis) || [];
 let currentRoles = Object.assign({ planner: "none", builder: INSTALLED_CLIS[0] || "none", tester: "none" }, (ROADMAP_META && ROADMAP_META.roles) || {});
 let currentModels = Object.assign({ planner: "", builder: "", tester: "" }, (ROADMAP_META && ROADMAP_META.models) || {});
+let currentAuditCfg = Object.assign(
+  { cli: INSTALLED_CLIS.includes("claude") ? "claude" : (INSTALLED_CLIS[0] || "none"), model: "", scope: ["bugs", "refactor"], depth: "quick" },
+  (ROADMAP_META && ROADMAP_META.audit) || {}
+);
+let draftAuditScope = new Set(currentAuditCfg.scope || ["bugs", "refactor"]);
+let draftAuditDepth = currentAuditCfg.depth || "quick";
 let discoveredModels = {};
 let modelsLoaded = false;
 let currentWorktrees = (ROADMAP_META && typeof ROADMAP_META.worktrees === "boolean") ? ROADMAP_META.worktrees : true;
@@ -2779,6 +2959,13 @@ async function fetchDiscoveredModels(force = false) {
         const cur = selectedModelFor(role) || (currentRoles[role] === cli ? currentModels[role] : "");
         populateModelSelect(role, cli, cur);
       }
+      const audCliEl = document.getElementById("ag-sel-auditor");
+      if (audCliEl) {
+        const acli = audCliEl.value;
+        const acur = selectedModelFor("auditor") || (currentAuditCfg.cli === acli ? currentAuditCfg.model : "");
+        populateModelSelect("auditor", acli, acur);
+      }
+      if (auditOpen) populateAuditModalModels();
       renderAgentsPreview();
       if (force) showToast("Refreshed available models from installed CLIs.");
     }
@@ -2894,10 +3081,16 @@ function openAgentsModal() {
   populateAgentSelect(document.getElementById("ag-sel-planner"), true, currentRoles.planner);
   populateAgentSelect(document.getElementById("ag-sel-builder"), false, currentRoles.builder);
   populateAgentSelect(document.getElementById("ag-sel-tester"), true, currentRoles.tester);
+  populateAgentSelect(document.getElementById("ag-sel-auditor"), false, currentAuditCfg.cli);
   for (const role of ["planner", "builder", "tester"]) {
     const cli = document.getElementById(`ag-sel-${role}`).value;
     populateModelSelect(role, cli, currentModels[role] || "");
   }
+  populateModelSelect("auditor", document.getElementById("ag-sel-auditor").value, currentAuditCfg.model || "");
+  draftAuditScope = new Set(currentAuditCfg.scope || ["bugs", "refactor"]);
+  draftAuditDepth = currentAuditCfg.depth || "quick";
+  document.querySelectorAll("[data-ascope]").forEach((b) => b.classList.toggle("active", draftAuditScope.has(b.dataset.ascope)));
+  document.querySelectorAll("[data-adepth]").forEach((b) => b.classList.toggle("active", b.dataset.adepth === draftAuditDepth));
   draftWorktrees = currentWorktrees;
   syncWorktreesSwitch();
   draftPlanApproval = currentPlanApproval;
@@ -2946,21 +3139,51 @@ document.getElementById("ag-auto-push-btn").onclick = () => {
   syncAutoPushSwitch();
   renderAgentsPreview();
 };
+document.querySelectorAll("[data-agtab]").forEach((tab) => {
+  tab.onclick = () => {
+    const k = tab.dataset.agtab;
+    document.querySelectorAll("[data-agtab]").forEach((x) => x.classList.toggle("active", x === tab));
+    ["pipeline", "automation", "audit"].forEach((p) => {
+      const el = document.getElementById(`ag-pane-${p}`);
+      if (el) el.classList.toggle("active", p === k);
+    });
+  };
+});
+document.querySelectorAll("[data-ascope]").forEach((b) => {
+  b.onclick = () => {
+    const s = b.dataset.ascope;
+    if (draftAuditScope.has(s) && draftAuditScope.size > 1) draftAuditScope.delete(s);
+    else draftAuditScope.add(s);
+    b.classList.toggle("active", draftAuditScope.has(s));
+  };
+});
+document.querySelectorAll("[data-adepth]").forEach((b) => {
+  b.onclick = () => {
+    draftAuditDepth = b.dataset.adepth;
+    document.querySelectorAll("[data-adepth]").forEach((x) => x.classList.toggle("active", x === b));
+  };
+});
+document.getElementById("ag-open-audit-runner").onclick = () => {
+  closeAgentsModal();
+  openAuditModal();
+};
 document.getElementById("ag-refresh-models").onclick = () => fetchDiscoveredModels(true);
-["planner", "builder", "tester"].forEach((role) => {
+["planner", "builder", "tester", "auditor"].forEach((role) => {
   document.getElementById(`ag-sel-${role}`).addEventListener("change", () => {
     const cli = document.getElementById(`ag-sel-${role}`).value;
     populateModelSelect(role, cli, "");
-    renderAgentsPreview();
+    if (role !== "auditor") renderAgentsPreview();
   });
   document.getElementById(`ag-model-${role}`).addEventListener("change", () => {
     const sel = document.getElementById(`ag-model-${role}`);
     const customInp = document.getElementById(`ag-model-${role}-custom`);
     customInp.style.display = sel.value === "__custom__" ? "block" : "none";
     if (sel.value === "__custom__") customInp.focus();
-    renderAgentsPreview();
+    if (role !== "auditor") renderAgentsPreview();
   });
-  document.getElementById(`ag-model-${role}-custom`).addEventListener("input", renderAgentsPreview);
+  document.getElementById(`ag-model-${role}-custom`).addEventListener("input", () => {
+    if (role !== "auditor") renderAgentsPreview();
+  });
 });
 document.getElementById("ag-save").onclick = () => {
   const nextPayload = {
@@ -2972,13 +3195,19 @@ document.getElementById("ag-save").onclick = () => {
       builder: selectedModelFor("builder"),
       tester: selectedModelFor("tester"),
     },
+    audit: {
+      cli: document.getElementById("ag-sel-auditor").value,
+      model: selectedModelFor("auditor"),
+      scope: [...draftAuditScope],
+      depth: draftAuditDepth,
+    },
     worktrees: draftWorktrees,
     plan_approval: draftPlanApproval,
     mockup_first: draftMockupFirst,
     auto_push: draftAutoPush,
   };
   if (location.protocol !== "http:" && location.protocol !== "https:") {
-    showToast("Static view: start the local board server (roadmap.py serve) to save agent roles.");
+    showToast("Static view: start the local board server (roadmap.py serve) to save settings.");
     return;
   }
   fetch("/api/agents", {
@@ -2990,21 +3219,313 @@ document.getElementById("ag-save").onclick = () => {
     .then((d) => {
       if (d && d.roles) currentRoles = d.roles;
       if (d && d.models) currentModels = Object.assign({ planner: "", builder: "", tester: "" }, d.models);
+      if (d && d.audit) currentAuditCfg = Object.assign({}, currentAuditCfg, d.audit);
       if (d && typeof d.worktrees === "boolean") currentWorktrees = d.worktrees;
       if (d && typeof d.plan_approval === "boolean") currentPlanApproval = d.plan_approval;
       if (d && typeof d.mockup_first === "boolean") currentMockupFirst = d.mockup_first;
       if (d && typeof d.auto_push === "boolean") currentAutoPush = d.auto_push;
       updateAgentsBtnLabel();
       closeAgentsModal();
-      const fmtRole = (r) => currentModels[r] ? `${currentRoles[r]} (${currentModels[r]})` : currentRoles[r];
-      showToast(`Saved: Planner=${fmtRole("planner")}, Builder=${fmtRole("builder")}, Tester=${fmtRole("tester")}`);
+      showToast("Saved Agent & Pipeline settings.");
     })
-    .catch(() => showToast("Could not save agent roles to local board server."));
+    .catch(() => showToast("Could not save settings to local board server."));
+};
+
+/* Standalone Codebase Audit Modal & SSE Stream */
+let auditEs = null;
+let auditTimer = null;
+let auditLines = [];
+let auditAutoScroll = true;
+let auditFindings = [];
+let auditSelected = new Set();
+let auditCatFilter = "all";
+let auditPhase = -1;
+let auditRunScope = new Set(currentAuditCfg.scope || ["bugs", "refactor"]);
+let auditRunDepth = currentAuditCfg.depth || "quick";
+
+function stopAuditStream() {
+  if (auditEs) { try { auditEs.close(); } catch (_) {} auditEs = null; }
+  if (auditTimer) { clearInterval(auditTimer); auditTimer = null; }
+}
+
+function renderAuditStepper() {
+  const el = document.getElementById("aud-stepper");
+  if (!el) return;
+  const labels = ["0. Security", "1. Recon", "2. Synthesis", "3. Report"];
+  el.innerHTML = labels.map((l, i) => {
+    const cls = i < auditPhase ? "done" : (i === auditPhase ? "running" : "");
+    const icon = i < auditPhase ? "✓ " : (i === auditPhase ? "● " : "○ ");
+    const st = i < auditPhase ? "done" : (i === auditPhase ? "running" : "queued");
+    return `<div class="step ${cls}"><span>${icon}${l}</span><span class="step-cli">${st}</span></div>`;
+  }).join("");
+}
+
+function drawAuditLog() {
+  const box = document.getElementById("aud-log-body");
+  if (!box) return;
+  const q = (document.getElementById("aud-filter").value || "").toLowerCase();
+  const filtered = q ? auditLines.filter((l) => l.txt.toLowerCase().includes(q)) : auditLines;
+  box.innerHTML = filtered.map((l) => `<div class="clog-line ${l.cls}">${esc(l.txt)}</div>`).join("");
+  if (auditAutoScroll) box.scrollTop = box.scrollHeight;
+}
+
+function switchAuditTab(tab) {
+  document.getElementById("aud-tab-console").classList.toggle("active", tab === "console");
+  document.getElementById("aud-tab-findings").classList.toggle("active", tab === "findings");
+  document.getElementById("aud-pane-console").style.display = tab === "console" ? "block" : "none";
+  document.getElementById("aud-pane-findings").style.display = tab === "findings" ? "grid" : "none";
+}
+
+function updateAuditSelectionUI() {
+  const n = auditSelected.size;
+  const btn = document.getElementById("aud-import-btn");
+  const sum = document.getElementById("aud-sel-summary");
+  if (btn) { btn.textContent = `+ Add Selected to Roadmap (${n})`; btn.disabled = n === 0; }
+  if (sum) sum.textContent = n ? `${n} finding${n === 1 ? "" : "s"} selected — imported items become normal Roadmap tickets.` : "Select findings to import as Roadmap tickets.";
+}
+
+function renderAuditFindings() {
+  const tbody = document.getElementById("aud-tbody");
+  if (!tbody) return;
+  const rows = auditFindings.filter((f) => auditCatFilter === "all" || f.section === auditCatFilter);
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="5" style="color:var(--ink-muted);text-align:center;padding:18px;">No findings in this view yet. Run an audit to generate a backlog.</td></tr>`;
+    updateAuditSelectionUI();
+    return;
+  }
+  tbody.innerHTML = rows.map((f) => `
+    <tr>
+      <td><input type="checkbox" data-afid="${f.num}" ${auditSelected.has(f.num) ? "checked" : ""} /></td>
+      <td><span class="sev-badge sev-${esc(f.sev)}">${esc(f.sev)}</span></td>
+      <td>${esc(f.category)}</td>
+      <td><strong>${esc(f.title)}</strong>${f.what ? `<div style="color:var(--ink-muted);margin-top:2px;">${esc(f.what)}</div>` : ""}${f.why ? `<div style="color:var(--ink-muted);font-size:11.5px;margin-top:2px;">${esc(f.why)}</div>` : ""}</td>
+      <td style="font-family:var(--mono);font-size:11px;color:var(--ink-muted);word-break:break-word;">${esc(f.location || "—")}</td>
+    </tr>
+  `).join("");
+  tbody.querySelectorAll("[data-afid]").forEach((cb) => {
+    cb.onchange = () => {
+      const n = Number(cb.dataset.afid);
+      if (cb.checked) auditSelected.add(n); else auditSelected.delete(n);
+      updateAuditSelectionUI();
+    };
+  });
+  updateAuditSelectionUI();
+}
+
+async function loadLatestAudit() {
+  if (location.protocol !== "http:" && location.protocol !== "https:") return;
+  try {
+    const res = await fetch("/api/audit/latest", { cache: "no-store" });
+    if (!res.ok) return;
+    const d = await res.json();
+    auditFindings = Array.isArray(d.findings) ? d.findings : [];
+    const cnt = d.counts || { P0: 0, P1: 0, P2: 0, P3: 0, total: 0 };
+    document.getElementById("aud-tab-findings").textContent = `Findings Backlog (${cnt.total})`;
+    document.getElementById("aud-file-meta").textContent = d.exists ? d.file : "No audit report yet";
+    document.getElementById("aud-html-link").style.display = d.html_exists ? "inline-flex" : "none";
+    document.getElementById("aud-kpis").innerHTML = `
+      <div class="audit-kpi"><span class="section-lbl" style="margin:0;">P0 Critical</span><span class="audit-kpi-n" style="color:#F87171;">${cnt.P0}</span></div>
+      <div class="audit-kpi"><span class="section-lbl" style="margin:0;">P1 High</span><span class="audit-kpi-n" style="color:#FBBF24;">${cnt.P1}</span></div>
+      <div class="audit-kpi"><span class="section-lbl" style="margin:0;">P2 Medium</span><span class="audit-kpi-n" style="color:#60A5FA;">${cnt.P2}</span></div>
+      <div class="audit-kpi"><span class="section-lbl" style="margin:0;">P3 Low</span><span class="audit-kpi-n" style="color:#94A3B8;">${cnt.P3}</span></div>
+    `;
+    renderAuditFindings();
+  } catch (_) {}
+}
+
+function connectAuditStream() {
+  stopAuditStream();
+  if (location.protocol !== "http:" && location.protocol !== "https:") return;
+  auditLines = [];
+  const pill = document.getElementById("aud-live-pill");
+  const runBtn = document.getElementById("aud-run-btn");
+  const cancelBtn = document.getElementById("aud-cancel-btn");
+  const elapsedEl = document.getElementById("aud-elapsed");
+  const startMs = Date.now();
+  const es = new EventSource("/api/audit/stream");
+  auditEs = es;
+  es.addEventListener("status", (ev) => {
+    try {
+      const d = JSON.parse(ev.data);
+      const live = Boolean(d && d.running);
+      if (live) {
+        pill.className = "live-pill";
+        pill.innerHTML = '<span class="pulse-dot"></span>SSE STREAMING';
+        runBtn.disabled = true;
+        cancelBtn.style.display = "inline-flex";
+        if (auditPhase < 0) auditPhase = 0;
+        if (!auditTimer) {
+          auditTimer = setInterval(() => {
+            const s = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+            elapsedEl.textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+          }, 1000);
+        }
+      } else {
+        pill.className = "live-pill idle";
+        pill.textContent = auditLines.length ? "✓ STREAM COMPLETE" : "IDLE";
+        runBtn.disabled = false;
+        cancelBtn.style.display = "none";
+      }
+      renderAuditStepper();
+    } catch (_) {}
+  });
+  es.addEventListener("batch", (ev) => {
+    try {
+      const d = JSON.parse(ev.data);
+      if (d && Array.isArray(d.lines)) {
+        for (const raw of d.lines) {
+          const txt = String(raw);
+          if (/Phase\s*0/i.test(txt)) auditPhase = Math.max(auditPhase, 0);
+          else if (/Phase\s*1/i.test(txt)) auditPhase = Math.max(auditPhase, 1);
+          else if (/Phase\s*2/i.test(txt)) auditPhase = Math.max(auditPhase, 2);
+          else if (/Phase\s*3|Audit complete/i.test(txt)) auditPhase = Math.max(auditPhase, 3);
+          auditLines.push({ txt, cls: classifyLogLine(txt) });
+        }
+        if (auditLines.length > 2000) auditLines = auditLines.slice(-2000);
+        renderAuditStepper();
+        drawAuditLog();
+      }
+    } catch (_) {}
+  });
+  es.addEventListener("done", () => {
+    stopAuditStream();
+    if (auditPhase >= 0) auditPhase = 4;
+    pill.className = "live-pill idle";
+    pill.textContent = auditLines.length ? "✓ STREAM COMPLETE" : "IDLE";
+    runBtn.disabled = false;
+    cancelBtn.style.display = "none";
+    renderAuditStepper();
+    loadLatestAudit();
+  });
+  es.onerror = () => { stopAuditStream(); };
+}
+
+function populateAuditModalModels() {
+  const cli = document.getElementById("aud-cli").value;
+  const sel = document.getElementById("aud-model");
+  const list = Array.isArray(discoveredModels[cli]) ? discoveredModels[cli] : [];
+  const opts = [`<option value="">Model: CLI Default</option>`];
+  for (const m of list) opts.push(`<option value="${esc(m.id)}">${esc(m.label || m.id)}</option>`);
+  sel.innerHTML = opts.join("");
+  const want = currentAuditCfg.cli === cli ? (currentAuditCfg.model || "") : "";
+  if (want && [...sel.options].some((o) => o.value === want)) sel.value = want;
+}
+
+function openAuditModal() {
+  auditOpen = true;
+  auditSelected.clear();
+  auditRunScope = new Set(currentAuditCfg.scope || ["bugs", "refactor"]);
+  auditRunDepth = currentAuditCfg.depth || "quick";
+  document.querySelectorAll("[data-rscope]").forEach((b) => b.classList.toggle("active", auditRunScope.has(b.dataset.rscope)));
+  document.querySelectorAll("[data-rdepth]").forEach((b) => b.classList.toggle("active", b.dataset.rdepth === auditRunDepth));
+  populateAgentSelect(document.getElementById("aud-cli"), false, currentAuditCfg.cli);
+  populateAuditModalModels();
+  if (!modelsLoaded) fetchDiscoveredModels(false);
+  renderAuditStepper();
+  document.getElementById("audit-backdrop").classList.add("open");
+  loadLatestAudit();
+  connectAuditStream();
+}
+
+function closeAuditModal() {
+  auditOpen = false;
+  stopAuditStream();
+  document.getElementById("audit-backdrop").classList.remove("open");
+}
+
+document.getElementById("audit-btn").onclick = openAuditModal;
+document.getElementById("aud-close").onclick = closeAuditModal;
+document.getElementById("audit-backdrop").onclick = (e) => { if (e.target.id === "audit-backdrop") closeAuditModal(); };
+document.getElementById("aud-cli").onchange = populateAuditModalModels;
+document.querySelectorAll("[data-rscope]").forEach((b) => {
+  b.onclick = () => {
+    const s = b.dataset.rscope;
+    if (auditRunScope.has(s) && auditRunScope.size > 1) auditRunScope.delete(s);
+    else auditRunScope.add(s);
+    b.classList.toggle("active", auditRunScope.has(s));
+  };
+});
+document.querySelectorAll("[data-rdepth]").forEach((b) => {
+  b.onclick = () => {
+    auditRunDepth = b.dataset.rdepth;
+    document.querySelectorAll("[data-rdepth]").forEach((x) => x.classList.toggle("active", x === b));
+  };
+});
+document.querySelectorAll("[data-audtab]").forEach((b) => { b.onclick = () => switchAuditTab(b.dataset.audtab); });
+document.querySelectorAll("[data-fcat]").forEach((b) => {
+  b.onclick = () => {
+    auditCatFilter = b.dataset.fcat;
+    document.querySelectorAll("[data-fcat]").forEach((x) => x.classList.toggle("active", x === b));
+    renderAuditFindings();
+  };
+});
+document.getElementById("aud-filter").oninput = drawAuditLog;
+document.getElementById("aud-autoscroll").onclick = () => {
+  auditAutoScroll = !auditAutoScroll;
+  const b = document.getElementById("aud-autoscroll");
+  b.classList.toggle("on", auditAutoScroll);
+  b.textContent = `Auto-scroll: ${auditAutoScroll ? "ON" : "OFF"}`;
+};
+document.getElementById("aud-copy").onclick = () => copyText(auditLines.map((l) => l.txt).join("\n"), `Copied ${auditLines.length} audit log lines`);
+document.getElementById("aud-sel-p01").onclick = () => {
+  auditSelected = new Set(auditFindings.filter((f) => f.sev === "P0" || f.sev === "P1").map((f) => f.num));
+  renderAuditFindings();
+};
+document.getElementById("aud-sel-none").onclick = () => { auditSelected.clear(); renderAuditFindings(); };
+document.getElementById("aud-run-btn").onclick = async () => {
+  if (location.protocol !== "http:" && location.protocol !== "https:") {
+    showToast("Start the local board server (roadmap.py serve) to run a live audit.");
+    return;
+  }
+  auditPhase = 0;
+  switchAuditTab("console");
+  const res = await fetch("/api/audit/run", {
+    method: "POST",
+    headers: apiHeaders(),
+    body: JSON.stringify({
+      cli: document.getElementById("aud-cli").value,
+      model: document.getElementById("aud-model").value,
+      scope: [...auditRunScope],
+      depth: auditRunDepth,
+      focus: document.getElementById("aud-focus").value.trim(),
+    }),
+  });
+  const d = await res.json().catch(() => ({}));
+  if (res.ok && d.ok) {
+    showToast(`Started standalone audit (${d.active.cli} · ${d.active.depth}).`);
+    connectAuditStream();
+  } else {
+    showToast((d && d.error) || "Could not start audit.", "danger");
+  }
+};
+document.getElementById("aud-cancel-btn").onclick = async () => {
+  const res = await fetch("/api/audit/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
+  const d = await res.json().catch(() => ({}));
+  showToast(d.message || "Cancelled audit.");
+};
+document.getElementById("aud-import-btn").onclick = async () => {
+  const nums = [...auditSelected];
+  if (!nums.length) return;
+  const res = await fetch("/api/audit/import", {
+    method: "POST",
+    headers: apiHeaders(),
+    body: JSON.stringify({ nums }),
+  });
+  const d = await res.json().catch(() => ({}));
+  if (res.ok && d.ok) {
+    showToast(`Added ${d.count} ticket(s) to ROADMAP.md: ${d.added.join(", ")}`);
+    auditSelected.clear();
+    updateAuditSelectionUI();
+    await pollBoardState(true);
+  } else {
+    showToast((d && d.error) || "Could not import findings.", "danger");
+  }
 };
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    if (agentsOpen) closeAgentsModal();
+    if (auditOpen) closeAuditModal();
+    else if (agentsOpen) closeAgentsModal();
     else if (activeId) closeModal();
     return;
   }
@@ -3044,7 +3565,7 @@ window.addEventListener("scroll", () => {
   }, 150);
 }, { passive: true });
 async function pollBoardState(force = false) {
-  if (!force && (paused || activeId || agentsOpen || canvasDragging)) return;
+  if (!force && (paused || activeId || agentsOpen || auditOpen || canvasDragging)) return;
   const focused = document.activeElement;
   if (!force && focused && (focused.id === "search" || focused.id === "epic-select")) return;
   if (location.protocol !== "http:" && location.protocol !== "https:") {
@@ -3066,6 +3587,7 @@ async function pollBoardState(force = false) {
     document.getElementById("auto-start-btn").setAttribute("aria-checked", String(autoStart));
     if (ROADMAP_META.roles) currentRoles = Object.assign({}, ROADMAP_META.roles);
     if (ROADMAP_META.models) currentModels = Object.assign({ planner: "", builder: "", tester: "" }, ROADMAP_META.models);
+    if (ROADMAP_META.audit) currentAuditCfg = Object.assign({}, currentAuditCfg, ROADMAP_META.audit);
     if (typeof ROADMAP_META.worktrees === "boolean") currentWorktrees = ROADMAP_META.worktrees;
     if (typeof ROADMAP_META.plan_approval === "boolean") currentPlanApproval = ROADMAP_META.plan_approval;
     if (typeof ROADMAP_META.mockup_first === "boolean") currentMockupFirst = ROADMAP_META.mockup_first;

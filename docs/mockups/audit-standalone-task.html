@@ -1,0 +1,613 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Standalone Codebase Audit Task — Roadmap Board Mockup</title>
+<style>
+  :root {
+    --brand:        #4C9AFF;
+    --brand-hover:  #79B8FF;
+    --brand-light:  rgba(76,154,255,0.14);
+    --brand-ring:   rgba(76,154,255,0.28);
+    --ink:          #F1F5F9;
+    --ink-2:        #CBD5E1;
+    --ink-muted:    #94A3B8;
+    --ink-border:   #243242;
+    --ink-bg:       #0C131C;
+    --surface:      #131D2A;
+    --surface-2:    #0F1722;
+    --radius-sm:    6px;
+    --radius:       10px;
+    --radius-lg:    14px;
+    --shadow-md:    0 18px 48px rgba(0,0,0,.6);
+    --font:         -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --mono:         ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --green: #86EFAC; --green-bg: rgba(21,128,61,0.22); --green-solid: #16A34A;
+    --amber: #FCD34D; --amber-bg: rgba(180,83,9,0.22);
+    --red:   #FCA5A5; --red-bg:   rgba(220,38,38,0.22);
+    --gray:  #CBD5E1; --gray-bg:  rgba(100,116,139,0.22);
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font);
+    background: radial-gradient(circle at top, #142235 0%, var(--ink-bg) 60%);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.5;
+    min-height: 100vh;
+    padding: 18px 20px 32px;
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 14px;
+  }
+
+  /* Simulated board header strip showing entry point */
+  .board-bar {
+    width: min(1120px, 100%);
+    background: rgba(19, 29, 42, 0.92);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius-lg);
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .board-brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14.5px; }
+  .logo-sq { width: 26px; height: 26px; border-radius: 7px; background: #1868DB; display: grid; place-items: center; font-weight: 800; font-size: 13px; color: #fff; }
+  .board-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .btn {
+    border: 1px solid var(--ink-border);
+    background: var(--ink-bg);
+    color: var(--ink);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: all 140ms ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-audit-entry { border-color: rgba(252,211,77,0.45); background: var(--amber-bg); color: var(--amber); }
+  .btn-audit-entry:hover { border-color: var(--amber); color: #FEF3C7; }
+  .btn-green { background: var(--green-solid); border-color: var(--green-solid); color: #fff; }
+  .btn-green:hover:not(:disabled) { background: #15803D; border-color: #15803D; color: #fff; }
+  .btn-blue { background: #1868DB; border-color: #1868DB; color: #fff; }
+  .btn-blue:hover:not(:disabled) { background: #1458BA; border-color: #1458BA; color: #fff; }
+  .btn-red { border-color: rgba(239,68,68,0.5); color: var(--red); }
+  .btn-red:hover:not(:disabled) { background: var(--red-bg); color: var(--red); }
+
+  /* Audit modal */
+  .modal {
+    width: min(1120px, 100%);
+    background: var(--surface);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .modal-head {
+    padding: 15px 20px;
+    border-bottom: 1px solid var(--ink-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: rgba(12, 19, 28, 0.45);
+    flex-wrap: wrap;
+  }
+  .modal-title { font-size: 16.5px; font-weight: 700; display: flex; align-items: center; gap: 9px; }
+  .modal-sub { font-size: 12px; color: var(--ink-muted); margin-top: 2px; }
+
+  .modal-body { padding: 18px 20px; display: grid; gap: 16px; }
+
+  /* Config bar */
+  .cfg-card {
+    background: var(--ink-bg);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius);
+    padding: 13px 15px;
+    display: grid;
+    gap: 12px;
+  }
+  .cfg-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .cfg-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-muted); }
+
+  .chip {
+    border: 1px solid var(--ink-border);
+    background: var(--surface);
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 11px;
+    border-radius: 999px;
+    cursor: pointer;
+    user-select: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .chip.on { background: var(--brand-light); border-color: var(--brand); color: var(--brand); }
+
+  .ctrl {
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius-sm);
+    padding: 6px 10px;
+    font: inherit;
+    font-size: 12.5px;
+  }
+  .ctrl:focus { outline: none; border-color: var(--brand); }
+  .focus-inp { min-width: 240px; flex: 1; }
+
+  /* Tabs */
+  .tabs {
+    display: inline-flex;
+    gap: 4px;
+    background: var(--ink-bg);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius-sm);
+    padding: 3px;
+    width: fit-content;
+  }
+  .tab {
+    border: none;
+    background: transparent;
+    color: var(--ink-muted);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 5px 12px;
+    border-radius: 5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tab.active { background: var(--surface); color: var(--ink); }
+
+  /* Phase stepper */
+  .stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  @media (max-width: 780px) { .stepper { grid-template-columns: 1fr 1fr; } }
+  .step {
+    background: var(--ink-bg);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius-sm);
+    padding: 8px 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .step.done { border-color: rgba(134,239,172,0.35); color: var(--green); }
+  .step.running { border-color: rgba(76,154,255,0.5); color: var(--brand); }
+
+  /* SSE Console (matches board_template.html) */
+  .console-shell { border: 1px solid var(--ink-border); border-radius: var(--radius); overflow: hidden; background: #080E16; }
+  .console-bar {
+    padding: 8px 12px;
+    background: #0D1623;
+    border-bottom: 1px solid var(--ink-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+  .live-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-family: var(--mono); font-size: 11px; font-weight: 700;
+    padding: 2px 9px; border-radius: 999px;
+    background: var(--green-bg); color: var(--green); border: 1px solid rgba(134,239,172,0.35);
+  }
+  .live-pill.idle { background: var(--gray-bg); color: var(--gray); border-color: var(--ink-border); }
+  .pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: #22C55E; display: inline-block; animation: ping 1.5s infinite; }
+  @keyframes ping { 0% { box-shadow: 0 0 0 0 rgba(34,197,94,.7); } 70% { box-shadow: 0 0 0 7px rgba(34,197,94,0); } 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); } }
+  .console-body {
+    height: 210px;
+    overflow-y: auto;
+    padding: 10px 14px;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.55;
+    color: #CBD5E1;
+  }
+  .l-stage { color: #38BDF8; font-weight: 700; margin-top: 6px; }
+  .l-ok { color: #86EFAC; }
+  .l-warn { color: #FCD34D; }
+  .l-tool { color: #A78BFA; }
+  .console-foot {
+    padding: 6px 12px;
+    background: #0D1623;
+    border-top: 1px solid var(--ink-border);
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+  }
+
+  /* Scorecard + Findings table */
+  .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  @media (max-width: 640px) { .kpi-row { grid-template-columns: 1fr 1fr; } }
+  .kpi {
+    background: var(--ink-bg);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius);
+    padding: 10px 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .kpi-num { font-size: 20px; font-weight: 800; font-family: var(--mono); }
+  .p0 { color: #F87171; }
+  .p1 { color: #FBBF24; }
+  .p2 { color: #60A5FA; }
+  .p3 { color: #94A3B8; }
+
+  .triage-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .table-wrap { border: 1px solid var(--ink-border); border-radius: var(--radius); overflow: hidden; background: var(--surface-2); }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { padding: 9px 11px; text-align: left; border-bottom: 1px solid var(--ink-border); vertical-align: top; }
+  th { background: var(--ink-bg); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-muted); }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: rgba(76,154,255,0.05); }
+  .sev-pill { font-family: var(--mono); font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; display: inline-block; }
+  .sev-P0 { background: var(--red-bg); color: var(--red); }
+  .sev-P1 { background: var(--amber-bg); color: var(--amber); }
+  .sev-P2 { background: var(--brand-light); color: var(--brand); }
+  .sev-P3 { background: var(--gray-bg); color: var(--gray); }
+  .loc { font-family: var(--mono); font-size: 11.5px; color: var(--ink-muted); white-space: nowrap; }
+
+  .modal-foot {
+    padding: 12px 20px;
+    border-top: 1px solid var(--ink-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    background: rgba(12, 19, 28, 0.45);
+  }
+  .toast {
+    position: fixed; bottom: 18px; right: 18px; z-index: 99;
+    background: var(--surface); border: 1px solid var(--brand); color: var(--ink);
+    padding: 10px 14px; border-radius: var(--radius); box-shadow: var(--shadow-md);
+    font-size: 12.5px; display: none;
+  }
+</style>
+</head>
+<body>
+
+<!-- Board Header Preview showing the optional Audit Repo button -->
+<div class="board-bar">
+  <div class="board-brand">
+    <div class="logo-sq">R</div>
+    <span>mycalenda.com — Development Roadmap Board</span>
+  </div>
+  <div class="board-actions">
+    <button type="button" class="btn btn-audit-entry" id="hdr-audit-btn">🔍 Audit Repo</button>
+    <button type="button" class="btn">Agents: claude → codex → agy</button>
+    <button type="button" class="btn">Auto-Start: OFF</button>
+    <button type="button" class="btn">Restart Server</button>
+  </div>
+</div>
+
+<!-- Standalone Audit Modal -->
+<div class="modal" role="dialog" aria-label="Standalone Codebase Audit">
+  <div class="modal-head">
+    <div>
+      <div class="modal-title">🔍 Codebase Audit <span style="font-size:11.5px;font-weight:600;color:var(--ink-muted);background:var(--ink-bg);border:1px solid var(--ink-border);padding:2px 8px;border-radius:999px;">Standalone Optional Task</span></div>
+      <div class="modal-sub">Read-only repo audit streaming live via SSE — triage findings and promote selected items into Roadmap tickets.</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <button type="button" class="btn" id="btn-demo-stream">▶ Simulate Live SSE Run</button>
+      <button type="button" class="btn">Close</button>
+    </div>
+  </div>
+
+  <div class="modal-body">
+    <!-- Controls -->
+    <div class="cfg-card">
+      <div class="cfg-row">
+        <div class="cfg-group">
+          <span class="lbl">Scope</span>
+          <button type="button" class="chip on" data-scope="bugs">✓ Bugs &amp; Security</button>
+          <button type="button" class="chip on" data-scope="refactor">✓ Refactoring</button>
+          <button type="button" class="chip" data-scope="features">Features &amp; Gaps</button>
+        </div>
+        <div class="cfg-group">
+          <span class="lbl">Depth</span>
+          <button type="button" class="chip on" data-depth="quick">Quick (Hot Paths)</button>
+          <button type="button" class="chip" data-depth="deep">Deep (Full Repo)</button>
+        </div>
+      </div>
+      <div class="cfg-row">
+        <div class="cfg-group" style="flex:1;">
+          <select class="ctrl" aria-label="Audit CLI">
+            <option>claude (Opus · High)</option>
+            <option>codex (GPT-6.2-Sol · High)</option>
+            <option>agy (Gemini 4 Neon · High)</option>
+          </select>
+          <input class="ctrl focus-inp" id="audit-focus" type="text" placeholder="Optional focus (e.g. auth, billing, SQL migrations)..." />
+        </div>
+        <div class="cfg-group">
+          <button type="button" class="btn btn-green" id="run-audit-btn">▶ Run Audit</button>
+          <button type="button" class="btn btn-red" id="cancel-audit-btn" style="display:none;">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Phase Stepper -->
+    <div class="stepper" id="audit-stepper"></div>
+
+    <!-- Tabs: Live SSE Console vs Findings Triage -->
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+      <div class="tabs">
+        <button type="button" class="tab active" data-atab="console" id="tab-console"><span class="pulse-dot" id="tab-dot" style="display:none;"></span>Live SSE Console</button>
+        <button type="button" class="tab" data-atab="findings" id="tab-findings">Findings Backlog (5)</button>
+      </div>
+      <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);" id="audit-file-meta">docs/audits/audit-2026-12-07.md</span>
+    </div>
+
+    <!-- Console Pane -->
+    <div id="pane-console">
+      <div class="console-shell">
+        <div class="console-bar">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span class="live-pill idle" id="c-pill">✓ STREAM COMPLETE</span>
+            <span style="font-family:var(--mono);color:#8BA3BD;" id="c-elapsed">00:38</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <input class="ctrl" style="padding:3px 8px;font-size:11.5px;" placeholder="Filter output..." id="c-filter" />
+            <button type="button" class="btn" style="padding:3px 8px;font-size:11.5px;">Copy Log</button>
+          </div>
+        </div>
+        <div class="console-body" id="c-body"></div>
+        <div class="console-foot">
+          <span>.roadmap/runs/AUDIT.log</span>
+          <span id="c-foot-right">SSE http://127.0.0.1:47950/api/audit/stream</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Findings Pane -->
+    <div id="pane-findings" style="display:none;gap:12px;">
+      <div class="kpi-row">
+        <div class="kpi"><span class="lbl">P0 Critical</span><span class="kpi-num p0">1</span></div>
+        <div class="kpi"><span class="lbl">P1 High</span><span class="kpi-num p1">2</span></div>
+        <div class="kpi"><span class="lbl">P2 Medium</span><span class="kpi-num p2">2</span></div>
+        <div class="kpi"><span class="lbl">P3 Low</span><span class="kpi-num p3">0</span></div>
+      </div>
+
+      <div class="triage-bar">
+        <div class="cfg-group">
+          <button type="button" class="chip on" data-fcat="all">All (5)</button>
+          <button type="button" class="chip" data-fcat="Bugs">Bugs &amp; Security (3)</button>
+          <button type="button" class="chip" data-fcat="Refactoring">Refactoring (2)</button>
+        </div>
+        <div class="cfg-group">
+          <button type="button" class="btn" id="sel-p01">Select P0/P1</button>
+          <button type="button" class="btn" id="sel-none">Clear</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:32px;"></th>
+              <th style="width:54px;">Sev</th>
+              <th style="width:96px;">Category</th>
+              <th>Finding &amp; Impact</th>
+              <th style="width:180px;">Location</th>
+            </tr>
+          </thead>
+          <tbody id="findings-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-foot">
+    <span style="font-size:12px;color:var(--ink-muted);" id="sel-summary">3 findings selected — imported items become normal Roadmap tickets.</span>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="btn" id="open-html-btn">Open Full HTML Report</button>
+      <button type="button" class="btn btn-blue" id="import-btn">+ Add Selected to Roadmap (3)</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const FINDINGS = [
+  { id: 1, sev: "P0", section: "Bugs", cat: "Security", title: "Webhook signature check bypassed when secret env var is empty", impact: "Unauthenticated POSTs could trigger billing state changes if env is misconfigured.", loc: "src/Webhook/StripeHandler.php:48", checked: true },
+  { id: 2, sev: "P1", section: "Bugs", cat: "Bug", title: "Provisioning retry loop lacks idempotency key on mailbox creation", impact: "Transient 502 from 20i creates duplicate mailbox quota charges on retry.", loc: "src/Provisioning/FollowUpJob.php:112", checked: true },
+  { id: 3, sev: "P1", section: "Bugs", cat: "Performance", title: "N+1 query loading site health statuses on fleet overview", impact: "Fires 1 query per customer site instead of a single batched JOIN.", loc: "src/Fleet/StatusRepository.php:74", checked: true },
+  { id: 4, sev: "P2", section: "Refactoring", cat: "Refactor", title: "Duplicate HMAC token helper in PortalAuth and CronDispatch", impact: "Can collapse into one shared TokenSigner helper with identical behavior.", loc: "src/Auth/PortalAuth.php:29", checked: false },
+  { id: 5, sev: "P2", section: "Refactoring", cat: "Refactor", title: "Repeated JSON error responder across 6 admin controllers", impact: "Extract to BaseController::jsonError() to cut ~140 lines of boilerplate.", loc: "src/Http/Admin/*.php", checked: false },
+];
+
+const STREAM_SCRIPT = [
+  { step: 0, cls: "l-stage", txt: "=== Audit Task Started (Quick · Bugs & Security + Refactoring · claude Opus High) ===" },
+  { step: 0, cls: "l-tool",  txt: "▸ Phase 0: Scanning recent 50 commits & entry points for security issues..." },
+  { step: 0, cls: "l-warn",  txt: "! Found P0 Security: empty-secret guard missing in src/Webhook/StripeHandler.php:48" },
+  { step: 1, cls: "l-stage", txt: "=== Phase 1: Bounded Reconnaissance (2 lenses: Code + Architecture) ===" },
+  { step: 1, cls: "l-tool",  txt: "▸ Inspecting src/Provisioning/FollowUpJob.php and src/Fleet/StatusRepository.php" },
+  { step: 1, cls: "l-tool",  txt: "▸ Checking duplicated helpers across src/Auth/ and src/Http/Admin/" },
+  { step: 2, cls: "l-stage", txt: "=== Phase 2: Synthesis & Self-Challenge ===" },
+  { step: 2, cls: "l-ok",    txt: "✓ Deduplicated 9 raw notes → 5 surviving findings (dropped 4 low-value/ADR-locked)" },
+  { step: 3, cls: "l-stage", txt: "=== Phase 3: Writing Audit Backlog ===" },
+  { step: 3, cls: "l-ok",    txt: "✓ Wrote docs/audits/audit-2026-12-07.md (1 P0 · 2 P1 · 2 P2)" },
+  { step: 3, cls: "l-ok",    txt: "✓ Audit complete — switch to Findings Backlog to add selected items to ROADMAP.md" },
+];
+
+let activeTab = "console";
+let catFilter = "all";
+let streamTimer = null;
+let lines = STREAM_SCRIPT.slice();
+let currentStep = 4; // 4 = all done
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.style.display = "none"; }, 4000);
+}
+
+function renderStepper() {
+  const labels = ["0. Security", "1. Recon", "2. Self-Challenge", "3. Report"];
+  document.getElementById("audit-stepper").innerHTML = labels.map((l, i) => {
+    const cls = i < currentStep ? "done" : (i === currentStep ? "running" : "");
+    const icon = i < currentStep ? "✓ " : (i === currentStep ? "● " : "○ ");
+    const st = i < currentStep ? "done" : (i === currentStep ? "running" : "queued");
+    return `<div class="step ${cls}"><span>${icon}${l}</span><span style="font-family:var(--mono);font-size:11px;opacity:.8;">${st}</span></div>`;
+  }).join("");
+}
+
+function renderConsole() {
+  const q = (document.getElementById("c-filter").value || "").toLowerCase();
+  const body = document.getElementById("c-body");
+  body.innerHTML = lines
+    .filter((l) => !q || l.txt.toLowerCase().includes(q))
+    .map((l) => `<div class="${l.cls}">${l.txt}</div>`)
+    .join("");
+  body.scrollTop = body.scrollHeight;
+}
+
+function renderFindings() {
+  const rows = FINDINGS.filter((f) => catFilter === "all" || f.section === catFilter);
+  document.getElementById("findings-tbody").innerHTML = rows.map((f) => `
+    <tr>
+      <td><input type="checkbox" data-fid="${f.id}" ${f.checked ? "checked" : ""} /></td>
+      <td><span class="sev-pill sev-${f.sev}">${f.sev}</span></td>
+      <td>${f.cat}</td>
+      <td><strong>${f.title}</strong><div style="color:var(--ink-muted);margin-top:2px;">${f.impact}</div></td>
+      <td class="loc">${f.loc}</td>
+    </tr>
+  `).join("");
+  document.querySelectorAll("[data-fid]").forEach((cb) => {
+    cb.onchange = () => {
+      const f = FINDINGS.find((x) => x.id === Number(cb.dataset.fid));
+      if (f) f.checked = cb.checked;
+      updateSelectionCount();
+    };
+  });
+  updateSelectionCount();
+}
+
+function updateSelectionCount() {
+  const n = FINDINGS.filter((f) => f.checked).length;
+  document.getElementById("import-btn").textContent = `+ Add Selected to Roadmap (${n})`;
+  document.getElementById("import-btn").disabled = n === 0;
+  document.getElementById("sel-summary").textContent = n
+    ? `${n} finding${n === 1 ? "" : "s"} selected — imported items become normal Roadmap tickets.`
+    : "Select findings above to add them as Roadmap tickets.";
+}
+
+function switchTab(t) {
+  activeTab = t;
+  document.getElementById("tab-console").classList.toggle("active", t === "console");
+  document.getElementById("tab-findings").classList.toggle("active", t === "findings");
+  document.getElementById("pane-console").style.display = t === "console" ? "block" : "none";
+  document.getElementById("pane-findings").style.display = t === "findings" ? "grid" : "none";
+}
+
+function startSimulatedStream() {
+  clearInterval(streamTimer);
+  switchTab("console");
+  lines = [];
+  currentStep = 0;
+  let idx = 0;
+  let secs = 0;
+  const pill = document.getElementById("c-pill");
+  const dot = document.getElementById("tab-dot");
+  pill.className = "live-pill";
+  pill.innerHTML = '<span class="pulse-dot"></span>SSE STREAMING';
+  dot.style.display = "inline-block";
+  document.getElementById("run-audit-btn").disabled = true;
+  document.getElementById("cancel-audit-btn").style.display = "inline-flex";
+  renderStepper();
+  renderConsole();
+
+  streamTimer = setInterval(() => {
+    secs += 1;
+    document.getElementById("c-elapsed").textContent = `00:${String(secs).padStart(2, "0")}`;
+    if (idx < STREAM_SCRIPT.length) {
+      const item = STREAM_SCRIPT[idx++];
+      currentStep = item.step;
+      lines.push(item);
+      renderStepper();
+      renderConsole();
+    } else {
+      clearInterval(streamTimer);
+      currentStep = 4;
+      pill.className = "live-pill idle";
+      pill.textContent = "✓ STREAM COMPLETE";
+      dot.style.display = "none";
+      document.getElementById("run-audit-btn").disabled = false;
+      document.getElementById("cancel-audit-btn").style.display = "none";
+      renderStepper();
+      showToast("Audit complete — 5 findings ready in Findings Backlog.");
+      setTimeout(() => switchTab("findings"), 550);
+    }
+  }, 420);
+}
+
+document.querySelectorAll("[data-atab]").forEach((b) => { b.onclick = () => switchTab(b.dataset.atab); });
+document.querySelectorAll("[data-scope]").forEach((c) => { c.onclick = () => c.classList.toggle("on"); });
+document.querySelectorAll("[data-depth]").forEach((c) => {
+  c.onclick = () => {
+    document.querySelectorAll("[data-depth]").forEach((x) => x.classList.toggle("on", x === c));
+  };
+});
+document.querySelectorAll("[data-fcat]").forEach((c) => {
+  c.onclick = () => {
+    catFilter = c.dataset.fcat;
+    document.querySelectorAll("[data-fcat]").forEach((x) => x.classList.toggle("on", x === c));
+    renderFindings();
+  };
+});
+document.getElementById("c-filter").oninput = renderConsole;
+document.getElementById("run-audit-btn").onclick = startSimulatedStream;
+document.getElementById("btn-demo-stream").onclick = startSimulatedStream;
+document.getElementById("cancel-audit-btn").onclick = () => {
+  clearInterval(streamTimer);
+  document.getElementById("c-pill").className = "live-pill idle";
+  document.getElementById("c-pill").textContent = "CANCELLED";
+  document.getElementById("tab-dot").style.display = "none";
+  document.getElementById("run-audit-btn").disabled = false;
+  document.getElementById("cancel-audit-btn").style.display = "none";
+  showToast("Audit run cancelled.");
+};
+document.getElementById("sel-p01").onclick = () => { FINDINGS.forEach((f) => { f.checked = f.sev === "P0" || f.sev === "P1"; }); renderFindings(); };
+document.getElementById("sel-none").onclick = () => { FINDINGS.forEach((f) => { f.checked = false; }); renderFindings(); };
+document.getElementById("import-btn").onclick = () => {
+  const n = FINDINGS.filter((f) => f.checked).length;
+  showToast(`Added ${n} audit finding${n === 1 ? "" : "s"} to ROADMAP.md as ready tickets!`);
+};
+document.getElementById("open-html-btn").onclick = () => showToast("Opens docs/audits/audit-2026-12-07.html in a new tab.");
+
+renderStepper();
+renderConsole();
+renderFindings();
+</script>
+</body>
+</html>

@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Redesigned Agent Settings Modal — Tabbed Mockup</title>
+<style>
+  :root {
+    --brand:        #4C9AFF;
+    --brand-hover:  #79B8FF;
+    --brand-light:  rgba(76,154,255,0.14);
+    --brand-ring:   rgba(76,154,255,0.28);
+    --ink:          #F1F5F9;
+    --ink-2:        #CBD5E1;
+    --ink-muted:    #94A3B8;
+    --ink-border:   #243242;
+    --ink-bg:       #0C131C;
+    --surface:      #131D2A;
+    --surface-2:    #0F1722;
+    --radius-sm:    6px;
+    --radius:       10px;
+    --radius-lg:    14px;
+    --shadow-md:    0 18px 48px rgba(0,0,0,.6);
+    --font:         -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --mono:         ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --green: #86EFAC; --green-bg: rgba(21,128,61,0.22);
+    --amber: #FCD34D; --amber-bg: rgba(180,83,9,0.22);
+    --gray:  #CBD5E1; --gray-bg:  rgba(100,116,139,0.22);
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font);
+    background: radial-gradient(circle at top, #142235 0%, var(--ink-bg) 60%);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.5;
+    min-height: 100vh;
+    padding: 24px 20px;
+    display: grid;
+    place-items: start center;
+  }
+
+  .modal {
+    width: min(920px, 100%);
+    background: var(--surface);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Header + Tabs */
+  .modal-head {
+    padding: 16px 22px 0;
+    border-bottom: 1px solid var(--ink-border);
+    background: rgba(12, 19, 28, 0.45);
+    display: grid;
+    gap: 14px;
+  }
+  .head-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .modal-title { font-size: 17px; font-weight: 700; }
+  .modal-sub { font-size: 12px; color: var(--ink-muted); margin-top: 2px; }
+
+  .nav-tabs { display: flex; gap: 4px; }
+  .nav-tab {
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--ink-muted);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 14px 10px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    transition: all 140ms ease;
+  }
+  .nav-tab:hover { color: var(--ink); }
+  .nav-tab.active { color: var(--brand); border-bottom-color: var(--brand); }
+  .tab-pill {
+    font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radius: 999px;
+    background: var(--ink-bg); border: 1px solid var(--ink-border); color: var(--ink-muted);
+  }
+  .nav-tab.active .tab-pill { background: var(--brand-light); border-color: rgba(76,154,255,0.4); color: var(--brand); }
+
+  /* Body */
+  .modal-body { padding: 20px 22px; display: grid; gap: 16px; min-height: 390px; align-content: start; }
+
+  .sec-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .sec-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-muted); }
+
+  /* Compact CLI + Presets strip */
+  .cli-strip {
+    background: var(--ink-bg);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius);
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .cli-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--green-bg); color: var(--green); border: 1px solid rgba(52,211,153,0.25); }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; }
+
+  .pill-btn {
+    border: 1px solid var(--ink-border);
+    background: var(--surface);
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 140ms ease;
+  }
+  .pill-btn:hover, .pill-btn.on { border-color: var(--brand); color: var(--brand); background: var(--brand-light); }
+
+  /* 3-stage pipeline grid */
+  .pipe-grid { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 10px; align-items: stretch; }
+  @media (max-width: 760px) { .pipe-grid { grid-template-columns: 1fr; } .arrow { display: none; } }
+  .arrow { align-self: center; color: var(--ink-muted); font-size: 16px; font-weight: 700; }
+  .stage-card {
+    background: var(--ink-bg);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius);
+    padding: 13px;
+    display: grid;
+    gap: 8px;
+    align-content: start;
+  }
+  .stage-card:hover { border-color: rgba(76,154,255,0.45); }
+  .stage-top { display: flex; align-items: center; justify-content: space-between; font-size: 11px; }
+  .badge { padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; }
+  .b-brand { background: var(--brand-light); color: var(--brand); }
+  .b-green { background: var(--green-bg); color: var(--green); }
+  .b-amber { background: var(--amber-bg); color: var(--amber); }
+  .stage-title { font-size: 13.5px; font-weight: 700; }
+  .stage-desc { font-size: 11.5px; color: var(--ink-muted); line-height: 1.4; }
+  .sel {
+    width: 100%; background: var(--surface); color: var(--ink);
+    border: 1px solid var(--ink-border); border-radius: var(--radius-sm);
+    padding: 6px 9px; font: inherit; font-size: 12.5px;
+  }
+  .sel:focus { outline: none; border-color: var(--brand); }
+
+  /* Summary strip */
+  .summary-strip {
+    background: var(--ink-bg);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius);
+    padding: 10px 14px;
+    display: flex;
+    gap: 7px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .sp { font-family: var(--mono); font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--ink-border); color: var(--ink-muted); }
+  .sp.live { border-color: #22C55E; background: var(--green-bg); color: var(--green); }
+
+  /* Automation & Gates tab */
+  .group-box { display: grid; gap: 8px; }
+  .setting-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 18px;
+    background: var(--ink-bg); border: 1px solid var(--ink-border);
+    border-radius: var(--radius); padding: 12px 15px;
+  }
+  .setting-row > div { min-width: 0; flex: 1; }
+  .setting-title { font-size: 13px; font-weight: 700; color: var(--ink); }
+  .setting-desc { font-size: 11.5px; color: var(--ink-muted); margin-top: 2px; line-height: 1.4; }
+
+  .toggle-wrap { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; min-width: 72px; justify-content: flex-end; font-size: 12px; font-weight: 600; color: var(--ink-muted); cursor: pointer; }
+  .sw {
+    width: 36px; height: 20px; border-radius: 999px; border: none; position: relative;
+    background: #334155; cursor: pointer; transition: background 150ms ease;
+  }
+  .sw::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+    border-radius: 50%; background: #fff; transition: transform 150ms ease;
+  }
+  .sw[aria-checked="true"] { background: #2563EB; }
+  .sw[aria-checked="true"]::after { transform: translateX(16px); }
+
+  /* Standalone Audit tab */
+  .audit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 720px) { .audit-grid { grid-template-columns: 1fr; } }
+
+  /* Footer */
+  .modal-foot {
+    padding: 13px 22px;
+    border-top: 1px solid var(--ink-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: rgba(12, 19, 28, 0.45);
+  }
+  .btn {
+    border: 1px solid var(--ink-border); background: var(--ink-bg); color: var(--ink);
+    font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 13px;
+    border-radius: var(--radius-sm); cursor: pointer; transition: all 140ms ease;
+  }
+  .btn:hover { border-color: var(--brand); color: var(--brand); }
+  .btn-primary { background: #1868DB; border-color: #1868DB; color: #fff; }
+  .btn-primary:hover { background: #1458BA; border-color: #1458BA; color: #fff; }
+  .btn-amber { background: var(--amber-bg); border-color: rgba(252,211,77,0.45); color: var(--amber); }
+  .btn-amber:hover { border-color: var(--amber); color: #FEF3C7; }
+  .toast {
+    position: fixed; bottom: 18px; right: 18px; background: var(--surface);
+    border: 1px solid var(--brand); color: var(--ink); padding: 10px 14px;
+    border-radius: var(--radius); box-shadow: var(--shadow-md); font-size: 12.5px; display: none;
+  }
+</style>
+</head>
+<body>
+
+<div class="modal" role="dialog" aria-label="Agent & Pipeline Settings">
+  <div class="modal-head">
+    <div class="head-top">
+      <div>
+        <div class="modal-title">Agent &amp; Pipeline Settings</div>
+        <div class="modal-sub">Configure ticket pipeline models, automation gates, and the standalone codebase auditor.</div>
+      </div>
+      <button type="button" class="btn">Close</button>
+    </div>
+    <div class="nav-tabs" role="tablist">
+      <button type="button" class="nav-tab active" data-tab="pipeline">Ticket Pipeline <span class="tab-pill">3 stages</span></button>
+      <button type="button" class="nav-tab" data-tab="automation">Automation &amp; Gates <span class="tab-pill">4 toggles</span></button>
+      <button type="button" class="nav-tab" data-tab="audit">Standalone Audit <span class="tab-pill">Optional</span></button>
+    </div>
+  </div>
+
+  <!-- TAB 1: Ticket Pipeline -->
+  <div class="modal-body" id="pane-pipeline">
+    <div class="cli-strip">
+      <div class="chips">
+        <span class="sec-lbl" style="margin-right:4px;">CLIs</span>
+        <span class="cli-chip"><span class="dot"></span>claude</span>
+        <span class="cli-chip"><span class="dot"></span>codex</span>
+        <span class="cli-chip"><span class="dot"></span>agy</span>
+        <span class="cli-chip"><span class="dot"></span>grok</span>
+      </div>
+      <div class="chips">
+        <button type="button" class="pill-btn" data-preset="balanced">Balanced</button>
+        <button type="button" class="pill-btn" data-preset="fast">Fast (Builder Only)</button>
+        <button type="button" class="pill-btn" id="btn-refresh">↻ Refresh Models</button>
+      </div>
+    </div>
+
+    <div class="pipe-grid">
+      <div class="stage-card">
+        <div class="stage-top"><span class="badge b-brand">Stage 1 · Planner</span><span style="color:var(--ink-muted);">Optional</span></div>
+        <div class="stage-title">Design &amp; Plan</div>
+        <div class="stage-desc">Writes concise plan to <code>.roadmap/runs/&lt;ID&gt;-plan.md</code>.</div>
+        <select class="sel" id="s-p-cli"><option>claude (detected)</option><option>codex (detected)</option><option>agy (detected)</option><option>Skip stage</option></select>
+        <select class="sel" id="s-p-mod"><option>Opus (Medium)</option><option>Opus (High)</option><option>Sonnet (Medium)</option><option>Model: CLI Default</option></select>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage-card">
+        <div class="stage-top"><span class="badge b-brand">Stage 2 · Builder</span><span style="color:var(--brand);font-weight:600;">Required</span></div>
+        <div class="stage-title">Implement Code</div>
+        <div class="stage-desc">Implements the ticket and passes build &amp; lint checks.</div>
+        <select class="sel" id="s-b-cli"><option>agy (detected)</option><option>claude (detected)</option><option>codex (detected)</option></select>
+        <select class="sel" id="s-b-mod"><option>Gemini 4 Neon (Medium)</option><option>Gemini 4 Neon (High)</option><option>Claude Opus 5.5 (High)</option></select>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage-card">
+        <div class="stage-top"><span class="badge b-green">Stage 3 · Tester</span><span style="color:var(--ink-muted);">Optional</span></div>
+        <div class="stage-title">Verify &amp; Finish</div>
+        <div class="stage-desc">Runs tests, audits diff, commits, and calls <code>finish</code>.</div>
+        <select class="sel" id="s-t-cli"><option>codex (detected)</option><option>claude (detected)</option><option>agy (detected)</option><option>Skip stage</option></select>
+        <select class="sel" id="s-t-mod"><option>GPT-6.2-Sol (Medium)</option><option>GPT-6.2-Sol (High)</option><option>GPT-6.2-Astra (High)</option></select>
+      </div>
+    </div>
+
+    <div class="summary-strip" id="summary-strip">
+      <span class="sp live">1/3 Planner: claude · Opus (Medium)</span>
+      <span class="sp">2/3 Builder: agy · Gemini 4 Neon (Medium)</span>
+      <span class="sp">3/3 Tester: codex · GPT-6.2-Sol (Medium)</span>
+      <span class="sp">worktree: isolated</span>
+    </div>
+  </div>
+
+  <!-- TAB 2: Automation & Gates -->
+  <div class="modal-body" id="pane-automation" style="display:none;">
+    <div class="group-box">
+      <div class="sec-lbl">Git &amp; Workspace</div>
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">Git Worktree Isolation</div>
+          <div class="setting-desc">Isolates each ticket in <code>.roadmap/worktrees/&lt;ID&gt;</code> on branch <code>roadmap/&lt;id&gt;</code> and merges on finish.</div>
+        </div>
+        <label class="toggle-wrap"><button type="button" role="switch" aria-checked="true" class="sw"></button><span>ON</span></label>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">Auto-Commit &amp; Push on Finish</div>
+          <div class="setting-desc">After merging a finished ticket, commits only <code>ROADMAP.md</code> and pushes to <code>origin HEAD</code>.</div>
+        </div>
+        <label class="toggle-wrap"><button type="button" role="switch" aria-checked="false" class="sw"></button><span>OFF</span></label>
+      </div>
+    </div>
+
+    <div class="group-box">
+      <div class="sec-lbl">Human Approval Gates</div>
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">Require Human Plan Approval</div>
+          <div class="setting-desc"><strong>ON:</strong> pauses after Planner on every ticket. <strong>OFF:</strong> only pauses on explicit gate tags, prod/billing actions, or material ambiguity.</div>
+        </div>
+        <label class="toggle-wrap"><button type="button" role="switch" aria-checked="false" class="sw"></button><span>OFF</span></label>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">Require UI Mockups First</div>
+          <div class="setting-desc"><strong>ON:</strong> tickets tagged <code>[UI: HTML Mockup First]</code> pause for mockup approval. <strong>OFF:</strong> builds production UI directly.</div>
+        </div>
+        <label class="toggle-wrap"><button type="button" role="switch" aria-checked="true" class="sw"></button><span>ON</span></label>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 3: Standalone Audit -->
+  <div class="modal-body" id="pane-audit" style="display:none;">
+    <div class="audit-grid">
+      <div class="stage-card">
+        <div class="stage-top"><span class="badge b-amber">Standalone · Auditor</span><span style="color:var(--ink-muted);">On-Demand</span></div>
+        <div class="stage-title">Codebase Auditor Agent</div>
+        <div class="stage-desc">Runs read-only repo audits via SSE and outputs structured findings you can promote into Roadmap tickets. Separate from the 3-stage ticket pipeline.</div>
+        <select class="sel"><option>claude (detected)</option><option>codex (detected)</option><option>agy (detected)</option><option>grok (detected)</option></select>
+        <select class="sel"><option>Opus (High)</option><option>Opus (XHigh)</option><option>Sonnet (High)</option><option>Model: CLI Default</option></select>
+      </div>
+
+      <div class="stage-card">
+        <div class="stage-top"><span class="badge b-brand">Defaults</span><span style="color:var(--ink-muted);">Overridable per run</span></div>
+        <div class="stage-title">Default Audit Scope &amp; Depth</div>
+        <div class="stage-desc">Pre-selected when you open <strong>Audit Repo</strong> from the board header.</div>
+        <div class="chips" style="margin-top:2px;">
+          <button type="button" class="pill-btn on" data-chip>✓ Bugs &amp; Security</button>
+          <button type="button" class="pill-btn on" data-chip>✓ Refactoring</button>
+          <button type="button" class="pill-btn" data-chip>Features &amp; Gaps</button>
+        </div>
+        <div class="chips" style="margin-top:4px;">
+          <button type="button" class="pill-btn on" data-depth>Quick (Hot Paths)</button>
+          <button type="button" class="pill-btn" data-depth>Deep (Full Repo)</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="setting-row">
+      <div>
+        <div class="setting-title">Run a Codebase Audit Now</div>
+        <div class="setting-desc">Streams live progress to the SSE console and lets you check off findings to import into <code>ROADMAP.md</code>.</div>
+      </div>
+      <button type="button" class="btn btn-amber" id="btn-launch-audit">🔍 Open Audit Runner →</button>
+    </div>
+  </div>
+
+  <div class="modal-foot">
+    <span style="font-size:12px;color:var(--ink-muted);">Saved per-repo to <code>.roadmap/config.json</code></span>
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="btn">Cancel</button>
+      <button type="button" class="btn btn-primary" id="btn-save">Save Settings</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.style.display = "none"; }, 3200);
+}
+document.querySelectorAll(".nav-tab").forEach((t) => {
+  t.onclick = () => {
+    const k = t.dataset.tab;
+    document.querySelectorAll(".nav-tab").forEach((x) => x.classList.toggle("active", x === t));
+    ["pipeline", "automation", "audit"].forEach((p) => {
+      document.getElementById("pane-" + p).style.display = p === k ? "grid" : "none";
+    });
+  };
+});
+document.querySelectorAll(".sw").forEach((sw) => {
+  sw.onclick = () => {
+    const next = sw.getAttribute("aria-checked") !== "true";
+    sw.setAttribute("aria-checked", String(next));
+    const lbl = sw.parentElement.querySelector("span");
+    if (lbl) lbl.textContent = next ? "ON" : "OFF";
+  };
+});
+document.querySelectorAll("[data-chip]").forEach((c) => {
+  c.onclick = () => c.classList.toggle("on");
+});
+document.querySelectorAll("[data-depth]").forEach((d) => {
+  d.onclick = () => {
+    document.querySelectorAll("[data-depth]").forEach((x) => x.classList.toggle("on", x === d));
+  };
+});
+document.getElementById("btn-refresh").onclick = () => showToast("Refreshed models from installed CLIs.");
+document.getElementById("btn-launch-audit").onclick = () => showToast("Opens the Standalone Audit modal with SSE streaming.");
+document.getElementById("btn-save").onclick = () => showToast("Saved Ticket Pipeline, Automation Gates, and Auditor defaults.");
+</script>
+</body>
+</html>

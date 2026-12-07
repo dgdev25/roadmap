@@ -1236,6 +1236,27 @@ def effective_models(cfg: dict) -> dict[str, str]:
     }
 
 
+def effective_audit_config(cfg: dict, installed: list[str] | None = None) -> dict:
+    clis = installed if installed is not None else detect_installed_clis()
+    saved = cfg.get("audit") if isinstance(cfg.get("audit"), dict) else {}
+    default_cli = "claude" if "claude" in clis else (clis[0] if clis else "none")
+    raw_cli = str(saved.get("cli", "")).strip().lower()
+    cli = raw_cli if raw_cli in clis else default_cli
+    model = _sanitize_model_id(saved.get("model", ""))
+    raw_scope = saved.get("scope")
+    valid_scopes = ("bugs", "refactor", "features")
+    if isinstance(raw_scope, list):
+        scope = [s for s in (str(x).strip().lower() for x in raw_scope) if s in valid_scopes]
+    else:
+        scope = ["bugs", "refactor"]
+    if not scope:
+        scope = ["bugs", "refactor"]
+    depth = str(saved.get("depth", "quick")).strip().lower()
+    if depth not in ("quick", "deep"):
+        depth = "quick"
+    return {"cli": cli, "model": model, "scope": scope, "depth": depth}
+
+
 def _discover_agy_models() -> list[dict[str, str]]:
     exe = shutil.which("agy")
     if not exe:
@@ -2229,6 +2250,437 @@ def ensure_auto_started(roadmap_path: Path) -> tuple[RoadmapItem | None, dict | 
     return start_next_ready(roadmap_path, spawn=True)
 
 
+def audit_log_path_for(roadmap_path: Path) -> Path:
+    return runs_dir_for(roadmap_path) / "AUDIT.log"
+
+
+def audit_active_path_for(roadmap_path: Path) -> Path:
+    return runs_dir_for(roadmap_path) / "audit-active.json"
+
+
+def active_audit_info(roadmap_path: Path) -> dict | None:
+    ap = audit_active_path_for(roadmap_path)
+    if not ap.exists() or ap.is_symlink():
+        return None
+    try:
+        data = json.loads(ap.read_text(encoding="utf-8", errors="replace"))
+        pid = int(data.get("pid", 0))
+    except Exception:
+        return None
+    if pid > 0 and _pid_alive(pid):
+        return data
+    try:
+        ap.unlink()
+    except OSError:
+        pass
+    return None
+
+
+def _audit_workflow_path() -> Path:
+    return Path(__file__).resolve().parent.parent / "audit" / "WORKFLOW.md"
+
+
+def _audit_renderer_path() -> Path:
+    return Path(__file__).resolve().parent.parent / "audit" / "scripts" / "render_audit_html.py"
+
+
+def build_audit_prompt(
+    roadmap_path: Path,
+    scope: list[str],
+    depth: str,
+    focus: str = "",
+) -> str:
+    repo_root = roadmap_path.resolve().parent
+    wf_path = _audit_workflow_path()
+    wf_text = wf_path.read_text(encoding="utf-8", errors="replace") if wf_path.exists() else ""
+    today = datetime.date.today().isoformat()
+    out_dir = repo_root / "docs" / "audits"
+    target_file = out_dir / f"audit-{today}.md"
+    suffix = 2
+    while target_file.exists():
+        target_file = out_dir / f"audit-{today}-{suffix}.md"
+        suffix += 1
+    rel_target = target_file.relative_to(repo_root)
+    scope_csv = ", ".join(scope) if scope else "bugs, refactor"
+    focus_line = focus.strip() or "full audit"
+    return (
+        f"You are running a standalone READ-ONLY codebase audit on: {repo_root}\n"
+        f"Scope: {scope_csv}\n"
+        f"Depth: {depth}\n"
+        f"Focus: {focus_line}\n"
+        f"Output file: {rel_target} (absolute: {target_file})\n\n"
+        "STRICT RULES:\n"
+        "- Do NOT edit any production source files, do NOT run git commit or git push.\n"
+        "- Write ONLY the audit markdown file at the Output file path above using the exact checklist format below.\n"
+        "- Print clear phase progress lines (=== Phase 0: Security ===, === Phase 1: Reconnaissance ===, === Phase 2: Synthesis ===, === Phase 3: Report ===) as you work.\n"
+        "- Do NOT ask interactive questions; complete autonomously and exit 0.\n\n"
+        + wf_text
+    )
+
+
+_AUDIT_ITEM_RE = re.compile(
+    r"^\s*-\s+\[(?P<done>[ xX])\]\s+"
+    r"(?:~~)?"
+    r"\*\*\[(?P<num>\d+)\]\s+\[(?P<sev>P[0-3])\]\s+(?P<cat>[^*]+?)\*\*"
+    r"\s*(?:—|--|-)\s*"
+    r"(?P<title>.+?)"
+    r"(?:~~(?:\s+\*\*COMPLETED\s+(?P<completed>[^*]+)\*\*)?)?\s*$"
+)
+
+
+def parse_audit_markdown_file(md_path: Path, repo_root: Path) -> dict:
+    text = md_path.read_text(encoding="utf-8", errors="replace")
+    title = md_path.stem
+    focus = ""
+    quick_banner = ""
+    current_section: str | None = None
+    current_item: dict | None = None
+    explainers: list[str] = []
+    findings: list[dict] = []
+
+    def flush() -> None:
+        nonlocal current_item, explainers
+        if current_item is None:
+            return
+        if explainers:
+            current_item["what"] = explainers[0]
+        if len(explainers) > 1:
+            current_item["why"] = " ".join(explainers[1:])
+        findings.append(current_item)
+        current_item = None
+        explainers = []
+
+    for raw in text.splitlines():
+        s = raw.strip()
+        if s.startswith("# ") and title == md_path.stem:
+            title = s[2:].strip()
+            continue
+        if s.startswith("Quick run (--quick):"):
+            quick_banner = s
+            continue
+        if s.startswith("Focus:") and current_section is None:
+            focus = s[len("Focus:"):].strip()
+            continue
+        if s.startswith("## "):
+            flush()
+            h = s[3:].strip()
+            current_section = h if h in ("Bugs", "Refactoring", "Features") else None
+            continue
+        if current_section is None:
+            continue
+        m = _AUDIT_ITEM_RE.match(raw)
+        if m:
+            flush()
+            current_item = {
+                "num": int(m.group("num")),
+                "sev": m.group("sev"),
+                "section": current_section,
+                "category": m.group("cat").strip(),
+                "title": m.group("title").strip(),
+                "done": m.group("done").lower() == "x",
+                "what": "",
+                "why": "",
+                "location": "",
+            }
+            continue
+        if current_item is not None and s:
+            if s.startswith("📍"):
+                current_item["location"] = s.lstrip("📍").strip()
+            elif s.startswith("↳"):
+                pass
+            else:
+                clean = s[2:-2].strip() if (s.startswith("~~") and s.endswith("~~") and len(s) >= 4) else s
+                explainers.append(clean)
+    flush()
+    counts = {"P0": 0, "P1": 0, "P2": 0, "P3": 0, "total": len(findings)}
+    for f in findings:
+        if f["sev"] in counts:
+            counts[f["sev"]] += 1
+    html_path = md_path.with_suffix(".html")
+    try:
+        rel_file = str(md_path.relative_to(repo_root))
+    except ValueError:
+        rel_file = str(md_path)
+    return {
+        "exists": True,
+        "file": rel_file,
+        "html_exists": html_path.exists() and not html_path.is_symlink(),
+        "title": title,
+        "focus": focus,
+        "quick_banner": quick_banner,
+        "counts": counts,
+        "findings": findings,
+    }
+
+
+def latest_audit_md_path(roadmap_path: Path) -> Path | None:
+    audits_dir = roadmap_path.resolve().parent / "docs" / "audits"
+    if not audits_dir.exists() or audits_dir.is_symlink():
+        return None
+    files = [p for p in audits_dir.glob("audit-*.md") if p.is_file() and not p.is_symlink()]
+    if not files:
+        return None
+    files.sort(key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+    return files[0]
+
+
+def parse_latest_audit(roadmap_path: Path) -> dict:
+    repo_root = roadmap_path.resolve().parent
+    latest = latest_audit_md_path(roadmap_path)
+    if not latest:
+        return {
+            "exists": False,
+            "file": "",
+            "html_exists": False,
+            "title": "",
+            "focus": "",
+            "quick_banner": "",
+            "counts": {"P0": 0, "P1": 0, "P2": 0, "P3": 0, "total": 0},
+            "findings": [],
+        }
+    return parse_audit_markdown_file(latest, repo_root)
+
+
+def import_audit_findings_to_roadmap(roadmap_path: Path, finding_nums: list[int]) -> list[str]:
+    latest = parse_latest_audit(roadmap_path)
+    if not latest.get("exists"):
+        return []
+    wanted = {int(n) for n in finding_nums}
+    selected = [f for f in latest["findings"] if int(f["num"]) in wanted]
+    if not selected:
+        return []
+    items = parse_roadmap(roadmap_path)
+    # Detect existing ID prefix (default RM) and highest numeric suffix
+    prefix = "RM"
+    max_num = 0
+    for it in items:
+        m = re.match(r"^([A-Za-z]+)-(\d+)$", it.id)
+        if m:
+            prefix = m.group(1)
+            max_num = max(max_num, int(m.group(2)))
+    pad = 2 if max_num < 100 else 3
+    new_ids: list[str] = []
+    block_lines: list[str] = [f"\n### [Epic] Codebase Audit Remediation ({latest['file']})"]
+    for f in selected:
+        max_num += 1
+        nid = f"{prefix}-{max_num:0{pad}d}"
+        new_ids.append(nid)
+        loc = f" (`{f['location']}`)" if f.get("location") else ""
+        block_lines.append(f"- [ ] `{nid}` [{f['sev']} {f['category']}] {f['title']}{loc}")
+        if f.get("what"):
+            block_lines.append(f"  - {f['what']}")
+        if f.get("why"):
+            block_lines.append(f"  - Impact: {f['why']}")
+    content = roadmap_path.read_text(encoding="utf-8")
+    lines = content.splitlines()
+    # Insert right before ## Next or ## Later if present, else append to end
+    insert_idx = len(lines)
+    for idx, ln in enumerate(lines):
+        if re.match(r"^##\s+(Next|Later)\b", ln.strip(), re.IGNORECASE):
+            insert_idx = idx
+            break
+    lines[insert_idx:insert_idx] = block_lines + [""]
+    write_text_atomic(roadmap_path, "\n".join(lines) + "\n")
+    return new_ids
+
+
+def run_audit_task(
+    roadmap_path: Path,
+    *,
+    cli: str | None = None,
+    model: str | None = None,
+    scope: list[str] | None = None,
+    depth: str | None = None,
+    focus: str = "",
+) -> int:
+    cfg = load_config(roadmap_path)
+    acfg = effective_audit_config(cfg)
+    chosen_cli = (cli or acfg["cli"] or "").strip().lower()
+    chosen_model = _sanitize_model_id(model if model is not None else acfg["model"])
+    chosen_scope = scope if scope else acfg["scope"]
+    chosen_depth = depth if depth in ("quick", "deep") else acfg["depth"]
+
+    rdir = runs_dir_for(roadmap_path)
+    rdir.mkdir(parents=True, exist_ok=True)
+    log_path = audit_log_path_for(roadmap_path)
+    ap = audit_active_path_for(roadmap_path)
+    repo_root = roadmap_path.resolve().parent
+
+    prompt = build_audit_prompt(roadmap_path, chosen_scope, chosen_depth, focus)
+    resolved = (
+        command_for_cli(chosen_cli, prompt, model=chosen_model)
+        if chosen_model
+        else command_for_cli(chosen_cli, prompt)
+    )
+    _ensure_safe_target(log_path, rdir)
+    if not resolved:
+        with open(log_path, "ab") as lf:
+            lf.write(f"\n=== Audit CLI '{chosen_cli}' unavailable ===\n".encode("utf-8"))
+        return 1
+
+    actual_cli, cmd = resolved
+    info = {
+        "pid": os.getpid(),
+        "cli": actual_cli,
+        "model": chosen_model,
+        "scope": chosen_scope,
+        "depth": chosen_depth,
+        "focus": focus.strip(),
+        "started_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=rdir)
+    try:
+        with open(log_path, "ab") as lf:
+            model_tag = f" · {chosen_model}" if chosen_model else ""
+            lf.write(f"=== Running Audit ({actual_cli}{model_tag} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
+            lf.flush()
+            env = os.environ.copy()
+            env["PYTHONUNBUFFERED"] = "1"
+            env["NO_COLOR"] = "1"
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(repo_root),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=env,
+                bufsize=1,
+            )
+            assert proc.stdout is not None
+            delta_buf: list[str] = []
+            for raw_line in proc.stdout:
+                decoded = raw_line.decode("utf-8", errors="replace")
+                for formatted in _format_stream_line(actual_cli, decoded, delta_buf):
+                    lf.write((formatted + "\n").encode("utf-8"))
+                    lf.flush()
+            if delta_buf:
+                rem = "".join(delta_buf).strip()
+                if rem:
+                    lf.write((rem + "\n").encode("utf-8"))
+                    lf.flush()
+            rc = proc.wait()
+            if rc == 0:
+                latest_md = latest_audit_md_path(roadmap_path)
+                renderer = _audit_renderer_path()
+                if latest_md and renderer.exists():
+                    subprocess.run(
+                        [sys.executable, "-B", str(renderer), str(latest_md)],
+                        cwd=str(repo_root),
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        check=False,
+                    )
+                lf.write(f"\n=== Audit complete ({latest_md.name if latest_md else 'done'}) ===\n".encode("utf-8"))
+            else:
+                lf.write(f"\n=== Audit failed (exit {rc}) ===\n".encode("utf-8"))
+            lf.flush()
+            return rc
+    finally:
+        if ap.exists() and not ap.is_symlink():
+            try:
+                cur = json.loads(ap.read_text(encoding="utf-8"))
+                if int(cur.get("pid", 0)) == os.getpid():
+                    ap.unlink()
+            except Exception:
+                pass
+
+
+def spawn_audit_task(
+    roadmap_path: Path,
+    *,
+    cli: str | None = None,
+    model: str | None = None,
+    scope: list[str] | None = None,
+    depth: str | None = None,
+    focus: str = "",
+) -> dict | None:
+    running = active_audit_info(roadmap_path)
+    if running:
+        return running
+    cfg = load_config(roadmap_path)
+    acfg = effective_audit_config(cfg)
+    chosen_cli = (cli or acfg["cli"] or "").strip().lower()
+    if not chosen_cli or chosen_cli == "none":
+        return None
+    chosen_model = _sanitize_model_id(model if model is not None else acfg["model"])
+    chosen_scope = scope if scope else acfg["scope"]
+    chosen_depth = depth if depth in ("quick", "deep") else acfg["depth"]
+
+    rdir = runs_dir_for(roadmap_path)
+    rdir.mkdir(parents=True, exist_ok=True)
+    log_path = audit_log_path_for(roadmap_path)
+    _ensure_safe_target(log_path, rdir)
+    with open(log_path, "wb") as lf:
+        lf.write(f"=== Starting Standalone Audit ({chosen_cli} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
+
+    cmd = [
+        sys.executable,
+        "-B",
+        str(Path(__file__).resolve()),
+        "_run-audit",
+        str(roadmap_path.resolve()),
+        "--cli", chosen_cli,
+        "--depth", chosen_depth,
+        "--scope", ",".join(chosen_scope),
+    ]
+    if chosen_model:
+        cmd.extend(["--model", chosen_model])
+    if focus.strip():
+        cmd.extend(["--focus", focus.strip()])
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(roadmap_path.resolve().parent),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        **_detached_popen_kwargs(),
+    )
+    info = {
+        "pid": proc.pid,
+        "cli": chosen_cli,
+        "model": chosen_model,
+        "scope": chosen_scope,
+        "depth": chosen_depth,
+        "focus": focus.strip(),
+        "started_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    ap = audit_active_path_for(roadmap_path)
+    if not ap.exists():
+        write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=rdir)
+    return info
+
+
+def cancel_active_audit(roadmap_path: Path) -> tuple[bool, str]:
+    act = active_audit_info(roadmap_path)
+    if not act:
+        return False, "No active audit is running."
+    pid = int(act.get("pid", 0))
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        else:
+            os.killpg(os.getpgid(pid), signal.SIGTERM)
+    except Exception:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except Exception:
+            pass
+    ap = audit_active_path_for(roadmap_path)
+    if ap.exists():
+        try:
+            ap.unlink()
+        except OSError:
+            pass
+    lp = audit_log_path_for(roadmap_path)
+    if lp.exists():
+        try:
+            with open(lp, "ab") as lf:
+                lf.write(b"\n=== Audit cancelled by user ===\n")
+        except OSError:
+            pass
+    return True, "Cancelled active audit run."
+
+
 def auto_commit_and_push_roadmap(roadmap_path: Path, item_id: str) -> tuple[bool, str]:
     """Commit only ROADMAP.md (never unrelated dirty files) and push current branch to origin if configured."""
     resolved = roadmap_path.resolve()
@@ -2401,6 +2853,8 @@ def build_board_state(
         "installed_clis": installed,
         "roles": roles,
         "models": effective_models(cfg),
+        "audit": effective_audit_config(cfg, installed),
+        "audit_running": bool(active_audit_info(roadmap_path)),
         "server_url": srv_url,
         "api_token": api_token,
         "dep_analysis": analyze_dependencies(items),
@@ -2527,6 +2981,14 @@ def main() -> int:
     p_run.add_argument("file", nargs="?", default="ROADMAP.md")
     p_run.add_argument("--skip-planner", action="store_true", help=argparse.SUPPRESS)
 
+    p_run_audit = sub.add_parser("_run-audit", help=argparse.SUPPRESS)
+    p_run_audit.add_argument("file", nargs="?", default="ROADMAP.md")
+    p_run_audit.add_argument("--cli", default=None)
+    p_run_audit.add_argument("--model", default=None)
+    p_run_audit.add_argument("--scope", default="bugs,refactor")
+    p_run_audit.add_argument("--depth", default="quick")
+    p_run_audit.add_argument("--focus", default="")
+
     p_serve = sub.add_parser("serve", help="Run lightweight local HTTP bridge so the UI Auto-Start toggle writes to disk")
     p_serve.add_argument("file", nargs="?", default="ROADMAP.md")
     p_serve.add_argument("--port", type=int, default=47950)
@@ -2641,6 +3103,16 @@ def main() -> int:
         print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}  plan_approval={'on' if pa_on else 'off'}  timeout={t_sec}s  max_parallel={mp}")
     elif cmd == "_run-ticket":
         return run_ticket_pipeline(roadmap_path, args.id, skip_planner=bool(getattr(args, "skip_planner", False)))
+    elif cmd == "_run-audit":
+        sc = [s.strip().lower() for s in str(getattr(args, "scope", "bugs,refactor")).split(",") if s.strip()]
+        return run_audit_task(
+            roadmap_path,
+            cli=getattr(args, "cli", None),
+            model=getattr(args, "model", None),
+            scope=sc,
+            depth=getattr(args, "depth", "quick"),
+            focus=getattr(args, "focus", ""),
+        )
     elif cmd == "serve":
         return serve_board(roadmap_path, args.port, args.open)
     elif cmd == "cancel":
@@ -2801,6 +3273,94 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 force = qs.get("refresh", ["0"])[0] in ("1", "true", "yes")
                 self._send_json(200, discover_all_models(detect_installed_clis(), force_refresh=force))
+            elif path == "/api/audit/latest":
+                latest = parse_latest_audit(roadmap_path)
+                latest["active"] = active_audit_info(roadmap_path)
+                self._send_json(200, latest)
+            elif path == "/api/audit/html":
+                latest_md = latest_audit_md_path(roadmap_path)
+                audits_dir = repo_root / "docs" / "audits"
+                if latest_md:
+                    hp = latest_md.with_suffix(".html")
+                    if hp.exists() and not hp.is_symlink() and _is_safe_contained_path(hp, audits_dir):
+                        body = hp.read_bytes()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/html; charset=utf-8")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                self.send_response(404)
+                self.end_headers()
+            elif path == "/api/audit/stream":
+                rdir = runs_dir_for(roadmap_path)
+                lp = audit_log_path_for(roadmap_path)
+                if not _is_safe_contained_path(lp, rdir):
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+
+                def send_audit_sse(event: str, data: object) -> bool:
+                    msg = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=True)}\n\n".encode("utf-8")
+                    try:
+                        self.wfile.write(msg)
+                        self.wfile.flush()
+                        return True
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        return False
+
+                offset = 0
+                mid_file_seek = False
+                if lp.exists():
+                    size = lp.stat().st_size
+                    if size > 65536:
+                        offset = size - 65536
+                        mid_file_seek = True
+                last_key = None
+                idle_ticks = 0
+                while not stop_event.is_set():
+                    act = active_audit_info(roadmap_path)
+                    running_here = bool(act)
+                    key = (running_here, act.get("pid") if act else None)
+                    if key != last_key:
+                        if not send_audit_sse("status", {"running": running_here, "active": act}):
+                            break
+                        last_key = key
+                    if lp.exists():
+                        size = lp.stat().st_size
+                        if size < offset:
+                            offset = 0
+                            mid_file_seek = False
+                        if size > offset:
+                            with open(lp, "rb") as fh:
+                                fh.seek(offset)
+                                chunk = fh.read(size - offset)
+                            if mid_file_seek and b"\n" in chunk:
+                                chunk = chunk.split(b"\n", 1)[1]
+                            mid_file_seek = False
+                            offset = size
+                            batch = chunk.decode("utf-8", errors="replace").splitlines()
+                            if len(batch) > 600:
+                                batch = [f"... ({len(batch) - 600} earlier lines omitted) ..."] + batch[-600:]
+                            if batch:
+                                if not send_audit_sse("batch", {"lines": batch}):
+                                    return
+                            idle_ticks = 0
+                            continue
+                    if not running_here and idle_ticks >= 4:
+                        send_audit_sse("done", {"running": False})
+                        break
+                    idle_ticks += 1
+                    time.sleep(0.25)
+                return
             elif path.startswith("/api/ticket/") and path.endswith("/comments"):
                 tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/comments")].strip("/"))).name
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", tid):
@@ -2996,17 +3556,64 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     updates["mockup_first"] = bool(incoming.get("mockup_first"))
                 if "auto_push" in incoming:
                     updates["auto_push"] = bool(incoming.get("auto_push"))
+                if isinstance(incoming.get("audit"), dict):
+                    ac = effective_audit_config(cfg, installed)
+                    ain = incoming["audit"]
+                    if "cli" in ain and str(ain["cli"]).strip().lower() in installed:
+                        ac["cli"] = str(ain["cli"]).strip().lower()
+                    if "model" in ain:
+                        ac["model"] = _sanitize_model_id(ain["model"])
+                    if isinstance(ain.get("scope"), list):
+                        sc = [s for s in (str(x).strip().lower() for x in ain["scope"]) if s in ("bugs", "refactor", "features")]
+                        if sc:
+                            ac["scope"] = sc
+                    if str(ain.get("depth", "")).strip().lower() in ("quick", "deep"):
+                        ac["depth"] = str(ain["depth"]).strip().lower()
+                    updates["audit"] = ac
                 saved = save_config(roadmap_path, updates)
                 regenerate()
                 self._send_json(200, {
                     "roles": roles,
                     "models": effective_models(saved),
+                    "audit": effective_audit_config(saved, installed),
                     "worktrees": bool(saved.get("worktrees", True)),
                     "plan_approval": bool(saved.get("plan_approval", False)),
                     "mockup_first": bool(saved.get("mockup_first", True)),
                     "auto_push": bool(saved.get("auto_push", False)),
                     "installed_clis": installed,
                 })
+            elif path == "/api/audit/run":
+                incoming, _ = self._read_json_body(4096, allow_empty=True)
+                incoming = incoming or {}
+                raw_scope = incoming.get("scope")
+                scope = [s for s in (str(x).strip().lower() for x in raw_scope) if s in ("bugs", "refactor", "features")] if isinstance(raw_scope, list) else None
+                run_info = spawn_audit_task(
+                    roadmap_path,
+                    cli=str(incoming.get("cli", "")).strip().lower() or None,
+                    model=incoming.get("model"),
+                    scope=scope,
+                    depth=str(incoming.get("depth", "")).strip().lower() or None,
+                    focus=str(incoming.get("focus", "")).strip(),
+                )
+                if not run_info:
+                    self._send_json(400, {"ok": False, "error": "No supported coding CLI available for audit."})
+                    return
+                self._send_json(200, {"ok": True, "active": run_info})
+            elif path == "/api/audit/cancel":
+                ok, msg = cancel_active_audit(roadmap_path)
+                self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+            elif path == "/api/audit/import":
+                incoming, ok = self._read_json_body(16384)
+                if not ok or not incoming or not isinstance(incoming.get("nums"), list):
+                    self._send_json(400, {"ok": False, "error": "Invalid nums list"})
+                    return
+                nums = [int(n) for n in incoming["nums"] if str(n).isdigit()]
+                added = import_audit_findings_to_roadmap(roadmap_path, nums)
+                if not added:
+                    self._send_json(400, {"ok": False, "error": "No matching audit findings to import."})
+                    return
+                regenerate()
+                self._send_json(200, {"ok": True, "added": added, "count": len(added)})
             elif path.startswith("/api/ticket/") and path.endswith("/comments"):
                 tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/comments")].strip("/"))).name
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", tid):

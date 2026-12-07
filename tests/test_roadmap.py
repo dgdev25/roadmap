@@ -747,7 +747,7 @@ class PlanApprovalGateTests(unittest.TestCase):
     def test_modal_actions_force_poll_while_modal_is_open(self) -> None:
         tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn("async function pollBoardState(force = false)", tpl)
-        self.assertIn("if (!force && (paused || activeId || agentsOpen || canvasDragging)) return;", tpl)
+        self.assertIn("if (!force && (paused || activeId || agentsOpen || auditOpen || canvasDragging)) return;", tpl)
         self.assertIn('await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined);', tpl)
         self.assertIn("await pollBoardState(true); openModal(it.id);", tpl)
 
@@ -1050,6 +1050,54 @@ class PlanApprovalGateTests(unittest.TestCase):
 
         tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn("ag-auto-push-btn", tpl)
+
+    def test_standalone_audit_parse_import_and_runner(self) -> None:
+        rm = self.root / "AUD_ROADMAP.md"
+        rm.write_text("# Demo\n\n## Now\n- [ ] `RM-01` Existing task\n\n## Next\n- [ ] `RM-02` Later task\n", encoding="utf-8")
+        aud_dir = self.root / "docs" / "audits"
+        aud_dir.mkdir(parents=True, exist_ok=True)
+        aud_md = aud_dir / "audit-2026-12-07.md"
+        aud_md.write_text(
+            "# Codebase Audit — 2026-12-07\n\n"
+            "Focus: auth\n\n"
+            "## Bugs\n\n"
+            "- [ ] **[1] [P0] Security** — Empty webhook secret bypass\n"
+            "      Allows unauthenticated POSTs when env var is empty.\n"
+            "      Can forge billing state transitions.\n"
+            "      📍 src/Webhook.php:48\n\n"
+            "## Refactoring\n\n"
+            "- [ ] **[2] [P2] Refactor** — Deduplicate token signer\n"
+            "      Same HMAC logic exists in two files.\n"
+            "      Extract to shared helper with identical behavior.\n"
+            "      📍 src/Auth.php:12\n\n"
+            "## Features\n\n"
+            "Excluded from this run by switch.\n",
+            encoding="utf-8",
+        )
+        latest = roadmap.parse_latest_audit(rm)
+        self.assertTrue(latest["exists"])
+        self.assertEqual(latest["counts"]["P0"], 1)
+        self.assertEqual(latest["counts"]["P2"], 1)
+        self.assertEqual(latest["counts"]["total"], 2)
+
+        added = roadmap.import_audit_findings_to_roadmap(rm, [1])
+        self.assertEqual(added, ["RM-03"])
+        rm_txt = rm.read_text(encoding="utf-8")
+        self.assertIn("`RM-03` [P0 Security] Empty webhook secret bypass", rm_txt)
+
+        # Verify run_audit_task streams to AUDIT.log cleanly
+        def fake_cmd(cli: str, prompt: str, model: str | None = None):
+            return cli, [sys.executable, "-c", "print('=== Phase 0: Security ==='); print('done')"]
+
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            rc = roadmap.run_audit_task(rm, cli="claude", model="", scope=["bugs"], depth="quick", focus="auth")
+        self.assertEqual(rc, 0)
+        log_txt = roadmap.audit_log_path_for(rm).read_text(encoding="utf-8")
+        self.assertIn("Phase 0: Security", log_txt)
+
+        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        for needle in ("ag-pane-pipeline", "ag-pane-automation", "ag-pane-audit", "audit-backdrop", "/api/audit/stream", "/api/audit/import"):
+            self.assertIn(needle, tpl)
 
 
 if __name__ == "__main__":

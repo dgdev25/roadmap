@@ -1,0 +1,23 @@
+{
+  "skill_name": "audit",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "/audit",
+      "expected_output": "A prioritized, numbered list of findings (P0-P3) covering bugs, optimizations, refactors, and features — with file:line references, two-sentence explanations, and a prompt asking for user approval before acting.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "audit the codebase and tell me what's worth fixing before our next release",
+      "expected_output": "A prioritized, numbered list focused on impactful findings. Should rank user-facing and stability issues highest. Must ask for approval before executing anything.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "what should we improve in the product?",
+      "expected_output": "Should trigger the audit skill and return a structured, prioritized list rather than a vague conversational response. Must include feature suggestions alongside technical findings.",
+      "files": []
+    }
+  ]
+}
