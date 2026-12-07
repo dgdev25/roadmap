@@ -1192,6 +1192,14 @@ def effective_roles(cfg: dict, installed: list[str] | None = None) -> dict[str, 
 
 
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$")
+_EFFORT_LABELS = {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "XHigh",
+    "max": "Max",
+    "ultra": "Ultra",
+}
 _MODEL_CACHE_LOCK = threading.Lock()
 _MODEL_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
 _MODEL_CACHE_TTL_SEC = 900.0
@@ -1202,6 +1210,20 @@ def _sanitize_model_id(raw: object) -> str:
     if not val or val.lower() in ("default", "none", "auto"):
         return ""
     return val if _MODEL_ID_RE.fullmatch(val) else ""
+
+
+def _split_model_effort(raw: str) -> tuple[str, str]:
+    if "@" in raw:
+        base, eff = raw.rsplit("@", 1)
+        eff_low = eff.strip().lower()
+        if base and re.fullmatch(r"[a-z0-9_-]{1,20}", eff_low):
+            return base, eff_low
+    return raw, ""
+
+
+def _effort_label(effort: str) -> str:
+    low = effort.strip().lower()
+    return _EFFORT_LABELS.get(low, low.title())
 
 
 def effective_models(cfg: dict) -> dict[str, str]:
@@ -1253,9 +1275,9 @@ def _discover_grok_models() -> list[dict[str, str]]:
         mid = _sanitize_model_id(m.group(1))
         if not mid or mid in seen:
             continue
-        extra = m.group(2).strip()
         seen.add(mid)
-        out.append({"id": mid, "label": f"{mid} {extra}".strip() if extra else mid})
+        for eff in ("low", "medium", "high"):
+            out.append({"id": f"{mid}@{eff}", "label": f"{mid} ({_effort_label(eff)})"})
     return out
 
 
@@ -1280,19 +1302,47 @@ def _discover_codex_models() -> list[dict[str, str]]:
                 continue
             label = str(entry.get("display_name") or entry.get("name") or mid).strip() or mid
             seen.add(mid)
-            out.append({"id": mid, "label": label})
+            levels = [
+                str(lvl.get("effort", "")).strip().lower()
+                for lvl in (entry.get("supported_reasoning_levels") or [])
+                if isinstance(lvl, dict) and str(lvl.get("effort", "")).strip()
+            ]
+            if levels:
+                for eff in levels:
+                    out.append({"id": f"{mid}@{eff}", "label": f"{label} ({_effort_label(eff)})"})
+            else:
+                out.append({"id": mid, "label": label})
         if out:
             break
     return out
 
 
+def _discover_claude_efforts() -> list[str]:
+    default_efforts = ["low", "medium", "high", "xhigh", "max"]
+    exe = shutil.which("claude")
+    if not exe:
+        return default_efforts
+    try:
+        res = subprocess.run([exe, "--help"], capture_output=True, text=True, timeout=5, check=False)
+        txt = (res.stdout or "") + "\n" + (res.stderr or "")
+        m = re.search(r"--effort\s+<[^>]+>.*?\(([a-z0-9_,\s-]+)\)", txt, re.IGNORECASE | re.DOTALL)
+        if m:
+            found = [tok.strip().lower() for tok in m.group(1).split(",") if tok.strip()]
+            if found:
+                return found
+    except Exception:
+        pass
+    return default_efforts
+
+
 def _discover_claude_models() -> list[dict[str, str]]:
-    out: list[dict[str, str]] = [
-        {"id": "opus", "label": "Opus (latest alias)"},
-        {"id": "sonnet", "label": "Sonnet (latest alias)"},
-        {"id": "haiku", "label": "Haiku (latest alias)"},
+    efforts = _discover_claude_efforts()
+    base_models: list[tuple[str, str]] = [
+        ("opus", "Opus"),
+        ("sonnet", "Sonnet"),
+        ("haiku", "Haiku"),
     ]
-    seen = {m["id"] for m in out}
+    seen = {mid for mid, _ in base_models}
     settings_path = Path.home() / ".claude" / "settings.json"
     if settings_path.exists() and not settings_path.is_symlink():
         try:
@@ -1300,7 +1350,7 @@ def _discover_claude_models() -> list[dict[str, str]]:
             sm = _sanitize_model_id(sdata.get("model", "")) if isinstance(sdata, dict) else ""
             if sm and sm not in seen:
                 seen.add(sm)
-                out.append({"id": sm, "label": f"{sm} (configured)"})
+                base_models.append((sm, sm))
         except Exception:
             pass
     api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
@@ -1320,9 +1370,13 @@ def _discover_claude_models() -> list[dict[str, str]]:
                         continue
                     label = str(entry.get("display_name") or mid).strip() or mid
                     seen.add(mid)
-                    out.append({"id": mid, "label": label})
+                    base_models.append((mid, label))
         except Exception:
             pass
+    out: list[dict[str, str]] = []
+    for mid, label in base_models:
+        for eff in efforts:
+            out.append({"id": f"{mid}@{eff}", "label": f"{label} ({_effort_label(eff)})"})
     return out
 
 
@@ -1371,16 +1425,21 @@ def command_for_cli(cli: str, prompt: str, model: str | None = None) -> tuple[st
     if not exe:
         return None
     m = _sanitize_model_id(model)
+    base_m, effort = _split_model_effort(m)
     if name == "claude":
         cmd = [exe, "-p", prompt]
-        if m:
-            cmd.extend(["--model", m])
+        if base_m:
+            cmd.extend(["--model", base_m])
+        if effort:
+            cmd.extend(["--effort", effort])
         cmd.extend(["--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose"])
         return "claude", cmd
     if name == "codex":
         cmd = [exe, "exec"]
-        if m:
-            cmd.extend(["-m", m])
+        if base_m:
+            cmd.extend(["-m", base_m])
+        if effort:
+            cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
         cmd.extend(["--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", prompt])
         return "codex", cmd
     if name == "agy":
@@ -1391,8 +1450,10 @@ def command_for_cli(cli: str, prompt: str, model: str | None = None) -> tuple[st
         return "agy", cmd
     if name == "grok":
         cmd = [exe, "-p", prompt]
-        if m:
-            cmd.extend(["-m", m])
+        if base_m:
+            cmd.extend(["-m", base_m])
+        if effort:
+            cmd.extend(["--effort", effort])
         return "grok", cmd
     return None
 

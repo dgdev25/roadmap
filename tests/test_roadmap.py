@@ -958,21 +958,26 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(roadmap._sanitize_model_id("default"), "")
 
         with mock.patch.object(roadmap.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"):
-            _, claude_cmd = roadmap.command_for_cli("claude", "hi", model="opus")
+            _, claude_cmd = roadmap.command_for_cli("claude", "hi", model="opus@high")
             self.assertIn("--model", claude_cmd)
             self.assertIn("opus", claude_cmd)
-            _, codex_cmd = roadmap.command_for_cli("codex", "hi", model="gpt-6.2-sol")
+            self.assertIn("--effort", claude_cmd)
+            self.assertIn("high", claude_cmd)
+            _, codex_cmd = roadmap.command_for_cli("codex", "hi", model="gpt-6.2-sol@xhigh")
             self.assertIn("-m", codex_cmd)
             self.assertIn("gpt-6.2-sol", codex_cmd)
+            self.assertIn('model_reasoning_effort="xhigh"', codex_cmd)
             _, agy_cmd = roadmap.command_for_cli("agy", "hi", model="gemini-4-neon-high")
             self.assertIn("--model", agy_cmd)
             self.assertIn("gemini-4-neon-high", agy_cmd)
-            _, grok_cmd = roadmap.command_for_cli("grok", "hi", model="grok-4.6")
+            _, grok_cmd = roadmap.command_for_cli("grok", "hi", model="grok-4.6@medium")
             self.assertIn("-m", grok_cmd)
             self.assertIn("grok-4.6", grok_cmd)
+            self.assertIn("--effort", grok_cmd)
+            self.assertIn("medium", grok_cmd)
 
         claude_models = roadmap.discover_models_for_cli("claude", force_refresh=True)
-        self.assertTrue(any(m["id"] == "opus" for m in claude_models))
+        self.assertTrue(any(m["id"] == "opus@high" and m["label"] == "Opus (High)" for m in claude_models))
 
         saved = roadmap.save_config(
             self.rm,
