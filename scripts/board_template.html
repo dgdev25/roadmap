@@ -885,7 +885,10 @@
         <div class="detected-row" style="margin-top:8px;">
           <div>
             <div style="font-size:13px;font-weight:700;color:var(--ink);">Require Human Plan Approval</div>
-            <div style="font-size:11.5px;color:var(--ink-muted);">Pauses after the Planner writes <code>.roadmap/runs/&lt;ID&gt;-plan.md</code> so you can review and approve the plan before the Builder starts.</div>
+            <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
+              <strong>ON:</strong> Pauses after Stage 1 (Planner) on every ticket to review the plan before Builder starts (skipped if Planner is off or resuming a Blocked ticket).<br />
+              <strong>OFF:</strong> Routine tickets run end-to-end; pauses only happen for explicit gate tags (<code>[owner-gated]</code>, <code>[needs-approval]</code>, <code>[UI: HTML Mockup First]</code>), irreversible/prod/billing actions, or material unanswered ambiguity.
+            </div>
           </div>
           <label class="toggle-lbl" for="ag-plan-approval-btn" style="flex-shrink:0;">
             <button type="button" role="switch" aria-checked="false" id="ag-plan-approval-btn" class="toggle-switch"></button>
