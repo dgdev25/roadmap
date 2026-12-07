@@ -652,6 +652,13 @@ class PlanApprovalGateTests(unittest.TestCase):
             self.assertIn("serve", respawned[0])
             self.assertIn(str(port), respawned[0])
 
+    def test_modal_actions_force_poll_while_modal_is_open(self) -> None:
+        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        self.assertIn("async function pollBoardState(force = false)", tpl)
+        self.assertIn("if (!force && (paused || activeId || agentsOpen || canvasDragging)) return;", tpl)
+        self.assertIn('await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined);', tpl)
+        self.assertIn("await pollBoardState(true); openModal(it.id);", tpl)
+
 
 if __name__ == "__main__":
     unittest.main()

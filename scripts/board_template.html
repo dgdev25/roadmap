@@ -948,7 +948,7 @@ document.getElementById("auto-start-btn").onclick = async () => {
       btn.setAttribute("aria-checked", String(autoStart));
       const agentMsg = data.agent ? ` & spawned ${data.agent} (PID ${data.pid})` : "";
       showToast(data.started ? `Auto-Start ON — ${data.started}${agentMsg}` : `Auto-Start ${autoStart ? "ON" : "OFF"}`);
-      if (data.started) setTimeout(() => pollBoardState(), 350);
+      if (data.started) setTimeout(() => pollBoardState(true), 350);
     } else {
       showToast((data && data.error) || `Could not update Auto-Start (HTTP ${res.status}).`);
     }
@@ -1787,7 +1787,9 @@ function openModal(id, preferredTab) {
           if (d && d.ok) {
             if (hitlInput) hitlInput.value = "";
             showToast(`${action === "approve" ? "Approved" : "Feedback sent"} — resumed ${it.id} (${d.stage}: ${d.agent})`);
-            attachLiveConsole(bodyEl, true);
+            pollBoardState(true).then(() => {
+              if (activeId === it.id) openModal(it.id, "agent");
+            });
           } else {
             showToast((d && d.error) || "Could not resume ticket.");
             syncHitlState();
@@ -2064,6 +2066,8 @@ function openModal(id, preferredTab) {
           if (res.ok) {
             isLive = false;
             syncHitlState();
+            await pollBoardState(true);
+            if (activeId === it.id) openModal(it.id, "agent");
           }
         } catch (_) {
           showToast("Could not reach local board server to cancel run.");
@@ -2248,7 +2252,7 @@ function openModal(id, preferredTab) {
           });
           const d = await res.json().catch(() => ({}));
           showToast(res.ok ? (d.started ? `Started ${it.id} (${d.stage}: ${d.agent})` : `Marked ${it.id} In Progress`) : (d.error || "Could not start ticket."));
-          if (res.ok) { await pollBoardState(); openModal(it.id); }
+          if (res.ok) { await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined); }
         });
       }
       const setStatus = async (st, label) => {
@@ -2257,7 +2261,7 @@ function openModal(id, preferredTab) {
         });
         const d = await res.json().catch(() => ({}));
         showToast(res.ok ? `${it.id} -> ${label}` : (d.error || "Could not update status."));
-        if (res.ok) { await pollBoardState(); openModal(it.id); }
+        if (res.ok) { await pollBoardState(true); openModal(it.id); }
       };
       if (it.status !== "todo") addAction("To Do", "", () => setStatus("todo", "To Do"));
       if (it.status !== "blocked") addAction("Block", "", () => setStatus("blocked", "Blocked"));
@@ -2489,10 +2493,10 @@ window.addEventListener("scroll", () => {
     sessionStorage.setItem("roadmap_y", String(window.scrollY));
   }, 150);
 }, { passive: true });
-async function pollBoardState() {
-  if (paused || activeId || agentsOpen || canvasDragging) return;
+async function pollBoardState(force = false) {
+  if (!force && (paused || activeId || agentsOpen || canvasDragging)) return;
   const focused = document.activeElement;
-  if (focused && (focused.id === "search" || focused.id === "epic-select")) return;
+  if (!force && focused && (focused.id === "search" || focused.id === "epic-select")) return;
   if (location.protocol !== "http:" && location.protocol !== "https:") {
     location.reload();
     return;
@@ -2502,7 +2506,7 @@ async function pollBoardState() {
     if (!res.ok) return;
     const data = await res.json();
     if (!data || !Array.isArray(data.items) || !data.meta) return;
-    if (data.fingerprint && data.fingerprint === lastFingerprint) return;
+    if (!force && data.fingerprint && data.fingerprint === lastFingerprint) return;
     lastFingerprint = data.fingerprint || "";
     ITEMS = data.items;
     ROADMAP_META = Object.assign({}, ROADMAP_META, data.meta, { api_token: ROADMAP_META.api_token });
@@ -2517,7 +2521,7 @@ async function pollBoardState() {
     render();
   } catch (_) {}
 }
-setInterval(pollBoardState, 3000);
+setInterval(() => pollBoardState(false), 3000);
 </script>
 </body>
 </html>
