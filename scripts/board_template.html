@@ -2623,7 +2623,7 @@ function openModal(id, preferredTab) {
         });
       }
       if (it.status === "blocked") addAction("In Progress", "", () => setStatus("in_progress", "In Progress"), runningLock);
-      if (it.status !== "blocked") addAction("Block", "btn-block", showBlockForm, runningLock);
+      if (it.status !== "blocked" && it.status !== "done") addAction("Block", "btn-block", showBlockForm, runningLock);
       if (it.status !== "done") addAction("Mark Done", "btn-done", () => setStatus("done", "Done"), runningLock);
     }
   }
