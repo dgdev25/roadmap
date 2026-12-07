@@ -2267,7 +2267,7 @@ def active_audit_info(roadmap_path: Path) -> dict | None:
         pid = int(data.get("pid", 0))
     except Exception:
         return None
-    if pid > 0 and _pid_alive(pid):
+    if pid > 0 and _pid_is_alive(pid):
         return data
     try:
         ap.unlink()
