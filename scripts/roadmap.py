@@ -1548,7 +1548,7 @@ def _format_stream_line(cli_name: str, raw_line: str, delta_buf: list[str]) -> l
     return []
 
 
-def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
+def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool = False) -> int:
     items = parse_roadmap(roadmap_path)
     item = next((i for i in items if i.id.upper() == item_id.upper()), None)
     if not item:
@@ -1556,7 +1556,7 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
     cfg = load_config(roadmap_path)
     roles = effective_roles(cfg)
     stages: list[tuple[str, str]] = []
-    if roles["planner"] != "none":
+    if roles["planner"] != "none" and not (skip_planner and (roles["builder"] != "none" or roles["tester"] != "none")):
         stages.append(("planner", roles["planner"]))
     if roles["builder"] != "none":
         stages.append(("builder", roles["builder"]))
@@ -1610,7 +1610,7 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
                 lf.write(f"=== Worktree: {work_cwd} (branch {wt_branch}) ===\n".encode("utf-8"))
                 lf.flush()
             for idx, (stage_name, cli_name) in enumerate(stages):
-                if stage_name == "builder" and cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
+                if stage_name == "builder" and not skip_planner and cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
                     plan_q = _extract_plan_question(plan_path) or f"Approve this plan for {item.id} so Builder can implement it?"
                     lf.write(f"\n=== Paused before Builder: awaiting human plan approval for {item.id} ===\nQuestion: {plan_q}\n".encode("utf-8"))
                     lf.flush()
@@ -1693,7 +1693,7 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
                     return rc
             lf.write(f"\n=== Pipeline completed for {item.id} ===\n".encode("utf-8"))
             lf.flush()
-            if cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
+            if not skip_planner and cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
                 plan_q = _extract_plan_question(plan_path) or f"Approve this plan for {item.id} so Builder can implement it?"
                 record_run_status(roadmap_path, item.id, "awaiting_approval", stage="planner", exit_code=0, message="Awaiting human plan approval", question=plan_q)
             elif _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id):
@@ -1716,7 +1716,13 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
 _SPAWN_LOCK = threading.Lock()
 
 
-def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem, *, append_log: bool = False) -> dict | None:
+def spawn_agent_for_ticket(
+    roadmap_path: Path,
+    item: RoadmapItem,
+    *,
+    append_log: bool = False,
+    skip_planner: bool = False,
+) -> dict | None:
     """Spawn a detached pipeline runner (Planner -> Builder -> Tester) for `item`."""
     with _SPAWN_LOCK:
         running = active_runs_info(roadmap_path)
@@ -1730,8 +1736,9 @@ def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem, *, append_log:
         roles = effective_roles(cfg)
         if roles["builder"] == "none" and not os.environ.get("ROADMAP_AGENT_CMD", "").strip():
             return None
+        stage_names = ("builder", "tester") if (skip_planner and (roles["builder"] != "none" or roles["tester"] != "none")) else ("planner", "builder", "tester")
         stages = [
-            (r, roles[r]) for r in ("planner", "builder", "tester")
+            (r, roles[r]) for r in stage_names
             if roles[r] != "none"
         ]
         if not stages:
@@ -1756,6 +1763,8 @@ def spawn_agent_for_ticket(roadmap_path: Path, item: RoadmapItem, *, append_log:
             item.id,
             str(roadmap_path.resolve()),
         ]
+        if skip_planner:
+            cmd.append("--skip-planner")
         proc = subprocess.Popen(
             cmd,
             cwd=str(roadmap_path.resolve().parent),
@@ -2118,6 +2127,7 @@ def main() -> int:
     p_run = sub.add_parser("_run-ticket", help=argparse.SUPPRESS)
     p_run.add_argument("id")
     p_run.add_argument("file", nargs="?", default="ROADMAP.md")
+    p_run.add_argument("--skip-planner", action="store_true", help=argparse.SUPPRESS)
 
     p_serve = sub.add_parser("serve", help="Run lightweight local HTTP bridge so the UI Auto-Start toggle writes to disk")
     p_serve.add_argument("file", nargs="?", default="ROADMAP.md")
@@ -2219,7 +2229,7 @@ def main() -> int:
         print(f"Detected CLIs: {', '.join(installed) if installed else '(none)'}")
         print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}  plan_approval={'on' if pa_on else 'off'}  timeout={t_sec}s  max_parallel={mp}")
     elif cmd == "_run-ticket":
-        return run_ticket_pipeline(roadmap_path, args.id)
+        return run_ticket_pipeline(roadmap_path, args.id, skip_planner=bool(getattr(args, "skip_planner", False)))
     elif cmd == "serve":
         return serve_board(roadmap_path, args.port, args.open)
     elif cmd == "cancel":
@@ -2647,14 +2657,30 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self._send_json(200, {"ok": True, "id": tid, "status": new_status})
             elif path.startswith("/api/ticket/") and path.endswith("/start"):
                 tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/start")].strip("/"))).name
+                incoming, _ = self._read_json_body(2048, allow_empty=True)
+                incoming = incoming or {}
                 items = parse_roadmap(roadmap_path)
                 item = next((i for i in items if i.id.upper() == tid.upper()), None)
                 if not item:
                     self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
                     return
+                was_blocked = item.status == "blocked"
+                skip_planner = was_blocked or bool(incoming.get("skip_planner", False))
                 if item.status != "in_progress":
                     set_item_status(roadmap_path, item.id, "in_progress", None, None)
-                run_info = spawn_agent_for_ticket(roadmap_path, item)
+                if was_blocked:
+                    try:
+                        add_ticket_comment(
+                            roadmap_path,
+                            item.id,
+                            "Resumed from Blocked → In Progress (skipping Planner)",
+                            author="System",
+                            role="system",
+                            kind="activity",
+                        )
+                    except Exception:
+                        pass
+                run_info = spawn_agent_for_ticket(roadmap_path, item, append_log=was_blocked, skip_planner=skip_planner)
                 regenerate()
                 self._send_json(200, {
                     "ok": True,
@@ -2662,6 +2688,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "started": bool(run_info),
                     "stage": run_info.get("stage") if run_info else None,
                     "agent": run_info.get("agent") if run_info else None,
+                    "skipped_planner": skip_planner,
                 })
             elif path == "/api/cancel":
                 incoming, _ = self._read_json_body(1024, allow_empty=True)

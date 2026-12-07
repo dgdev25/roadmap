@@ -817,6 +817,37 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIn("m-comment-input", tpl)
         self.assertIn("m-side-status", tpl)
 
+    def test_starting_blocked_ticket_moves_to_in_progress_and_skips_planner(self) -> None:
+        roadmap.save_config(
+            self.rm,
+            {
+                "roles": {"planner": "claude", "builder": "codex", "tester": "none"},
+                "worktrees": False,
+                "plan_approval": True,
+            },
+        )
+        roadmap.set_item_status(
+            self.rm,
+            "PL-01",
+            "blocked",
+            None,
+            blocked_reason="Waiting on credentials",
+            blocked_resolve="Add credentials to .env",
+        )
+        stages_run: list[str] = []
+
+        def fake_cmd(cli: str, prompt: str):
+            stage = "planner" if "Role: PLANNER" in prompt else "builder"
+            stages_run.append(stage)
+            return cli, [sys.executable, "-c", "print('ok')"]
+
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            rc = roadmap.run_ticket_pipeline(self.rm, "PL-01", skip_planner=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual(stages_run, ["builder"])
+        rs = roadmap.load_run_statuses(self.rm).get("PL-01") or {}
+        self.assertEqual(rs.get("state"), "completed")
+
 
 if __name__ == "__main__":
     unittest.main()
