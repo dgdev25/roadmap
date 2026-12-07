@@ -323,6 +323,21 @@ def _section_count_label(sec_name: str, items: list[Finding], empty_note: str) -
     return f"({n} {noun})"
 
 
+def _infer_codebase_name(source_path: str) -> str:
+    if not source_path:
+        return ""
+    try:
+        p = Path(source_path).resolve()
+    except OSError:
+        return ""
+    if p.parent.name == "audits" and p.parent.parent.name == "docs" and p.parent.parent.parent.name:
+        return p.parent.parent.parent.name
+    for anc in p.parents:
+        if (anc / ".git").exists() and anc.name:
+            return anc.name
+    return p.parent.name if p.parent.name else ""
+
+
 def render_html(report: AuditReport, raw_markdown: str = "") -> str:
     all_items = [item for sec in SECTION_NAMES for item in report.sections[sec]]
     total = len(all_items)
@@ -358,7 +373,11 @@ def render_html(report: AuditReport, raw_markdown: str = "") -> str:
     meta_html = " · ".join(meta_parts) if meta_parts else "Full codebase audit"
 
     source_display = report.source_path or "docs/audits/audit.md"
-    title_esc = html.escape(report.title)
+    codebase_name = _infer_codebase_name(report.source_path)
+    display_title = report.title
+    if codebase_name and codebase_name.lower() not in display_title.lower():
+        display_title = f"{codebase_name} — {display_title}"
+    title_esc = html.escape(display_title)
 
     return f"""<!DOCTYPE html>
 <html lang="en">
