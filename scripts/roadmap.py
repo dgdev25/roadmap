@@ -1289,7 +1289,6 @@ def _discover_claude_models() -> list[dict[str, str]]:
         {"id": "opus", "label": "Opus (latest alias)"},
         {"id": "sonnet", "label": "Sonnet (latest alias)"},
         {"id": "haiku", "label": "Haiku (latest alias)"},
-        {"id": "opusplan", "label": "OpusPlan (Opus plan + Sonnet build)"},
     ]
     seen = {m["id"] for m in out}
     settings_path = Path.home() / ".claude" / "settings.json"
