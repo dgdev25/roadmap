@@ -699,8 +699,12 @@
   .hitl-input:focus { outline: none; border-color: var(--brand); }
   .hitl-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
   .btn-approve { background: #16A34A; border-color: #16A34A; color: #fff; }
-  .btn-approve:hover { background: #15803D; border-color: #15803D; color: #fff; }
-  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-approve:hover:not(:disabled) { background: #15803D; border-color: #15803D; color: #fff; }
+  .btn-block { background: #DC2626; border-color: #DC2626; color: #fff; }
+  .btn-block:hover:not(:disabled) { background: #B91C1C; border-color: #B91C1C; color: #fff; }
+  .btn-done { background: #1868DB; border-color: #1868DB; color: #fff; }
+  .btn-done:hover:not(:disabled) { background: #1458BA; border-color: #1458BA; color: #fff; }
+  .btn:disabled, .jira-status-sel:disabled { opacity: 0.45; cursor: not-allowed; }
 </style>
 </head>
 <body>
@@ -2336,7 +2340,7 @@ function openModal(id, preferredTab) {
         ${isHttp ? `
         <div class="jira-side-sec">
           <div class="section-lbl" style="margin:0;">Status</div>
-          <select class="jira-status-sel" id="m-side-status" aria-label="Ticket status">
+          <select class="jira-status-sel" id="m-side-status" aria-label="Ticket status" ${isRunningHere ? 'disabled title="Agent is running — cancel the run first to change status"' : ""}>
             <option value="todo" ${it.status === "todo" ? "selected" : ""}>To Do</option>
             <option value="in_progress" ${it.status === "in_progress" ? "selected" : ""}>In Progress</option>
             <option value="blocked" ${it.status === "blocked" ? "selected" : ""}>Blocked</option>
@@ -2564,17 +2568,23 @@ function openModal(id, preferredTab) {
   if (actionsEl) {
     actionsEl.innerHTML = "";
     if (location.protocol === "http:" || location.protocol === "https:") {
-      const addAction = (label, cls, handler) => {
+      const addAction = (label, cls, handler, opts = {}) => {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "btn " + cls;
         b.textContent = label;
+        if (opts.disabled) b.disabled = true;
+        if (opts.title) b.title = opts.title;
         b.onclick = async () => {
+          if (b.disabled) return;
           b.disabled = true;
-          try { await handler(); } finally { b.disabled = false; }
+          try { await handler(); } finally { if (!opts.disabled) b.disabled = false; }
         };
         actionsEl.appendChild(b);
       };
+      const runningLock = isRunningHere
+        ? { disabled: true, title: "Agent is running — cancel the run first to change status" }
+        : {};
       if (it.status !== "done" && !isRunningHere) {
         addAction("Run Ticket", "btn-approve", async () => {
           const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/start`, {
@@ -2585,10 +2595,9 @@ function openModal(id, preferredTab) {
           if (res.ok) { await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined); }
         });
       }
-      if (it.status !== "in_progress") addAction("In Progress", "", () => setStatus("in_progress", "In Progress"));
-      if (it.status !== "todo") addAction("To Do", "", () => setStatus("todo", "To Do"));
-      if (it.status !== "blocked") addAction("Block", "", showBlockForm);
-      if (it.status !== "done") addAction("Mark Done", "", () => setStatus("done", "Done"));
+      if (it.status === "blocked") addAction("In Progress", "", () => setStatus("in_progress", "In Progress"), runningLock);
+      if (it.status !== "blocked") addAction("Block", "btn-block", showBlockForm, runningLock);
+      if (it.status !== "done") addAction("Mark Done", "btn-done", () => setStatus("done", "Done"), runningLock);
     }
   }
   document.getElementById("m-prev").disabled = idx === 0;
