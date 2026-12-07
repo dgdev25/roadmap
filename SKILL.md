@@ -17,3 +17,4 @@ Standalone skill for turning any greenfield or brownfield repository's `ROADMAP.
    - Promote next ready ticket: `python3 "<skill-dir>/scripts/roadmap.py" next ROADMAP.md`
    - Finish active ticket with verbose deliverables: `python3 "<skill-dir>/scripts/roadmap.py" finish --summary "<what was built>" --detail "<deliverable>" --detail "<verification>" ROADMAP.md`
 3. When executing a ticket, respect any `[UI: HTML Mockup First]` tags and run project checks before calling `finish`.
+4. **Human approval rule:** ANY question or gate requiring human approval (plan review, mockup review, blocked decision, or trade-off) MUST be shown in simple plain English with a clear `Question: <question text>` line — never a wall of verbose text.

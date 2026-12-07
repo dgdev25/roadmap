@@ -37,6 +37,7 @@ Run the bundled script located right beside this `WORKFLOW.md` (`scripts/roadmap
 - If `ROADMAP.md` already exists in a custom format (e.g., Release / Epic / Jira IDs), preserve that structure when appending or ticking items. Only use the default `Now / Next / Later` template below when creating a fresh `ROADMAP.md`.
 - Always order tasks in **development order** (foundation before features that build on it) and declare explicit dependencies using `[depends: ID1, ID2]` (or `Depends on: ID1` in the task body). `scripts/roadmap.py` topologically sorts all tasks so every dependency precedes its dependents, shows `#1..#N` dev-order badges, flags unmet dependencies (`After ID`), and renders clickable ticket modals in the Atlassian Williams Racing Kanban board (`.roadmap/board.html`).
 - In `/roadmap run`, never start a task whose dependencies are not yet `done` unless the user explicitly overrides.
+- **Human approval rule:** Whenever a step or ticket needs human approval (plan approval, `[UI: HTML Mockup First]` review, or a blocked decision), present it in simple plain English with a single clear `Question: <question text>` line — never dump a wall of verbose text.
 
 ## Why this is not just another audit
 
@@ -210,7 +211,7 @@ When invoked with `/roadmap run [ID]` (or when the user explicitly asks to start
    ```bash
    python3 scripts/roadmap.py finish --summary "<1-2 sentence summary of what was built & verified>" --detail "<key deliverable>" --detail "<verification checks>" ROADMAP.md
    ```
-4. If an item needs a user decision, mark it `blocked` (`roadmap.py set <ID> blocked ROADMAP.md`), ask one concise question, and continue with the next independent item.
+4. If an item needs a user decision, mark it `blocked` (`roadmap.py set <ID> blocked ROADMAP.md`), ask in simple terms on a clear `Question: <question text>` line (never a wall of text), and continue with the next independent item.
 
 When invoked as plain `/roadmap`, `/roadmap add`, or `/roadmap sync`, **stop after printing the terminal checklist and board link** — do not start editing project code unprompted.
 

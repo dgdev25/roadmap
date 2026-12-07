@@ -941,6 +941,7 @@ def record_run_status(
     stage: str | None = None,
     exit_code: int | None = None,
     message: str = "",
+    question: str = "",
 ) -> None:
     rdir = runs_dir_for(roadmap_path)
     sp = run_status_path_for(roadmap_path, item_id)
@@ -950,6 +951,7 @@ def record_run_status(
         "stage": stage,
         "exit_code": exit_code,
         "message": message,
+        "question": question.strip(),
         "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     try:
@@ -1185,6 +1187,21 @@ def _has_human_approval(roadmap_path: Path, item_id: str) -> bool:
         return False
 
 
+def _extract_plan_question(plan_path: Path) -> str:
+    if not plan_path.exists() or plan_path.is_symlink():
+        return ""
+    try:
+        for line in plan_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = re.match(r"^\s*(?:\*\*|__)?Question(?:\*\*|__)?\s*:\s*(.+)$", line, re.IGNORECASE)
+            if m:
+                q = re.sub(r"[*_`]+", "", m.group(1)).strip()
+                if q:
+                    return q
+    except OSError:
+        return ""
+    return ""
+
+
 def _has_plan_approval(roadmap_path: Path, item_id: str) -> bool:
     fb_path = feedback_path_for(roadmap_path, item_id)
     if not fb_path.exists() or fb_path.is_symlink():
@@ -1232,9 +1249,10 @@ def _stage_prompts(
         + "Role: PLANNER (Stage 1).\n"
         + f"1. Inspect the codebase and acceptance criteria for {item.id}.\n"
         + f"2. Write a concise, human-scannable plan to: {plan_path}\n"
-        + "   Use this exact compact structure (keep every bullet to 1 short line):\n"
+        + "   Use this exact compact structure (plain English, 1 short line per bullet, no walls of text):\n"
         + "   # <Short Plan Title>\n"
         + "   Goal: <1 crisp sentence>\n"
+        + "   Question: <1 simple plain-English yes/no approval question for the human>\n"
         + "   ## Steps\n"
         + "   1. **<Action>** — <5-12 word summary>\n"
         + "   ## Verification\n"
@@ -1246,7 +1264,8 @@ def _stage_prompts(
             if awaiting_mockup_approval
             else ""
         )
-        + "3. Do NOT edit production code or mark the ticket done; the Builder stage runs next.\n"
+        + "3. Whenever anything needs human approval, state it in simple terms with 'Question: <question text>' — never a wall of text.\n"
+        + "4. Do NOT edit production code or mark the ticket done; the Builder stage runs next.\n"
     )
     builder_steps = (
         f"1. Read the implementation plan at {plan_path} if it exists.\n"
@@ -1257,7 +1276,8 @@ def _stage_prompts(
         builder_tail = (
             f"2. This ticket is tagged [UI: HTML Mockup First] and has NOT been approved yet.\n"
             f"   Build ONLY a standalone HTML mockup at docs/mockups/{item.id.lower()}-mockup.html (self-contained HTML/CSS, no external CDN).\n"
-            f"3. Do NOT implement production UI code and do NOT run roadmap.py finish yet — stop so the human can preview the mockup and click Approve & Continue.\n"
+            f"3. Do NOT implement production UI code and do NOT run roadmap.py finish yet — stop so the human can preview the mockup and approve it.\n"
+            f"4. End with one short plain-English line: Question: <simple approval question for the human> (no wall of text).\n"
         )
     elif has_tester:
         builder_tail = (
@@ -1452,14 +1472,16 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
                 lf.flush()
             for idx, (stage_name, cli_name) in enumerate(stages):
                 if stage_name == "builder" and cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
-                    lf.write(f"\n=== Paused before Builder: awaiting human plan approval for {item.id} ===\n".encode("utf-8"))
+                    plan_q = _extract_plan_question(plan_path) or f"Approve this plan for {item.id} so Builder can implement it?"
+                    lf.write(f"\n=== Paused before Builder: awaiting human plan approval for {item.id} ===\nQuestion: {plan_q}\n".encode("utf-8"))
                     lf.flush()
-                    record_run_status(roadmap_path, item.id, "awaiting_approval", stage="planner", exit_code=0, message="Awaiting human plan approval")
+                    record_run_status(roadmap_path, item.id, "awaiting_approval", stage="planner", exit_code=0, message="Awaiting human plan approval", question=plan_q)
                     return 0
                 if stage_name == "tester" and _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id):
-                    lf.write(f"\n=== Paused before Tester: awaiting human mockup approval for {item.id} ===\n".encode("utf-8"))
+                    mockup_q = f"Approve the HTML mockup for {item.id} to build the production UI?"
+                    lf.write(f"\n=== Paused before Tester: awaiting human mockup approval for {item.id} ===\nQuestion: {mockup_q}\n".encode("utf-8"))
                     lf.flush()
-                    record_run_status(roadmap_path, item.id, "awaiting_approval", stage="builder", exit_code=0, message="Awaiting human mockup approval")
+                    record_run_status(roadmap_path, item.id, "awaiting_approval", stage="builder", exit_code=0, message="Awaiting human mockup approval", question=mockup_q)
                     return 0
                 if stage_name == "planner" and plan_path.exists() and plan_path.stat().st_size > 0:
                     lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: Planner ({cli_name}) reused existing plan ===\n".encode("utf-8"))
@@ -1533,9 +1555,11 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str) -> int:
             lf.write(f"\n=== Pipeline completed for {item.id} ===\n".encode("utf-8"))
             lf.flush()
             if cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
-                record_run_status(roadmap_path, item.id, "awaiting_approval", stage="planner", exit_code=0, message="Awaiting human plan approval")
+                plan_q = _extract_plan_question(plan_path) or f"Approve this plan for {item.id} so Builder can implement it?"
+                record_run_status(roadmap_path, item.id, "awaiting_approval", stage="planner", exit_code=0, message="Awaiting human plan approval", question=plan_q)
             elif _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id):
-                record_run_status(roadmap_path, item.id, "awaiting_approval", stage="builder", exit_code=0, message="Awaiting human mockup approval")
+                mockup_q = f"Approve the HTML mockup for {item.id} to build the production UI?"
+                record_run_status(roadmap_path, item.id, "awaiting_approval", stage="builder", exit_code=0, message="Awaiting human mockup approval", question=mockup_q)
             else:
                 record_run_status(roadmap_path, item.id, "completed", exit_code=0)
         return 0

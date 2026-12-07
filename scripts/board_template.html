@@ -1641,6 +1641,7 @@ function renderConcisePlanHtml(mdText, ticketId) {
       continue;
     }
     if (sec === "intro") {
+      if (/^(?:\*\*|__)?Question(?:\*\*|__)?\s*:/i.test(t)) continue;
       if (!goal) {
         goal = t.replace(/^(?:\*\*Goal:\*\*|Goal:)\s*/i, "");
       }
@@ -1685,22 +1686,24 @@ function renderConcisePlanHtml(mdText, ticketId) {
 function approvalGuidance(it, rs) {
   const stage = (rs && rs.stage || "").toLowerCase();
   const isMockup = (it.tags || []).some((t) => t.toLowerCase().includes("mockup"));
+  const customQ = rs && typeof rs.question === "string"
+    ? rs.question.replace(/^\s*Question\s*:\s*/i, "").trim()
+    : "";
   if (stage === "planner") {
     return {
-      title: "Waiting for human approval to proceed",
-      detail: "Stage 1 (Planner) finished — review the plan below. Click Approve & Build to start Stage 2 (Builder), or enter feedback and click Revise Plan to iterate with the Planner.",
+      title: "Plan Approval Needed",
+      question: customQ || `Approve this plan for ${it.id} so Builder can implement it?`,
     };
   }
   if (stage === "builder" || isMockup) {
     return {
-      title: "Waiting for human approval to proceed",
-      detail: "The Builder has generated a standalone HTML mockup for this ticket and paused before implementing production UI code. Open the mockup preview button(s) below to inspect the layout and copy, then click Approve & Continue to build the production UI — or enter requested changes and click Send Feedback & Retry.",
+      title: "Mockup Approval Needed",
+      question: customQ || `Approve the HTML mockup for ${it.id} to build the production UI?`,
     };
   }
-  const extra = rs && rs.message ? ` (${rs.message})` : "";
   return {
-    title: "Waiting for human approval to proceed",
-    detail: `The pipeline paused for your review${extra}. Inspect the output below, then click Approve & Continue to resume — or enter feedback and click Send Feedback & Retry.`,
+    title: "Approval Needed",
+    question: customQ || `Should ${it.id} proceed to the next stage?`,
   };
 }
 
@@ -2117,7 +2120,7 @@ function openModal(id, preferredTab) {
           <div class="approval-banner" role="alert">
             <div>
               <div class="approval-banner-title"><span class="pulse-dot amber"></span>${esc(guide.title)}</div>
-              <div class="approval-banner-body">${esc(guide.detail)}</div>
+              <div class="approval-banner-body"><strong>Question:</strong> ${esc(guide.question)}</div>
             </div>
           </div>` : ""}
           ${isPlanGate ? `<div id="c-hitl-plan-preview" style="font-size:12px;color:var(--ink-muted);">Loading plan...</div>` : ""}
@@ -2125,9 +2128,9 @@ function openModal(id, preferredTab) {
             <strong style="font-size:12px;color:var(--ink);">${isPlanGate ? "Plan Approval" : "Approval &amp; Feedback"}</strong>
             <div style="display:flex;gap:6px;flex-wrap:wrap;" id="c-hitl-mockups"></div>
           </div>
-          <textarea class="hitl-input" id="c-hitl-input" placeholder="${isPlanGate ? "Optional note or requested plan changes..." : "Optional approval note or requested changes (e.g. 'Mockup approved — implement React UI' or 'Adjust form fields to email/name/role')..."}"></textarea>
+          <textarea class="hitl-input" id="c-hitl-input" placeholder="${isPlanGate ? "Optional note or requested plan changes..." : "Optional note or requested changes..."}"></textarea>
           <div class="hitl-actions">
-            <span style="font-size:11.5px;color:var(--ink-muted);" id="c-hitl-hint">${isPlanGate ? "Approving starts Builder; Revise Plan iterates in Stage 1 (Planner)." : "Approve a mockup or send feedback to resume the pipeline."}</span>
+            <span style="font-size:11.5px;color:var(--ink-muted);" id="c-hitl-hint">${isPlanGate ? "Approve to start Builder, or send changes to Planner." : "Approve to continue, or send changes to retry."}</span>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn" id="c-hitl-send">${isPlanGate ? "Revise Plan" : "Send Feedback &amp; Retry"}</button>
               <button type="button" class="btn btn-approve" id="c-hitl-approve">${isPlanGate ? "Approve &amp; Build" : "Approve &amp; Continue"}</button>

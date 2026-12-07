@@ -707,6 +707,19 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIn('await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined);', tpl)
         self.assertIn("await pollBoardState(true); openModal(it.id);", tpl)
 
+    def test_human_approval_uses_clear_question_format(self) -> None:
+        plan_file = self.root / "PL-01-plan.md"
+        plan_file.write_text(
+            "# Short Plan\nGoal: Ship feature.\nQuestion: Approve migrating the auth table?\n## Steps\n1. **Migrate** — run script\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(roadmap._extract_plan_question(plan_file), "Approve migrating the auth table?")
+        item = roadmap.parse_roadmap(self.rm)[0]
+        prompts = roadmap._stage_prompts(item, self.rm, plan_file, True, False)
+        self.assertIn("Question:", prompts["planner"])
+        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        self.assertIn("<strong>Question:</strong> ${esc(guide.question)}", tpl)
+
 
 if __name__ == "__main__":
     unittest.main()
