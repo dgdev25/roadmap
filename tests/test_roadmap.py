@@ -307,6 +307,54 @@ class WorktreeSafetyTests(unittest.TestCase):
         self.assertTrue((repo / "feature.txt").exists())
         self.assertFalse(wt.exists())
 
+    def test_set_done_refuses_while_branch_has_unmerged_commits(self) -> None:
+        repo = self._init_repo()
+        wt_info = roadmap.ensure_ticket_worktree(repo, "RM-01")
+        self.assertIsNotNone(wt_info)
+        wt, branch = wt_info
+        (wt / "feature.txt").write_text("unmerged\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(wt), "add", "feature.txt"], check=True)
+        subprocess.run(["git", "-C", str(wt), "commit", "-q", "-m", "work on branch"], check=True)
+
+        rm = repo / "ROADMAP.md"
+        with self.assertRaises(RuntimeError) as ctx:
+            roadmap.set_item_status(rm, "RM-01", "done", None)
+        self.assertIn(branch, str(ctx.exception))
+        self.assertEqual(roadmap.parse_roadmap(rm)[0].status, "in_progress")
+
+        cli_res = subprocess.run(
+            [sys.executable, str(SCRIPT_PATH), "set", "RM-01", "done", str(rm)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(cli_res.returncode, 1)
+        self.assertIn(branch, cli_res.stderr)
+        self.assertEqual(roadmap.parse_roadmap(rm)[0].status, "in_progress")
+
+        # Non-done transitions remain allowed while branch is unmerged
+        self.assertTrue(roadmap.set_item_status(rm, "RM-01", "blocked", None))
+        self.assertEqual(roadmap.parse_roadmap(rm)[0].status, "blocked")
+
+        # Once merged into HEAD, marking done succeeds
+        subprocess.run(["git", "-C", str(repo), "merge", "--no-edit", "-q", branch], check=True)
+        self.assertTrue(roadmap.set_item_status(rm, "RM-01", "done", None))
+        self.assertEqual(roadmap.parse_roadmap(rm)[0].status, "done")
+
+    def test_set_done_refuses_when_worktree_has_uncommitted_changes(self) -> None:
+        repo = self._init_repo()
+        wt_info = roadmap.ensure_ticket_worktree(repo, "RM-01")
+        self.assertIsNotNone(wt_info)
+        wt, _ = wt_info
+        (wt / "wip.txt").write_text("dirty\n", encoding="utf-8")
+
+        rm = repo / "ROADMAP.md"
+        with self.assertRaises(RuntimeError) as ctx:
+            roadmap.set_item_status(rm, "RM-01", "done", None)
+        self.assertIn("uncommitted", str(ctx.exception))
+        self.assertEqual(roadmap.parse_roadmap(rm)[0].status, "in_progress")
+
     def test_write_board_auto_ignores_roadmap_dir(self) -> None:
         repo = self._init_repo()
         roadmap.write_board_atomic(repo / ".roadmap" / "board.html", "<html></html>")

@@ -317,6 +317,11 @@ def set_item_status(
     if not match:
         return False
 
+    if new_status == "done":
+        merged_ok, merge_err = check_ticket_branch_merged(path.resolve().parent, match.id)
+        if not merged_ok:
+            raise RuntimeError(merge_err)
+
     lines = path.read_text(encoding="utf-8").splitlines()
     idx = match.line - 1
     orig = lines[idx]
@@ -806,54 +811,104 @@ def ensure_ticket_worktree(repo_root: Path, item_id: str) -> tuple[Path, str] | 
     return wt, branch
 
 
+def check_ticket_branch_merged(repo_root: Path, item_id: str) -> tuple[bool, str]:
+    if not is_git_repo(repo_root):
+        return True, ""
+    wt = worktree_path_for(repo_root, item_id)
+    branch = worktree_branch_for(item_id)
+    if wt.exists() and (wt / ".git").exists():
+        status_res = subprocess.run(
+            ["git", "-C", str(wt), "status", "--porcelain"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        dirty_lines = [
+            ln for ln in (status_res.stdout or "").splitlines()
+            if ln.strip() and not ln[3:].strip().startswith(".roadmap/")
+        ]
+        if dirty_lines:
+            return (
+                False,
+                f"Cannot mark {item_id} done: worktree {wt} has uncommitted changes ({len(dirty_lines)} path(s)). Commit and merge branch '{branch}' first or run 'roadmap.py finish'.",
+            )
+    branch_exists = subprocess.run(
+        ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
+        check=False,
+    ).returncode == 0
+    if not branch_exists:
+        return True, ""
+    anc_res = subprocess.run(
+        ["git", "-C", str(repo_root), "merge-base", "--is-ancestor", branch, "HEAD"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if anc_res.returncode != 0:
+        return (
+            False,
+            f"Cannot mark {item_id} done: branch '{branch}' has unmerged commits not in HEAD. Merge it first or run 'roadmap.py finish'.",
+        )
+    return True, ""
+
+
 def merge_and_cleanup_worktree(repo_root: Path, item_id: str) -> tuple[bool, str]:
     if not is_git_repo(repo_root):
         return True, ""
     wt = worktree_path_for(repo_root, item_id)
     branch = worktree_branch_for(item_id)
-    if not wt.exists():
+    branch_exists = subprocess.run(
+        ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
+        check=False,
+    ).returncode == 0
+    if not wt.exists() and not branch_exists:
         return True, ""
-    status_res = subprocess.run(
-        ["git", "-C", str(wt), "status", "--porcelain"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    dirty_lines = [
-        ln for ln in (status_res.stdout or "").splitlines()
-        if ln.strip() and not ln[3:].strip().startswith(".roadmap/")
-    ]
-    if dirty_lines:
-        return False, f"Worktree {wt} has uncommitted changes ({len(dirty_lines)} path(s)); commit or stash them before finishing."
-    merge_res = subprocess.run(
-        ["git", "-C", str(repo_root), "merge", "--no-edit", branch],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if merge_res.returncode != 0:
-        err_msg = (merge_res.stderr or merge_res.stdout or "merge conflict").strip()
+    if wt.exists() and (wt / ".git").exists():
+        status_res = subprocess.run(
+            ["git", "-C", str(wt), "status", "--porcelain"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        dirty_lines = [
+            ln for ln in (status_res.stdout or "").splitlines()
+            if ln.strip() and not ln[3:].strip().startswith(".roadmap/")
+        ]
+        if dirty_lines:
+            return False, f"Worktree {wt} has uncommitted changes ({len(dirty_lines)} path(s)); commit or stash them before finishing."
+    if branch_exists:
+        merge_res = subprocess.run(
+            ["git", "-C", str(repo_root), "merge", "--no-edit", branch],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        if merge_res.returncode != 0:
+            err_msg = (merge_res.stderr or merge_res.stdout or "merge conflict").strip()
+            subprocess.run(
+                ["git", "-C", str(repo_root), "merge", "--abort"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            return False, f"Failed to merge branch '{branch}': {err_msg}"
+    if wt.exists():
         subprocess.run(
-            ["git", "-C", str(repo_root), "merge", "--abort"],
+            ["git", "-C", str(repo_root), "worktree", "remove", str(wt)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
         )
-        return False, f"Failed to merge branch '{branch}': {err_msg}"
-    subprocess.run(
-        ["git", "-C", str(repo_root), "worktree", "remove", str(wt)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    subprocess.run(
-        ["git", "-C", str(repo_root), "branch", "-d", branch],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+    if branch_exists:
+        subprocess.run(
+            ["git", "-C", str(repo_root), "branch", "-d", branch],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
     return True, ""
 
 
@@ -1905,7 +1960,12 @@ def main() -> int:
         return 1
 
     if cmd == "set":
-        if not set_item_status(roadmap_path, args.id, args.status, args.sha, getattr(args, "summary", None), getattr(args, "detail", [])):
+        try:
+            updated = set_item_status(roadmap_path, args.id, args.status, args.sha, getattr(args, "summary", None), getattr(args, "detail", []))
+        except RuntimeError as exc:
+            print(f"Cannot update ticket: {exc}", file=sys.stderr)
+            return 1
+        if not updated:
             print(f"Item '{args.id}' not found in {roadmap_path}", file=sys.stderr)
             return 2
         if args.status == "done" and load_config(roadmap_path).get("auto_start"):
@@ -2340,7 +2400,11 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     self._send_json(400, {"ok": False, "error": "Invalid status"})
                     return
                 summary = str(incoming.get("summary", "")).strip() or None
-                updated = set_item_status(roadmap_path, tid, new_status, None, summary)
+                try:
+                    updated = set_item_status(roadmap_path, tid, new_status, None, summary)
+                except RuntimeError as exc:
+                    self._send_json(409, {"ok": False, "error": str(exc)})
+                    return
                 if not updated:
                     self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
                     return
