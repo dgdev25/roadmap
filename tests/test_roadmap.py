@@ -1356,6 +1356,36 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIn("pre-existing, unrelated failures", prompts["tester"])
         self.assertIn("NEVER exit silently with uncommitted changes", prompts["tester"])
 
+        # Verify 1-shot completion guard fires when worktree has uncommitted files and returns rc=1 if still unfinished
+        repo = self.root / "guard_repo"
+        repo.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.com"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "T"], check=True)
+        g_rm = repo / "ROADMAP.md"
+        g_rm.write_text("# Demo\n\n## Now\n- [~] `GD-01` Guard test ticket\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "ROADMAP.md"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+        roadmap.save_config(g_rm, {"roles": {"planner": "none", "builder": "codex", "tester": "claude"}, "worktrees": True})
+        wt_info = roadmap.ensure_ticket_worktree(repo, "GD-01")
+        assert wt_info is not None
+        (wt_info[0] / "dirty.txt").write_text("uncommitted work\n", encoding="utf-8")
+
+        seen_prompts: list[str] = []
+
+        def fake_guard_cmd(cli: str, prompt: str, model: str | None = None):
+            seen_prompts.append(prompt)
+            return cli, [sys.executable, "-c", "print('exiting without finish')"]
+
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_guard_cmd):
+            g_rc = roadmap.run_ticket_pipeline(g_rm, "GD-01")
+        self.assertEqual(g_rc, 1)
+        self.assertTrue(any("COMPLETION GUARD for GD-01" in p for p in seen_prompts))
+        g_st = roadmap.load_run_statuses(g_rm).get("GD-01") or {}
+        self.assertEqual(g_st.get("state"), "needs_review")
+        self.assertEqual(g_st.get("exit_code"), 1)
+        self.assertIn("1 uncommitted file", g_st.get("message", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

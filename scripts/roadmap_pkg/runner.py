@@ -927,10 +927,11 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
                 lf.flush()
                 record_run_status(roadmap_path, item.id, "completed", exit_code=0)
             else:
-                dirty_count = 0
-                wt_dir = worktree_path_for(repo_root, item.id)
-                check_dir = wt_dir if (wt_dir.exists() and (wt_dir / ".git").exists()) else repo_root
-                if is_git_repo(check_dir):
+                def _dirty_file_count() -> int:
+                    wt_dir = worktree_path_for(repo_root, item.id)
+                    check_dir = wt_dir if (wt_dir.exists() and (wt_dir / ".git").exists()) else repo_root
+                    if not is_git_repo(check_dir):
+                        return 0
                     st_res = subprocess.run(
                         ["git", "-C", str(check_dir), "status", "--porcelain"],
                         stdout=subprocess.PIPE,
@@ -938,10 +939,90 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
                         text=True,
                         check=False,
                     )
-                    dirty_count = sum(
+                    return sum(
                         1 for ln in (st_res.stdout or "").splitlines()
                         if ln.strip() and not ln[3:].strip().startswith(".roadmap/")
                     )
+
+                dirty_count = _dirty_file_count()
+                # One-shot completion guard: if final stage left uncommitted changes without calling finish/blocked/Question,
+                # nudge the final-stage CLI once so it either commits & finishes or explicitly marks the ticket blocked.
+                if dirty_count > 0 and stages and last_stage_name in ("builder", "tester"):
+                    guard_stage, guard_cli = stages[-1]
+                    guard_model = stage_models.get(guard_stage, "")
+                    guard_prompt = (
+                        f"COMPLETION GUARD for {item.id}: {item.title}\n"
+                        f"You exited without calling `roadmap.py finish`, marking `{item.id}` blocked, or asking a `Question:` line.\n"
+                        f"There are currently {dirty_count} uncommitted file(s) in the worktree.\n"
+                        f"1. If {item.id}'s own tests/lints pass and any other repo test failures are pre-existing and unrelated, commit {item.id}'s changes cleanly now and run:\n"
+                        f'   python3 "{ROADMAP_SCRIPT}" finish --id "{item.id}" --summary "<concise summary>" --detail "<deliverable>" --detail "<verification>" "{roadmap_path.resolve()}"\n'
+                        f"2. If a real blocker prevents finishing, either mark the ticket blocked:\n"
+                        f'   python3 "{ROADMAP_SCRIPT}" set "{item.id}" blocked --reason "<why>" --resolve "<what unblocks it>" "{roadmap_path.resolve()}"\n'
+                        f"   OR end your reply with a single plain-English line: Question: <question for the human>\n"
+                        "Do NOT exit silently leaving uncommitted files behind.\n"
+                    )
+                    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
+                    guard_resolved = (
+                        _cmd_fn(guard_cli, guard_prompt, model=guard_model)
+                        if guard_model
+                        else _cmd_fn(guard_cli, guard_prompt)
+                    )
+                    if guard_resolved:
+                        _, guard_cmd = guard_resolved
+                        lf.write(f"\n=== Completion Guard ({guard_stage.title()}: {guard_cli}) — {dirty_count} uncommitted file(s), nudging to finish or block ===\n".encode("utf-8"))
+                        lf.flush()
+                        g_env = os.environ.copy()
+                        g_env["PYTHONUNBUFFERED"] = "1"
+                        g_env["NO_COLOR"] = "1"
+                        if wt_branch and (repo_root / "Cargo.toml").exists() and "CARGO_TARGET_DIR" not in g_env:
+                            g_env["CARGO_TARGET_DIR"] = str(repo_root / "target")
+                        g_proc = subprocess.Popen(
+                            guard_cmd,
+                            cwd=str(work_cwd),
+                            env=g_env,
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                            bufsize=1,
+                        )
+                        g_lines: list[str] = []
+                        g_delta: list[str] = []
+                        assert g_proc.stdout is not None
+                        for raw_b in g_proc.stdout:
+                            raw_s = raw_b.decode("utf-8", errors="replace")
+                            for fmt_ln in _format_stream_line(guard_cli, raw_s, g_delta):
+                                g_lines.append(fmt_ln)
+                                if len(g_lines) > 80:
+                                    g_lines = g_lines[-80:]
+                                lf.write((fmt_ln + "\n").encode("utf-8"))
+                                lf.flush()
+                        if g_delta:
+                            flushed = "".join(g_delta).strip()
+                            if flushed:
+                                g_lines.append(flushed)
+                                lf.write((flushed + "\n").encode("utf-8"))
+                                lf.flush()
+                        g_proc.wait()
+                        refreshed_items = parse_roadmap(roadmap_path)
+                        refreshed_it = next((i for i in refreshed_items if i.id.upper() == item.id.upper()), None)
+                        if refreshed_it and refreshed_it.status == "done":
+                            lf.write(f"\n=== Pipeline finished — {item.id} is Done ===\n".encode("utf-8"))
+                            lf.flush()
+                            record_run_status(roadmap_path, item.id, "completed", exit_code=0)
+                            return 0
+                        if refreshed_it and refreshed_it.status == "blocked":
+                            lf.write(f"\n=== Pipeline stopped — {item.id} marked Blocked ===\n".encode("utf-8"))
+                            lf.flush()
+                            record_run_status(roadmap_path, item.id, "completed", exit_code=0)
+                            return 0
+                        guard_q = _extract_tail_question(g_lines)
+                        if guard_q:
+                            lf.write(f"\n=== Paused: {item.id} needs human approval ===\nQuestion: {guard_q}\n".encode("utf-8"))
+                            lf.flush()
+                            record_run_status(roadmap_path, item.id, "awaiting_approval", stage=guard_stage, exit_code=0, message="Awaiting human approval", question=guard_q)
+                            return 0
+                        dirty_count = _dirty_file_count()
+
                 review_msg = (
                     f"Agent stopped without finishing ({dirty_count} uncommitted file{'s' if dirty_count != 1 else ''} in worktree) — check Live Console, commit/resume, or mark Blocked."
                     if dirty_count > 0
@@ -949,7 +1030,9 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
                 )
                 lf.write(f"\n=== Pipeline stopped — {item.id} needs review: {review_msg} ===\n".encode("utf-8"))
                 lf.flush()
-                record_run_status(roadmap_path, item.id, "needs_review", exit_code=0, message=review_msg)
+                record_run_status(roadmap_path, item.id, "needs_review", exit_code=1 if dirty_count > 0 else 0, message=review_msg)
+                if dirty_count > 0:
+                    return 1
         return 0
     finally:
         for ap in (active_run_path_for(roadmap_path, item.id), rdir / "active.json"):
