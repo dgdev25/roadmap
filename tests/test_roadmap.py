@@ -519,6 +519,13 @@ class HttpServerIntegrationTests(unittest.TestCase):
         for key in ("kpis", "burndown", "mix", "epics", "agents", "daily", "hotspots"):
             self.assertIn(key, a_data)
 
+        # GET /api/models returns HTTP 200 with models dict
+        status, _, m_api = self._req("GET", "/api/models")
+        self.assertEqual(status, 200)
+        m_data = json.loads(m_api)
+        self.assertIn("models", m_data)
+        self.assertIn("fetched_at", m_data)
+
         # POST /api/ticket/RM-01/status updates ticket status and rejects invalid statuses
         status, _, _ = self._req(
             "POST",
