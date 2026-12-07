@@ -911,6 +911,19 @@
             <span id="ag-mockup-first-lbl">ON</span>
           </label>
         </div>
+        <div class="setting-row" style="margin-top:8px;">
+          <div>
+            <div style="font-size:13px;font-weight:700;color:var(--ink);">Auto-Commit &amp; Push on Finish</div>
+            <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
+              <strong>ON:</strong> After merging a finished ticket's worktree, commits only <code>ROADMAP.md</code> (never unrelated files) and runs <code>git push origin HEAD</code>.<br />
+              <strong>OFF:</strong> Leaves <code>ROADMAP.md</code> uncommitted and keeps merged commits local until you push manually.
+            </div>
+          </div>
+          <label class="toggle-lbl" for="ag-auto-push-btn">
+            <button type="button" role="switch" aria-checked="false" id="ag-auto-push-btn" class="toggle-switch"></button>
+            <span id="ag-auto-push-lbl">OFF</span>
+          </label>
+        </div>
       </div>
       <div>
         <div class="section-lbl">Pipeline Preview</div>
@@ -2542,7 +2555,10 @@ function openModal(id, preferredTab) {
       method: "POST", headers: apiHeaders(), body: JSON.stringify(Object.assign({ status: st }, extra)),
     });
     const d = await res.json().catch(() => ({}));
-    showToast(res.ok ? (d.merged_branch ? `Merged ${d.merged_branch} & marked ${it.id} Done` : `${it.id} -> ${label}`) : (d.error || "Could not update status."));
+    const okMsg = d.merged_branch
+      ? `Merged ${d.merged_branch} & marked ${it.id} Done${d.push_message ? " · " + d.push_message : ""}`
+      : `${it.id} -> ${label}${d.push_message ? " · " + d.push_message : ""}`;
+    showToast(res.ok ? okMsg : (d.error || "Could not update status."));
     if (res.ok) { await pollBoardState(true); openModal(it.id); }
     return res.ok;
   };
@@ -2665,6 +2681,8 @@ let currentPlanApproval = (ROADMAP_META && typeof ROADMAP_META.plan_approval ===
 let draftPlanApproval = currentPlanApproval;
 let currentMockupFirst = (ROADMAP_META && typeof ROADMAP_META.mockup_first === "boolean") ? ROADMAP_META.mockup_first : true;
 let draftMockupFirst = currentMockupFirst;
+let currentAutoPush = (ROADMAP_META && typeof ROADMAP_META.auto_push === "boolean") ? ROADMAP_META.auto_push : false;
+let draftAutoPush = currentAutoPush;
 
 function populateModelSelect(role, cli, selectedVal) {
   const sel = document.getElementById(`ag-model-${role}`);
@@ -2769,7 +2787,7 @@ function renderAgentsPreview() {
   if (b !== "none") stages.push({ role: "Builder", cli: b, model: bm });
   if (t !== "none") stages.push({ role: "Tester", cli: t, model: tm });
   document.getElementById("ag-preview-pills").innerHTML = stages.length
-    ? stages.map((s, idx) => `<span class="sp ${idx === 0 ? "live" : ""}">${idx + 1}/${stages.length} ${s.role}: ${esc(s.cli)}${s.model ? ` · ${esc(s.model)}` : ""}</span>`).join("") + (draftWorktrees ? `<span class="sp">worktree: isolated</span>` : `<span class="sp">worktree: main checkout</span>`) + (draftPlanApproval && p !== "none" ? `<span class="sp">plan gate: human approval</span>` : "") + (!draftMockupFirst ? `<span class="sp">mockups: off</span>` : "")
+    ? stages.map((s, idx) => `<span class="sp ${idx === 0 ? "live" : ""}">${idx + 1}/${stages.length} ${s.role}: ${esc(s.cli)}${s.model ? ` · ${esc(s.model)}` : ""}</span>`).join("") + (draftWorktrees ? `<span class="sp">worktree: isolated</span>` : `<span class="sp">worktree: main checkout</span>`) + (draftPlanApproval && p !== "none" ? `<span class="sp">plan gate: human approval</span>` : "") + (!draftMockupFirst ? `<span class="sp">mockups: off</span>` : "") + (draftAutoPush ? `<span class="sp">auto-push: on</span>` : "")
     : `<span class="sp">No coding CLI detected on PATH</span>`;
 }
 
@@ -2792,6 +2810,13 @@ function syncMockupFirstSwitch() {
   const lbl = document.getElementById("ag-mockup-first-lbl");
   if (btn) btn.setAttribute("aria-checked", draftMockupFirst ? "true" : "false");
   if (lbl) lbl.textContent = draftMockupFirst ? "ON" : "OFF";
+}
+
+function syncAutoPushSwitch() {
+  const btn = document.getElementById("ag-auto-push-btn");
+  const lbl = document.getElementById("ag-auto-push-lbl");
+  if (btn) btn.setAttribute("aria-checked", draftAutoPush ? "true" : "false");
+  if (lbl) lbl.textContent = draftAutoPush ? "ON" : "OFF";
 }
 
 function openAgentsModal() {
@@ -2845,6 +2870,8 @@ function openAgentsModal() {
   syncPlanApprovalSwitch();
   draftMockupFirst = currentMockupFirst;
   syncMockupFirstSwitch();
+  draftAutoPush = currentAutoPush;
+  syncAutoPushSwitch();
   renderAgentsPreview();
   if (!modelsLoaded) fetchDiscoveredModels(false);
   lastAgentsTrigger = document.activeElement;
@@ -2880,6 +2907,11 @@ document.getElementById("ag-mockup-first-btn").onclick = () => {
   syncMockupFirstSwitch();
   renderAgentsPreview();
 };
+document.getElementById("ag-auto-push-btn").onclick = () => {
+  draftAutoPush = !draftAutoPush;
+  syncAutoPushSwitch();
+  renderAgentsPreview();
+};
 document.getElementById("ag-refresh-models").onclick = () => fetchDiscoveredModels(true);
 ["planner", "builder", "tester"].forEach((role) => {
   document.getElementById(`ag-sel-${role}`).addEventListener("change", () => {
@@ -2909,6 +2941,7 @@ document.getElementById("ag-save").onclick = () => {
     worktrees: draftWorktrees,
     plan_approval: draftPlanApproval,
     mockup_first: draftMockupFirst,
+    auto_push: draftAutoPush,
   };
   if (location.protocol !== "http:" && location.protocol !== "https:") {
     showToast("Static view: start the local board server (roadmap.py serve) to save agent roles.");
@@ -2926,6 +2959,7 @@ document.getElementById("ag-save").onclick = () => {
       if (d && typeof d.worktrees === "boolean") currentWorktrees = d.worktrees;
       if (d && typeof d.plan_approval === "boolean") currentPlanApproval = d.plan_approval;
       if (d && typeof d.mockup_first === "boolean") currentMockupFirst = d.mockup_first;
+      if (d && typeof d.auto_push === "boolean") currentAutoPush = d.auto_push;
       updateAgentsBtnLabel();
       closeAgentsModal();
       const fmtRole = (r) => currentModels[r] ? `${currentRoles[r]} (${currentModels[r]})` : currentRoles[r];
@@ -3001,6 +3035,7 @@ async function pollBoardState(force = false) {
     if (typeof ROADMAP_META.worktrees === "boolean") currentWorktrees = ROADMAP_META.worktrees;
     if (typeof ROADMAP_META.plan_approval === "boolean") currentPlanApproval = ROADMAP_META.plan_approval;
     if (typeof ROADMAP_META.mockup_first === "boolean") currentMockupFirst = ROADMAP_META.mockup_first;
+    if (typeof ROADMAP_META.auto_push === "boolean") currentAutoPush = ROADMAP_META.auto_push;
     updateAgentsBtnLabel();
     render();
   } catch (_) {}

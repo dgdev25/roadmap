@@ -1008,6 +1008,49 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertNotIn("Build ONLY a standalone HTML mockup", prompts_off["builder"])
         self.assertIn("HTML mockup gates are DISABLED", prompts_off["builder"])
 
+    def test_auto_push_commits_only_roadmap_and_pushes_to_origin(self) -> None:
+        bare = self.root / "origin.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(bare)], check=True)
+        repo = self.root / "push_repo"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+        rm = repo / "ROADMAP.md"
+        rm.write_text("# Demo\n\n## Now\n- [~] `AP-01` Ship auto push\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "ROADMAP.md"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", str(bare)], check=True)
+        subprocess.run(["git", "-C", str(repo), "push", "-q", "origin", "HEAD"], check=True)
+
+        wt_info = roadmap.ensure_ticket_worktree(repo, "AP-01")
+        self.assertIsNotNone(wt_info)
+        wt, _ = wt_info
+        (wt / "feature.txt").write_text("shipped\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(wt), "add", "feature.txt"], check=True)
+        subprocess.run(["git", "-C", str(wt), "commit", "-q", "-m", "add feature"], check=True)
+
+        # Unrelated untracked file in main checkout must NOT be swept into the auto-commit
+        (repo / "scratch.tmp").write_text("do not commit\n", encoding="utf-8")
+        roadmap.save_config(rm, {"auto_push": True})
+
+        done_item, _ = roadmap.finish_active(rm, "Shipped feature", None)
+        self.assertIsNotNone(done_item)
+
+        # Verify origin HEAD matches local HEAD and scratch.tmp was NOT committed
+        local_head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        remote_head = subprocess.check_output(["git", "-C", str(bare), "rev-parse", "HEAD"], text=True).strip()
+        self.assertEqual(local_head, remote_head)
+        committed_files = subprocess.check_output(
+            ["git", "-C", str(repo), "ls-tree", "-r", "--name-only", "HEAD"], text=True
+        ).splitlines()
+        self.assertIn("feature.txt", committed_files)
+        self.assertIn("ROADMAP.md", committed_files)
+        self.assertNotIn("scratch.tmp", committed_files)
+
+        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        self.assertIn("ag-auto-push-btn", tpl)
+
 
 if __name__ == "__main__":
     unittest.main()

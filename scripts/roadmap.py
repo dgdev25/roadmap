@@ -830,10 +830,11 @@ def load_config(roadmap_path: Path) -> dict:
                 out["worktrees"] = bool(out.get("worktrees", True))
                 out["plan_approval"] = bool(out.get("plan_approval", False))
                 out["mockup_first"] = bool(out.get("mockup_first", True))
+                out["auto_push"] = bool(out.get("auto_push", False))
                 return out
         except Exception:
             pass
-    return {"auto_start": False, "worktrees": True, "plan_approval": False, "mockup_first": True}
+    return {"auto_start": False, "worktrees": True, "plan_approval": False, "mockup_first": True, "auto_push": False}
 
 
 def save_config(roadmap_path: Path, updates: dict) -> dict:
@@ -844,6 +845,7 @@ def save_config(roadmap_path: Path, updates: dict) -> dict:
     merged["worktrees"] = bool(merged.get("worktrees", True))
     merged["plan_approval"] = bool(merged.get("plan_approval", False))
     merged["mockup_first"] = bool(merged.get("mockup_first", True))
+    merged["auto_push"] = bool(merged.get("auto_push", False))
     write_text_atomic(cp, json.dumps(merged, indent=2) + "\n", allowed_root=cp.parent)
     return merged
 
@@ -2227,6 +2229,61 @@ def ensure_auto_started(roadmap_path: Path) -> tuple[RoadmapItem | None, dict | 
     return start_next_ready(roadmap_path, spawn=True)
 
 
+def auto_commit_and_push_roadmap(roadmap_path: Path, item_id: str) -> tuple[bool, str]:
+    """Commit only ROADMAP.md (never unrelated dirty files) and push current branch to origin if configured."""
+    resolved = roadmap_path.resolve()
+    repo_root = resolved.parent
+    if not is_git_repo(repo_root):
+        return False, ""
+    rel_rm = resolved.name
+    committed = False
+    subprocess.run(
+        ["git", "-C", str(repo_root), "add", "--", rel_rm],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    has_staged = subprocess.run(
+        ["git", "-C", str(repo_root), "diff", "--cached", "--quiet", "--", rel_rm],
+        check=False,
+    ).returncode != 0
+    if has_staged:
+        c_res = subprocess.run(
+            ["git", "-C", str(repo_root), "commit", "-m", f"chore(roadmap): mark {item_id} done", "--", rel_rm],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        if c_res.returncode != 0:
+            err = (c_res.stderr or c_res.stdout or "git commit failed").strip()
+            return False, f"Auto-commit failed: {err}"
+        committed = True
+    has_origin = subprocess.run(
+        ["git", "-C", str(repo_root), "remote", "get-url", "origin"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    ).returncode == 0
+    if not has_origin:
+        return True, "Committed ROADMAP.md locally (no origin remote)" if committed else "No origin remote configured"
+    try:
+        p_res = subprocess.run(
+            ["git", "-C", str(repo_root), "push", "origin", "HEAD"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "Auto-push timed out after 30s"
+    if p_res.returncode != 0:
+        err = (p_res.stderr or p_res.stdout or "git push failed").strip()
+        return False, f"Auto-push failed: {err}"
+    return True, "Committed ROADMAP.md and pushed to origin" if committed else "Pushed to origin"
+
+
 def finish_active(
     roadmap_path: Path,
     summary: str | None,
@@ -2243,6 +2300,21 @@ def finish_active(
         raise RuntimeError(merge_err)
     resolved_sha = sha or git_short_head(repo_root)
     set_item_status(roadmap_path, active.id, "done", resolved_sha, summary, done_details)
+    cfg = load_config(roadmap_path)
+    if cfg.get("auto_push"):
+        push_ok, push_msg = auto_commit_and_push_roadmap(roadmap_path, active.id)
+        if push_msg:
+            try:
+                add_ticket_comment(
+                    roadmap_path,
+                    active.id,
+                    push_msg if push_ok else f"Warning: {push_msg}",
+                    author="System",
+                    role="system",
+                    kind="activity",
+                )
+            except Exception:
+                pass
     ap = runs_dir_for(roadmap_path) / "active.json"
     if ap.exists():
         try:
@@ -2250,7 +2322,7 @@ def finish_active(
         except OSError:
             pass
     next_started = None
-    if load_config(roadmap_path).get("auto_start"):
+    if cfg.get("auto_start"):
         next_started, _ = start_next_ready(roadmap_path, spawn=True)
     return active, next_started
 
@@ -2322,6 +2394,7 @@ def build_board_state(
         "worktrees": bool(cfg.get("worktrees", True)),
         "plan_approval": bool(cfg.get("plan_approval", False)),
         "mockup_first": bool(cfg.get("mockup_first", True)),
+        "auto_push": bool(cfg.get("auto_push", False)),
         "max_parallel": max(1, int(cfg.get("max_parallel", 1) or 1)),
         "active_run": run_info,
         "active_runs": active_runs,
@@ -2444,6 +2517,7 @@ def main() -> int:
     p_agents.add_argument("--worktrees", choices=["on", "off"], default=None, help="Isolate each ticket in its own git worktree (default: on)")
     p_agents.add_argument("--plan-approval", dest="plan_approval", choices=["on", "off"], default=None, help="Require human approval of the Planner output before Builder starts (default: off)")
     p_agents.add_argument("--mockup-first", dest="mockup_first", choices=["on", "off"], default=None, help="Pause [UI: HTML Mockup First] tickets for mockup approval before building production UI (default: on)")
+    p_agents.add_argument("--auto-push", dest="auto_push", choices=["on", "off"], default=None, help="Auto-commit ROADMAP.md and push to origin after finishing a ticket (default: off)")
     p_agents.add_argument("--timeout", type=int, default=None, help="Per-stage timeout in seconds (0 disables, default: 1800)")
     p_agents.add_argument("--max-parallel", type=int, default=None, help="Max concurrent ticket worktree pipelines (default: 1)")
     p_agents.add_argument("file", nargs="?", default="ROADMAP.md")
@@ -2552,6 +2626,8 @@ def main() -> int:
             save_config(roadmap_path, {"plan_approval": args.plan_approval == "on"})
         if getattr(args, "mockup_first", None) is not None:
             save_config(roadmap_path, {"mockup_first": args.mockup_first == "on"})
+        if getattr(args, "auto_push", None) is not None:
+            save_config(roadmap_path, {"auto_push": args.auto_push == "on"})
         if getattr(args, "timeout", None) is not None:
             save_config(roadmap_path, {"stage_timeout_sec": max(0, int(args.timeout))})
         if getattr(args, "max_parallel", None) is not None:
@@ -2918,6 +2994,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     updates["plan_approval"] = bool(incoming.get("plan_approval"))
                 if "mockup_first" in incoming:
                     updates["mockup_first"] = bool(incoming.get("mockup_first"))
+                if "auto_push" in incoming:
+                    updates["auto_push"] = bool(incoming.get("auto_push"))
                 saved = save_config(roadmap_path, updates)
                 regenerate()
                 self._send_json(200, {
@@ -2926,6 +3004,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "worktrees": bool(saved.get("worktrees", True)),
                     "plan_approval": bool(saved.get("plan_approval", False)),
                     "mockup_first": bool(saved.get("mockup_first", True)),
+                    "auto_push": bool(saved.get("auto_push", False)),
                     "installed_clis": installed,
                 })
             elif path.startswith("/api/ticket/") and path.endswith("/comments"):
@@ -3025,8 +3104,23 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     add_ticket_comment(roadmap_path, match_it.id, act_msg, author="System", role="system", kind="activity")
                 except Exception:
                     pass
+                push_msg = ""
+                if new_status == "done" and load_config(roadmap_path).get("auto_push"):
+                    push_ok, push_msg = auto_commit_and_push_roadmap(roadmap_path, match_it.id)
+                    if push_msg:
+                        try:
+                            add_ticket_comment(
+                                roadmap_path,
+                                match_it.id,
+                                push_msg if push_ok else f"Warning: {push_msg}",
+                                author="System",
+                                role="system",
+                                kind="activity",
+                            )
+                        except Exception:
+                            pass
                 regenerate()
-                self._send_json(200, {"ok": True, "id": match_it.id, "status": new_status, "merged_branch": merged_branch})
+                self._send_json(200, {"ok": True, "id": match_it.id, "status": new_status, "merged_branch": merged_branch, "push_message": push_msg})
             elif path.startswith("/api/ticket/") and path.endswith("/start"):
                 tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/start")].strip("/"))).name
                 incoming, _ = self._read_json_body(2048, allow_empty=True)
