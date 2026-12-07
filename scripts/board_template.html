@@ -2680,7 +2680,10 @@ function openModal(id, preferredTab) {
         : "";
       const blockedBox = (it.status === "blocked" || it.blocked_reason || it.blocked_resolve)
         ? `<div class="modal-blocked">
-            <div class="modal-blocked-hdr">Blocked</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div class="modal-blocked-hdr">Blocked</div>
+              <button type="button" class="btn" id="m-copy-blocked" style="padding:2px 8px;font-size:11px;" title="Copy blocked reason and resolution">Copy</button>
+            </div>
             <div><strong>Why:</strong> ${it.blocked_reason ? formatInline(it.blocked_reason) : `<span style="color:var(--ink-muted);">No reason recorded.</span>`}</div>
             <div><strong>To resolve:</strong> ${it.blocked_resolve ? formatInline(it.blocked_resolve) : `<span style="color:var(--ink-muted);">Not specified.</span>`}</div>
           </div>`
@@ -2785,6 +2788,15 @@ function openModal(id, preferredTab) {
     bodyEl.querySelectorAll("[data-jump]").forEach((b) => {
       b.onclick = () => openModal(b.dataset.jump);
     });
+    const copyBlkBtn = bodyEl.querySelector("#m-copy-blocked");
+    if (copyBlkBtn) {
+      copyBlkBtn.onclick = () => {
+        const lines = [`${it.id} — Blocked`];
+        if (it.blocked_reason) lines.push(`Why: ${it.blocked_reason}`);
+        if (it.blocked_resolve) lines.push(`To resolve: ${it.blocked_resolve}`);
+        copyText(lines.join("\n"), `Copied blocked details for ${it.id}`);
+      };
+    }
     const sideSel = bodyEl.querySelector("#m-side-status");
     if (sideSel) {
       sideSel.onchange = async () => {
