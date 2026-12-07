@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Run Commits — Roadmap UI Mockup</title>
+<title>Run Commits — Balanced Mockup</title>
 <style>
   :root {
     --brand:        #1868DB;
@@ -18,9 +18,7 @@
     --surface-2:    #F8FAFC;
     --radius-sm:    6px;
     --radius:       10px;
-    --radius-lg:    14px;
-    --shadow:       0 1px 3px rgba(61,79,92,.08), 0 1px 2px rgba(61,79,92,.04);
-    --shadow-md:    0 12px 32px rgba(36,50,61,.16);
+    --shadow:       0 1px 3px rgba(61,79,92,.08);
     --font:         -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     --mono:         ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     --green: #15803D; --green-bg: #F0FDF4;
@@ -43,7 +41,6 @@
     --surface:      #131D2A;
     --surface-2:    #0F1722;
     --shadow:       0 1px 4px rgba(0,0,0,.35);
-    --shadow-md:    0 16px 40px rgba(0,0,0,.6);
     --green: #86EFAC; --green-bg: rgba(21,128,61,0.22);
     --amber: #FCD34D; --amber-bg: rgba(180,83,9,0.22);
     --orange: #FB923C; --orange-bg: rgba(234,88,12,0.22);
@@ -57,47 +54,33 @@
     font-family: var(--font);
     background: var(--ink-bg);
     color: var(--ink);
-    font-size: 13.5px;
-    line-height: 1.5;
+    font-size: 13px;
+    line-height: 1.45;
     min-height: 100vh;
     display: flex;
     flex-direction: column;
   }
 
-  /* Top Header */
+  /* Topbar */
   .topbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 24px;
-    background: var(--surface);
-    border-bottom: 1px solid var(--ink-border);
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; padding: 10px 20px;
+    background: var(--surface); border-bottom: 1px solid var(--ink-border);
   }
   .topbar-left { display: flex; align-items: center; gap: 10px; }
   .brand-badge {
-    width: 28px; height: 28px; border-radius: 7px;
-    background: var(--brand); color: #fff; font-weight: 800; font-size: 14px;
+    width: 26px; height: 26px; border-radius: 6px;
+    background: var(--brand); color: #fff; font-weight: 800; font-size: 13px;
     display: grid; place-items: center;
   }
-  .topbar-title { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
-  .topbar-sub { font-size: 11.5px; color: var(--ink-muted); }
-  .topbar-actions { display: flex; align-items: center; gap: 8px; }
+  .topbar-title { font-weight: 700; font-size: 14.5px; display: flex; align-items: center; gap: 8px; }
+  .topbar-right { display: flex; align-items: center; gap: 8px; }
 
   .btn {
-    border: 1px solid var(--ink-border);
-    background: var(--surface);
-    color: var(--ink);
-    font: inherit;
-    font-size: 12px;
-    font-weight: 600;
-    padding: 6px 11px;
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    transition: all 140ms ease;
+    border: 1px solid var(--ink-border); background: var(--surface); color: var(--ink);
+    font: inherit; font-size: 12px; font-weight: 600; padding: 5px 11px;
+    border-radius: var(--radius-sm); cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px; transition: all 130ms ease;
   }
   .btn:hover { border-color: var(--brand); color: var(--brand); }
   .btn-primary { background: var(--brand); border-color: var(--brand); color: #fff; }
@@ -105,7 +88,7 @@
 
   .badge {
     display: inline-flex; align-items: center; gap: 4px;
-    padding: 2px 8px; border-radius: 999px;
+    padding: 2px 7px; border-radius: 999px;
     font-size: 10.5px; font-weight: 600; white-space: nowrap;
   }
   .badge-brand  { background: var(--brand-light); color: var(--brand); }
@@ -115,216 +98,195 @@
   .badge-red    { background: var(--red-bg); color: var(--red); }
   .badge-gray   { background: var(--gray-bg); color: var(--gray); }
 
-  /* Main 2-Pane Split Layout */
-  .shell {
-    flex: 1;
-    display: grid;
-    grid-template-columns: 300px minmax(0, 1fr);
-    min-height: 0;
-  }
-  @media (max-width: 860px) {
+  /* 2-Pane Split */
+  .shell { flex: 1; display: grid; grid-template-columns: 268px minmax(0, 1fr); min-height: 0; }
+  @media (max-width: 800px) {
     .shell { grid-template-columns: 1fr; }
-    .rail { border-right: 0; border-bottom: 1px solid var(--ink-border); max-height: 240px; }
+    .rail { border-right: 0; border-bottom: 1px solid var(--ink-border); max-height: 220px; }
   }
 
   /* Left Runs Rail */
   .rail {
-    background: var(--surface-2);
-    border-right: 1px solid var(--ink-border);
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
+    background: var(--surface-2); border-right: 1px solid var(--ink-border);
+    display: flex; flex-direction: column; overflow: hidden;
   }
   .rail-head {
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--ink-border);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    padding: 10px 12px; border-bottom: 1px solid var(--ink-border);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
   }
-  .rail-lbl {
-    font-size: 11px; font-weight: 700; text-transform: uppercase;
-    letter-spacing: .07em; color: var(--ink-muted);
+  .rail-title-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-muted); }
+  .seg-mini { display: inline-flex; background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: 6px; padding: 2px; gap: 2px; }
+  .seg-mini button {
+    border: 0; background: transparent; color: var(--ink-muted); font: inherit;
+    font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 4px; cursor: pointer;
   }
-  .rail-list { overflow-y: auto; padding: 8px; display: grid; gap: 6px; align-content: start; }
-  .run-item {
-    border: 1px solid var(--ink-border);
-    background: var(--surface);
-    border-radius: var(--radius);
-    padding: 10px 12px;
-    cursor: pointer;
-    text-align: left;
-    color: inherit;
-    font: inherit;
-    display: grid;
-    gap: 5px;
-    transition: border-color 140ms ease, background 140ms ease;
+  .seg-mini button.active { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+  .rail-list { overflow-y: auto; padding: 8px; display: grid; gap: 5px; align-content: start; }
+  .run-card {
+    border: 1px solid transparent; background: var(--surface); border-radius: 8px;
+    padding: 9px 10px; cursor: pointer; text-align: left; color: inherit; font: inherit;
+    display: grid; gap: 4px; transition: border-color 130ms ease, background 130ms ease;
+    border-color: var(--ink-border);
   }
-  .run-item:hover { border-color: var(--brand); }
-  .run-item.active {
-    border-color: var(--brand);
-    background: var(--brand-light);
+  .run-card:hover { border-color: rgba(76,154,255,0.5); }
+  .run-card.active {
+    border-color: var(--brand); background: var(--brand-light);
     box-shadow: inset 3px 0 0 var(--brand);
   }
-  .run-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .run-id { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--brand); }
-  .run-title {
-    font-size: 12.5px; font-weight: 600; color: var(--ink);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .run-meta { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--ink-muted); gap: 6px; }
-  .run-branch { font-family: var(--mono); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rc-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .rc-id { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--brand); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .dot-amber { background: var(--amber); }
+  .dot-brand { background: var(--brand); }
+  .dot-green { background: var(--green); }
+  .rc-title { font-size: 12px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rc-foot { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--ink-muted); }
 
-  /* Right Commits Workspace */
-  .main {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    overflow-y: auto;
-    padding: 20px 26px 36px;
-    gap: 16px;
-  }
+  /* Right Workspace */
+  .main { display: flex; flex-direction: column; min-width: 0; overflow-y: auto; padding: 16px 22px 32px; gap: 14px; }
+
+  /* Balanced 2-Line Run Header */
   .run-header {
-    background: var(--surface);
-    border: 1px solid var(--ink-border);
-    border-radius: var(--radius-lg);
-    padding: 16px 18px;
-    display: grid;
-    gap: 12px;
+    background: var(--surface); border: 1px solid var(--ink-border);
+    border-radius: var(--radius); padding: 13px 16px; display: grid; gap: 10px;
   }
-  .rh-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  .rh-title { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .rh-branch-row {
-    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-    font-size: 12px; color: var(--ink-muted);
+  .rh-row1 { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .rh-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+  .rh-id { font-family: var(--mono); font-size: 14px; font-weight: 800; color: var(--brand); }
+  .rh-title { font-size: 14.5px; font-weight: 700; color: var(--ink); }
+  .rh-actions { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+
+  .rh-row2 {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding-top: 9px; border-top: 1px solid var(--ink-border);
   }
+  .rh-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--ink-muted); }
   .branch-pill {
-    font-family: var(--mono); font-size: 11.5px; font-weight: 600;
-    padding: 2px 9px; border-radius: 6px;
-    background: var(--ink-bg); border: 1px solid var(--ink-border); color: var(--ink-2);
+    font-family: var(--mono); font-size: 11.5px; font-weight: 600; color: var(--ink-2);
+    background: var(--ink-bg); border: 1px solid var(--ink-border);
+    padding: 2px 8px; border-radius: 5px; cursor: pointer;
   }
-  .rh-stats {
-    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
-    padding-top: 10px; border-top: 1px solid var(--ink-border);
-    font-size: 12px; color: var(--ink-muted);
-  }
-  .stat-val { font-weight: 700; color: var(--ink); font-family: var(--mono); }
+  .branch-pill:hover { border-color: var(--brand); color: var(--brand); }
   .stat-add { color: var(--green); font-weight: 700; font-family: var(--mono); }
   .stat-del { color: var(--red); font-weight: 700; font-family: var(--mono); }
 
-  /* Filter Toolbar */
-  .toolbar {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 10px; flex-wrap: wrap;
-  }
-  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
-  .chip {
-    border: 1px solid var(--ink-border); background: var(--surface);
-    color: var(--ink-muted); font: inherit; font-size: 11.5px; font-weight: 600;
-    padding: 4px 10px; border-radius: 999px; cursor: pointer;
-  }
-  .chip.active { background: var(--brand-light); border-color: var(--brand); color: var(--brand); }
-  .search {
+  /* Tabs + Compact Search */
+  .view-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .tabs {
+    display: inline-flex; gap: 3px; padding: 3px; border-radius: 8px;
     background: var(--surface); border: 1px solid var(--ink-border);
-    color: var(--ink); font: inherit; font-size: 12.5px;
-    padding: 5px 11px; border-radius: var(--radius-sm); min-width: 240px;
+  }
+  .tab {
+    border: 0; background: transparent; color: var(--ink-muted); font: inherit;
+    font-size: 12px; font-weight: 600; padding: 4px 11px; border-radius: 5px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .tab.active { background: var(--brand-light); color: var(--brand); }
+  .tab-cnt { font-family: var(--mono); font-size: 10.5px; opacity: 0.85; }
+  .search {
+    background: var(--surface); border: 1px solid var(--ink-border); color: var(--ink);
+    font: inherit; font-size: 12px; padding: 5px 10px; border-radius: var(--radius-sm); width: 220px;
   }
   .search:focus { outline: none; border-color: var(--brand); }
 
-  /* Compact Expandable Commit Rows */
-  .commit-list { display: grid; gap: 8px; }
-  .commit-row {
-    background: var(--surface);
-    border: 1px solid var(--ink-border);
-    border-radius: var(--radius);
-    overflow: hidden;
-    transition: border-color 140ms ease;
+  /* Commit Timeline */
+  .timeline { position: relative; display: grid; gap: 6px; }
+  .timeline::before {
+    content: ""; position: absolute; left: 15px; top: 18px; bottom: 18px;
+    width: 2px; background: var(--ink-border); pointer-events: none;
   }
-  .commit-row:hover { border-color: rgba(76,154,255,0.45); }
-  .commit-row.open { border-color: var(--brand); }
-  .commit-summary {
+  .commit-card {
+    position: relative; padding-left: 34px;
+  }
+  .tl-node {
+    position: absolute; left: 10px; top: 14px; width: 12px; height: 12px;
+    border-radius: 50%; background: var(--surface); border: 2px solid var(--brand);
+    z-index: 1;
+  }
+  .commit-card.stage-tester .tl-node { border-color: var(--green); }
+  .commit-card.stage-human .tl-node { border-color: var(--ink-muted); }
+
+  .commit-box {
+    background: var(--surface); border: 1px solid var(--ink-border);
+    border-radius: 8px; overflow: hidden; transition: border-color 130ms ease;
+  }
+  .commit-box:hover { border-color: rgba(76,154,255,0.45); }
+  .commit-card.open .commit-box { border-color: var(--brand); }
+
+  .commit-row {
     display: grid;
-    grid-template-columns: 76px minmax(0, 1fr) auto auto auto 22px;
-    align-items: center;
-    gap: 10px;
-    padding: 10px 14px;
-    cursor: pointer;
+    grid-template-columns: 72px minmax(0, 1fr) auto auto auto 54px 18px;
+    align-items: center; gap: 9px;
+    padding: 9px 12px; cursor: pointer;
   }
   @media (max-width: 720px) {
-    .commit-summary { grid-template-columns: 70px minmax(0, 1fr) auto 20px; }
-    .c-stage, .c-time { display: none; }
+    .commit-row { grid-template-columns: 68px minmax(0, 1fr) auto 18px; }
+    .c-stage, .c-fcount, .c-time { display: none; }
   }
   .sha-btn {
     font-family: var(--mono); font-size: 11.5px; font-weight: 700;
     background: var(--ink-bg); border: 1px solid var(--ink-border);
-    color: var(--brand); padding: 2px 7px; border-radius: 5px;
-    cursor: pointer; text-align: center;
+    color: var(--brand); padding: 1px 6px; border-radius: 5px; cursor: pointer; text-align: center;
   }
   .sha-btn:hover { border-color: var(--brand); }
-  .c-msg {
-    font-size: 13px; font-weight: 600; color: var(--ink);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .c-time { font-size: 11.5px; color: var(--ink-muted); white-space: nowrap; }
-  .c-diffstat { font-family: var(--mono); font-size: 11.5px; white-space: nowrap; display: flex; gap: 6px; }
-  .chev { color: var(--ink-muted); font-size: 11px; transition: transform 140ms ease; text-align: center; }
-  .commit-row.open .chev { transform: rotate(90deg); color: var(--brand); }
+  .c-msg { font-size: 12.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c-fcount { font-size: 11px; color: var(--ink-muted); white-space: nowrap; }
+  .c-stat { font-family: var(--mono); font-size: 11.5px; display: flex; gap: 5px; white-space: nowrap; }
+  .c-time { font-size: 11px; color: var(--ink-muted); text-align: right; white-space: nowrap; }
+  .chev { font-size: 10px; color: var(--ink-muted); text-align: center; transition: transform 130ms ease; }
+  .commit-card.open .chev { transform: rotate(90deg); color: var(--brand); }
 
-  /* Expanded Commit Drawer */
   .commit-drawer {
-    display: none;
-    border-top: 1px solid var(--ink-border);
-    background: var(--surface-2);
-    padding: 12px 16px 14px;
-    gap: 12px;
+    display: none; border-top: 1px solid var(--ink-border);
+    background: var(--surface-2); padding: 9px 12px 11px; gap: 8px;
   }
-  .commit-row.open .commit-drawer { display: grid; }
-  .c-body-note { font-size: 12.5px; color: var(--ink-2); }
-  .file-list { display: grid; gap: 6px; }
+  .commit-card.open .commit-drawer { display: grid; }
+  .c-note { font-size: 12px; color: var(--ink-2); }
+
+  /* File Rows (shared between commit drawer and Files Changed tab) */
+  .file-list { display: grid; gap: 5px; }
   .file-item {
-    border: 1px solid var(--ink-border);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    overflow: hidden;
+    border: 1px solid var(--ink-border); border-radius: 6px;
+    background: var(--surface); overflow: hidden;
   }
-  .file-head {
+  .file-row {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding: 6px 10px; cursor: pointer; font-size: 12px;
   }
-  .file-head:hover { background: var(--brand-light); }
+  .file-row:hover { background: var(--brand-light); }
   .file-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .f-status {
+  .f-badge {
     font-family: var(--mono); font-size: 10px; font-weight: 800;
-    width: 18px; height: 18px; border-radius: 4px;
-    display: grid; place-items: center; flex-shrink: 0;
+    width: 17px; height: 17px; border-radius: 4px; display: grid; place-items: center; flex-shrink: 0;
   }
   .f-M { background: var(--amber-bg); color: var(--amber); }
   .f-A { background: var(--green-bg); color: var(--green); }
   .f-D { background: var(--red-bg); color: var(--red); }
   .f-path { font-family: var(--mono); font-size: 11.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .diff-pill {
+    font-size: 10.5px; font-weight: 600; color: var(--ink-muted);
+    background: var(--ink-bg); border: 1px solid var(--ink-border);
+    padding: 1px 6px; border-radius: 4px;
+  }
+  .file-item.show-diff .diff-pill { color: var(--brand); border-color: var(--brand); }
+
   .diff-box {
-    display: none;
-    border-top: 1px solid var(--ink-border);
-    background: var(--ink-bg);
-    font-family: var(--mono);
-    font-size: 11.5px;
-    line-height: 1.5;
-    overflow-x: auto;
-    padding: 8px 0;
+    display: none; border-top: 1px solid var(--ink-border);
+    background: var(--ink-bg); font-family: var(--mono); font-size: 11px;
+    line-height: 1.5; overflow-x: auto; padding: 6px 0;
   }
   .file-item.show-diff .diff-box { display: block; }
-  .diff-line { padding: 0 12px; white-space: pre; }
-  .diff-add { background: var(--diff-add-bg); color: var(--green); }
-  .diff-del { background: var(--diff-del-bg); color: var(--red); }
-  .diff-hunk { color: var(--brand); }
+  .dl { padding: 0 11px; white-space: pre; }
+  .dl-add { background: var(--diff-add-bg); color: var(--green); }
+  .dl-del { background: var(--diff-del-bg); color: var(--red); }
+  .dl-hunk { color: var(--brand); }
 
   .toast {
-    position: fixed; bottom: 20px; right: 20px;
-    background: var(--surface); border: 1px solid var(--brand);
-    color: var(--ink); padding: 8px 14px; border-radius: var(--radius);
-    font-size: 12.5px; font-weight: 600; box-shadow: var(--shadow-md);
-    opacity: 0; pointer-events: none; transition: opacity 160ms ease;
+    position: fixed; bottom: 18px; right: 18px;
+    background: var(--surface); border: 1px solid var(--brand); color: var(--ink);
+    padding: 8px 13px; border-radius: 8px; font-size: 12px; font-weight: 600;
+    opacity: 0; pointer-events: none; transition: opacity 150ms ease;
   }
   .toast.show { opacity: 1; }
 </style>
@@ -333,16 +295,13 @@
   <header class="topbar">
     <div class="topbar-left">
       <div class="brand-badge">R</div>
-      <div>
-        <div class="topbar-title">
-          Run Commits
-          <span class="badge badge-brand">Separate View Mockup</span>
-        </div>
-        <div class="topbar-sub">mycalenda.com · Accumulated git commits per ticket worktree &amp; merged runs</div>
+      <div class="topbar-title">
+        Run Commits
+        <span class="badge badge-gray">main@4352aad</span>
       </div>
     </div>
-    <div class="topbar-actions">
-      <button type="button" class="btn" id="theme-btn">Toggle Light / Dark</button>
+    <div class="topbar-right">
+      <button type="button" class="btn" id="theme-btn">Light / Dark</button>
       <button type="button" class="btn" onclick="toast('Returns to Kanban Board')">← Back to Board</button>
     </div>
   </header>
@@ -350,26 +309,25 @@
   <div class="shell">
     <aside class="rail">
       <div class="rail-head">
-        <span class="rail-lbl">Ticket Runs</span>
-        <span class="badge badge-gray" id="run-count">4 runs</span>
+        <span class="rail-title-lbl" id="rail-lbl">Runs (4)</span>
+        <div class="seg-mini" id="rail-filter">
+          <button type="button" class="active" data-rf="all">All</button>
+          <button type="button" data-rf="unmerged">Unmerged</button>
+        </div>
       </div>
       <div class="rail-list" id="rail-list"></div>
     </aside>
 
     <main class="main">
       <section class="run-header" id="run-header"></section>
-
-      <div class="toolbar">
-        <div class="chips" id="stage-chips">
-          <button type="button" class="chip active" data-stage="all">All Stages</button>
-          <button type="button" class="chip" data-stage="builder">Builder</button>
-          <button type="button" class="chip" data-stage="tester">Tester</button>
-          <button type="button" class="chip" data-stage="human">Human</button>
+      <div class="view-bar">
+        <div class="tabs" id="view-tabs">
+          <button type="button" class="tab active" data-tab="commits">Commits <span class="tab-cnt" id="cnt-commits">0</span></button>
+          <button type="button" class="tab" data-tab="files">Files Changed <span class="tab-cnt" id="cnt-files">0</span></button>
         </div>
-        <input class="search" id="search-input" type="search" placeholder="Filter commits or file paths..." />
+        <input class="search" id="search" type="search" placeholder="Filter commits or file paths..." />
       </div>
-
-      <section class="commit-list" id="commit-list"></section>
+      <section id="content-area"></section>
     </main>
   </div>
 
@@ -382,85 +340,44 @@ const RUNS = [
     title: "Disconnecting single staff Zoom/Outlook wipes site-wide connection",
     tag: { label: "P1 Bug", cls: "badge-red" },
     branch: "roadmap/rm-24",
-    base: "main@4352aad",
-    state: "Unmerged · Ready to Merge",
-    stateCls: "badge-amber",
+    state: "Unmerged",
+    tone: "amber",
+    unmerged: true,
     commits: [
       {
-        sha: "9f2c1a4",
-        msg: "Guard Connector::disconnect() for non-zero staff_id in ConnectOps",
-        body: "Only invoke site-wide ZoomConnector/OutlookConnector disconnect when staff_id === 0; otherwise clear only the staff member's broker link.",
-        stage: "builder",
-        author: "codex · Builder",
-        time: "8m ago",
-        files: [
-          {
-            status: "M",
-            path: "plugin/mycalenda/src/Connect/ConnectOps.php",
-            add: 18,
-            del: 5,
-            diff: [
-              { t: "hunk", s: "@@ -178,9 +178,22 @@ class ConnectOps {" },
-              { t: "ctx",  s: "     if ( 0 === $staffId ) {" },
-              { t: "ctx",  s: "         $this->clearOutlookConnection();" },
-              { t: "del",  s: "     }" },
-              { t: "del",  s: "     $this->connectors[$service]->disconnect();" },
-              { t: "add",  s: "         $this->connectors[$service]->disconnect();" },
-              { t: "add",  s: "         return;" },
-              { t: "add",  s: "     }" },
-              { t: "add",  s: "     $this->staffLinks->deleteForStaff( $staffId, $service );" },
-            ]
-          }
-        ]
+        sha: "c41d802", stage: "tester", time: "2m ago",
+        msg: "Guard null staffLinks repository on fresh installs",
+        note: "Tester caught uninitialized staffLinks edge case during PHPUnit run.",
+        files: [{ s: "M", p: "plugin/mycalenda/src/Connect/ConnectOps.php", add: 4, del: 1, diff: [
+          { t: "hunk", s: "@@ -190,3 +190,6 @@ class ConnectOps {" },
+          { t: "del",  s: "     $this->staffLinks->deleteForStaff( $staffId, $service );" },
+          { t: "add",  s: "     if ( null !== $this->staffLinks ) {" },
+          { t: "add",  s: "         $this->staffLinks->deleteForStaff( $staffId, $service );" },
+          { t: "add",  s: "     }" }
+        ]}]
       },
       {
-        sha: "3b7e910",
+        sha: "3b7e910", stage: "builder", time: "5m ago",
         msg: "Add unit test verifying staff disconnect preserves site-wide Outlook & Zoom",
-        body: "Covers staff_id = 42 disconnect followed by assertion that site-wide credentials and Amelia flags remain intact.",
-        stage: "builder",
-        author: "codex · Builder",
-        time: "5m ago",
-        files: [
-          {
-            status: "A",
-            path: "plugin/mycalenda/tests/ConnectOpsStaffDisconnectTest.php",
-            add: 64,
-            del: 0,
-            diff: [
-              { t: "hunk", s: "@@ -0,0 +1,12 @@" },
-              { t: "add",  s: "+<?php" },
-              { t: "add",  s: "+final class ConnectOpsStaffDisconnectTest extends TestCase {" },
-              { t: "add",  s: "+    public function testStaffDisconnectKeepsSiteWideConnection(): void {" },
-              { t: "add",  s: "+        $ops->disconnect( 'outlook', 42 );" },
-              { t: "add",  s: "+        $this->assertTrue( $store->hasSiteWideOutlook() );" },
-              { t: "add",  s: "+    }" },
-              { t: "add",  s: "+}" },
-            ]
-          }
-        ]
+        note: "Asserts staff_id = 42 disconnect leaves site-wide credentials intact.",
+        files: [{ s: "A", p: "plugin/mycalenda/tests/ConnectOpsStaffDisconnectTest.php", add: 64, del: 0, diff: [
+          { t: "hunk", s: "@@ -0,0 +1,6 @@" },
+          { t: "add",  s: "+public function testStaffDisconnectKeepsSiteWideConnection(): void {" },
+          { t: "add",  s: "+    $ops->disconnect( 'outlook', 42 );" },
+          { t: "add",  s: "+    $this->assertTrue( $store->hasSiteWideOutlook() );" },
+          { t: "add",  s: "+}" }
+        ]}]
       },
       {
-        sha: "c41d802",
-        msg: "Verify PHPUnit suite and handle null staffLinks repository gracefully",
-        body: "Tester caught edge case when staffLinks table is uninitialized on fresh installs; added null-safe guard.",
-        stage: "tester",
-        author: "claude · Tester",
-        time: "2m ago",
-        files: [
-          {
-            status: "M",
-            path: "plugin/mycalenda/src/Connect/ConnectOps.php",
-            add: 4,
-            del: 1,
-            diff: [
-              { t: "hunk", s: "@@ -190,3 +190,6 @@ class ConnectOps {" },
-              { t: "del",  s: "     $this->staffLinks->deleteForStaff( $staffId, $service );" },
-              { t: "add",  s: "     if ( null !== $this->staffLinks ) {" },
-              { t: "add",  s: "         $this->staffLinks->deleteForStaff( $staffId, $service );" },
-              { t: "add",  s: "     }" },
-            ]
-          }
-        ]
+        sha: "9f2c1a4", stage: "builder", time: "8m ago",
+        msg: "Only invoke site-wide Connector::disconnect() when staff_id === 0",
+        note: "Scoped site-wide disconnect inside staff_id === 0 guard.",
+        files: [{ s: "M", p: "plugin/mycalenda/src/Connect/ConnectOps.php", add: 18, del: 5, diff: [
+          { t: "hunk", s: "@@ -178,6 +178,10 @@ class ConnectOps {" },
+          { t: "del",  s: "     $this->connectors[$service]->disconnect();" },
+          { t: "add",  s: "     if ( 0 === $staffId ) { $this->connectors[$service]->disconnect(); return; }" },
+          { t: "add",  s: "     $this->staffLinks->deleteForStaff( $staffId, $service );" }
+        ]}]
       }
     ]
   },
@@ -469,27 +386,17 @@ const RUNS = [
     title: "Operator directory moderation ('Hide') overridden by site owner",
     tag: { label: "P1 Bug", cls: "badge-red" },
     branch: "roadmap/rm-26",
-    base: "main@4352aad",
     state: "Running · Builder",
-    stateCls: "badge-brand",
+    tone: "brand",
+    unmerged: true,
     commits: [
       {
-        sha: "8a10f5c",
-        msg: "Add moderated_hidden column and preserve operator hide during upsert",
-        body: "Adds migration for moderated_hidden boolean on directory_listings so site pushes cannot re-list moderated sites.",
-        stage: "builder",
-        author: "codex · Builder",
-        time: "1m ago",
+        sha: "8a10f5c", stage: "builder", time: "1m ago",
+        msg: "Add moderated_hidden lock column and preserve on upsert",
+        note: "Adds migration 014 and keeps operator hide sticky across site pushes.",
         files: [
-          { status: "M", path: "control-app/src/Directory/DirectoryStore.php", add: 29, del: 6, diff: [
-            { t: "hunk", s: "@@ -95,6 +95,12 @@ class DirectoryStore {" },
-            { t: "add",  s: " // Preserve operator moderation lock across site pushes" },
-            { t: "add",  s: " $effectiveListed = $existing['moderated_hidden'] ? 0 : $payload['opted_in'];" }
-          ]},
-          { status: "A", path: "control-app/migrations/014_directory_moderation_lock.sql", add: 5, del: 0, diff: [
-            { t: "hunk", s: "@@ -0,0 +1,3 @@" },
-            { t: "add",  s: "+ALTER TABLE directory_listings ADD COLUMN moderated_hidden INTEGER NOT NULL DEFAULT 0;" }
-          ]}
+          { s: "M", p: "control-app/src/Directory/DirectoryStore.php", add: 29, del: 6, diff: [] },
+          { s: "A", p: "control-app/migrations/014_directory_moderation_lock.sql", add: 5, del: 0, diff: [] }
         ]
       }
     ]
@@ -499,248 +406,243 @@ const RUNS = [
     title: "Unauthenticated GET params in recordOAuthReturn mutate options",
     tag: { label: "P2 Security", cls: "badge-brand" },
     branch: "roadmap/rm-27",
-    base: "main@4352aad",
-    state: "Unmerged · 2 commits",
-    stateCls: "badge-amber",
+    state: "Unmerged",
+    tone: "amber",
+    unmerged: true,
     commits: [
-      {
-        sha: "e72b901",
-        msg: "Require nonce + per-user pending transient in Page::recordOAuthReturn()",
-        body: "Mirrors SquareOAuthReturn pattern; ignores unsigned GET parameters and delegates state updates to syncStatus().",
-        stage: "builder",
-        author: "codex · Builder",
-        time: "14m ago",
-        files: [
-          { status: "M", path: "plugin/mycalenda/src/Settings/Page.php", add: 24, del: 11, diff: [
-            { t: "hunk", s: "@@ -91,7 +91,14 @@ class Page {" },
-            { t: "del",  s: " if ( isset( $_GET['oauth_connected'] ) ) {" },
-            { t: "add",  s: " if ( $this->consumePendingOAuthTransient( get_current_user_id() ) ) {" }
-          ]}
-        ]
-      },
-      {
-        sha: "51d4c3e",
-        msg: "Add CSRF regression test for forged OAuth return URLs",
-        body: "Verifies plain GET parameters without pending transient do not mutate wp_options.",
-        stage: "tester",
-        author: "claude · Tester",
-        time: "11m ago",
-        files: [
-          { status: "A", path: "plugin/mycalenda/tests/OAuthReturnCsrfTest.php", add: 41, del: 0, diff: [] }
-        ]
-      }
+      { sha: "51d4c3e", stage: "tester", time: "11m ago", msg: "Add CSRF regression test for forged OAuth return URLs", note: "", files: [{ s: "A", p: "plugin/mycalenda/tests/OAuthReturnCsrfTest.php", add: 41, del: 0, diff: [] }] },
+      { sha: "e72b901", stage: "builder", time: "14m ago", msg: "Require pending user transient in Page::recordOAuthReturn()", note: "", files: [{ s: "M", p: "plugin/mycalenda/src/Settings/Page.php", add: 24, del: 11, diff: [] }] }
     ]
   },
   {
     id: "RM-10",
-    title: "Verify live sign-up, /account/ portal, Lighthouse & Stripe checkout",
+    title: "Verify live sign-up, /account/ portal & Stripe checkout",
     tag: { label: "Feature", cls: "badge-orange" },
     branch: "merged → main",
-    base: "4352aad",
-    state: "Merged to main",
-    stateCls: "badge-green",
+    state: "Merged",
+    tone: "green",
+    unmerged: false,
     commits: [
-      {
-        sha: "4352aad",
-        msg: "Merge branch 'roadmap/rm-10' — E2E checkout & Lighthouse verification",
-        body: "Merged cleanly into main with all 14 smoke checks passing.",
-        stage: "human",
-        author: "Lyle · Merged",
-        time: "2h ago",
-        files: [
-          { status: "M", path: "site/tests/e2e/checkout.spec.ts", add: 35, del: 4, diff: [] },
-          { status: "M", path: "ROADMAP.md", add: 3, del: 1, diff: [] }
-        ]
-      }
+      { sha: "4352aad", stage: "human", time: "2h ago", msg: "Merge branch 'roadmap/rm-10' — E2E checkout verification", note: "", files: [{ s: "M", p: "site/tests/e2e/checkout.spec.ts", add: 35, del: 4, diff: [] }] }
     ]
   }
 ];
 
-let activeRunId = RUNS[0].id;
-let activeStage = "all";
-let searchQ = "";
-let openCommits = new Set([RUNS[0].commits[0].sha]);
+let activeId = RUNS[0].id;
+let railFilter = "all";
+let activeTab = "commits";
+let query = "";
+const openShas = new Set();
 
 function toast(msg) {
   const el = document.getElementById("toast");
   el.textContent = msg;
   el.classList.add("show");
-  clearTimeout(window.__tt);
-  window.__tt = setTimeout(() => el.classList.remove("show"), 2000);
+  clearTimeout(window.__t);
+  window.__t = setTimeout(() => el.classList.remove("show"), 1800);
 }
 
-function totalsFor(run) {
-  let add = 0, del = 0;
-  const files = new Set();
+function aggregateFiles(run) {
+  const map = new Map();
   for (const c of run.commits) {
     for (const f of c.files) {
-      add += f.add; del += f.del; files.add(f.path);
+      const ex = map.get(f.p);
+      if (ex) {
+        ex.add += f.add; ex.del += f.del;
+        ex.commits.push(c.sha);
+        if (f.diff.length && !ex.diff.length) ex.diff = f.diff;
+      } else {
+        map.set(f.p, { s: f.s, p: f.p, add: f.add, del: f.del, commits: [c.sha], diff: f.diff });
+      }
     }
   }
-  return { add, del, fileCount: files.size, commitCount: run.commits.length };
+  return [...map.values()];
 }
 
-function renderRail() {
-  const el = document.getElementById("rail-list");
-  document.getElementById("run-count").textContent = `${RUNS.length} runs`;
-  el.innerHTML = RUNS.map((r) => {
-    const t = totalsFor(r);
-    return `
-      <button type="button" class="run-item ${r.id === activeRunId ? "active" : ""}" data-run="${r.id}">
-        <div class="run-top">
-          <span class="run-id">${r.id}</span>
-          <span class="badge ${r.stateCls}">${r.state}</span>
-        </div>
-        <div class="run-title">${r.title}</div>
-        <div class="run-meta">
-          <span class="run-branch">${r.branch}</span>
-          <span>${t.commitCount}c · <span class="stat-add">+${t.add}</span> <span class="stat-del">-${t.del}</span></span>
-        </div>
-      </button>
-    `;
-  }).join("");
-  el.querySelectorAll("[data-run]").forEach((b) => {
-    b.onclick = () => {
-      activeRunId = b.dataset.run;
-      const run = RUNS.find((x) => x.id === activeRunId);
-      openCommits = new Set(run && run.commits[0] ? [run.commits[0].sha] : []);
-      renderAll();
-    };
-  });
+function runTotals(run) {
+  const files = aggregateFiles(run);
+  return {
+    commits: run.commits.length,
+    files: files.length,
+    add: files.reduce((a, f) => a + f.add, 0),
+    del: files.reduce((a, f) => a + f.del, 0),
+  };
 }
 
-function renderHeader(run) {
-  const t = totalsFor(run);
-  const canMerge = run.state.startsWith("Unmerged");
-  document.getElementById("run-header").innerHTML = `
-    <div class="rh-top">
-      <div>
-        <div class="rh-title">
-          <span style="font-family:var(--mono);color:var(--brand);">${run.id}</span>
-          <span>${run.title}</span>
-          <span class="badge ${run.tag.cls}">${run.tag.label}</span>
+function stagePill(s) {
+  if (s === "tester") return `<span class="badge badge-green c-stage">Tester</span>`;
+  if (s === "builder") return `<span class="badge badge-brand c-stage">Builder</span>`;
+  return `<span class="badge badge-gray c-stage">Human</span>`;
+}
+
+function renderFileRow(f, shaLabel) {
+  const diffHtml = f.diff.length
+    ? f.diff.map((d) => `<div class="dl dl-${d.t}">${d.s.replace(/</g, "&lt;")}</div>`).join("")
+    : `<div class="dl" style="color:var(--ink-muted);">Loads live unified diff on click via git show ${shaLabel} -- ${f.p}</div>`;
+  return `
+    <div class="file-item">
+      <div class="file-row">
+        <div class="file-left">
+          <span class="f-badge f-${f.s}">${f.s}</span>
+          <span class="f-path" title="${f.p}">${f.p}</span>
         </div>
-        <div class="rh-branch-row" style="margin-top:6px;">
-          <span class="branch-pill">${run.branch}</span>
-          <span>base: <code>${run.base}</code></span>
-          <span class="badge ${run.stateCls}">${run.state}</span>
+        <div class="file-right">
+          <span class="c-stat"><span class="stat-add">+${f.add}</span><span class="stat-del">-${f.del}</span></span>
+          <span class="diff-pill">Diff</span>
         </div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="button" class="btn" onclick="toast('Copied branch: ${run.branch}')">Copy Branch</button>
-        ${canMerge ? `<button type="button" class="btn btn-primary" onclick="toast('Merges ${run.branch} into main via merge.lock')">Merge to Main</button>` : ""}
-      </div>
-    </div>
-    <div class="rh-stats">
-      <span>Commits: <span class="stat-val">${t.commitCount}</span></span>
-      <span>Files changed: <span class="stat-val">${t.fileCount}</span></span>
-      <span>Diff: <span class="stat-add">+${t.add}</span> / <span class="stat-del">-${t.del}</span></span>
+      <div class="diff-box">${diffHtml}</div>
     </div>
   `;
 }
 
-function stageBadge(stage) {
-  if (stage === "builder") return `<span class="badge badge-brand c-stage">Builder</span>`;
-  if (stage === "tester") return `<span class="badge badge-green c-stage">Tester</span>`;
-  return `<span class="badge badge-gray c-stage">Human</span>`;
+function render() {
+  const visibleRuns = RUNS.filter((r) => railFilter === "all" || r.unmerged);
+  const run = visibleRuns.find((r) => r.id === activeId) || visibleRuns[0] || RUNS[0];
+  activeId = run.id;
+
+  // Rail
+  document.getElementById("rail-lbl").textContent = `Runs (${visibleRuns.length})`;
+  document.getElementById("rail-list").innerHTML = visibleRuns.map((r) => {
+    const t = runTotals(r);
+    return `
+      <button type="button" class="run-card ${r.id === run.id ? "active" : ""}" data-run="${r.id}">
+        <div class="rc-top">
+          <span class="rc-id"><span class="dot dot-${r.tone}"></span>${r.id}</span>
+          <span class="badge ${r.tag.cls}">${r.tag.label}</span>
+        </div>
+        <div class="rc-title">${r.title}</div>
+        <div class="rc-foot">
+          <span>${r.state}</span>
+          <span>${t.commits}c · <span class="stat-add">+${t.add}</span> <span class="stat-del">-${t.del}</span></span>
+        </div>
+      </button>
+    `;
+  }).join("");
+  document.querySelectorAll("[data-run]").forEach((b) => {
+    b.onclick = () => { activeId = b.dataset.run; openShas.clear(); render(); };
+  });
+
+  // Balanced 2-Line Header
+  const t = runTotals(run);
+  document.getElementById("run-header").innerHTML = `
+    <div class="rh-row1">
+      <div class="rh-title-wrap">
+        <span class="rh-id">${run.id}</span>
+        <span class="rh-title">${run.title}</span>
+        <span class="badge ${run.tag.cls}">${run.tag.label}</span>
+        <span class="badge badge-${run.tone}">${run.state}</span>
+      </div>
+      <div class="rh-actions">
+        <button type="button" class="btn" onclick="toast('Opens ${run.id} ticket modal')">Open Ticket</button>
+        ${run.unmerged ? `<button type="button" class="btn btn-primary" onclick="toast('Merges ${run.branch} into main')">Merge to Main</button>` : ""}
+      </div>
+    </div>
+    <div class="rh-row2">
+      <div class="rh-meta">
+        <button type="button" class="branch-pill" onclick="toast('Copied ${run.branch}')">${run.branch}</button>
+        <span>${t.commits} commit${t.commits === 1 ? "" : "s"}</span>
+        <span>·</span>
+        <span>${t.files} file${t.files === 1 ? "" : "s"}</span>
+        <span>·</span>
+        <span><span class="stat-add">+${t.add}</span> / <span class="stat-del">-${t.del}</span></span>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("cnt-commits").textContent = t.commits;
+  document.getElementById("cnt-files").textContent = t.files;
+  renderContent(run);
 }
 
-function renderCommits(run) {
-  const q = searchQ.trim().toLowerCase();
-  const list = run.commits.filter((c) => {
-    if (activeStage !== "all" && c.stage !== activeStage) return false;
-    if (!q) return true;
-    const hay = `${c.sha} ${c.msg} ${c.body} ${c.files.map((f) => f.path).join(" ")}`.toLowerCase();
-    return hay.includes(q);
-  });
-  const el = document.getElementById("commit-list");
-  if (!list.length) {
-    el.innerHTML = `<div style="text-align:center;padding:36px;color:var(--ink-muted);border:1px dashed var(--ink-border);border-radius:var(--radius);">No commits match this filter.</div>`;
+function renderContent(run) {
+  const area = document.getElementById("content-area");
+  const q = query.trim().toLowerCase();
+
+  if (activeTab === "files") {
+    const files = aggregateFiles(run).filter((f) => !q || f.p.toLowerCase().includes(q));
+    area.innerHTML = files.length
+      ? `<div class="file-list">${files.map((f) => renderFileRow(f, f.commits[0])).join("")}</div>`
+      : `<div style="text-align:center;padding:30px;color:var(--ink-muted);">No matching files.</div>`;
+    bindFileToggles(area);
     return;
   }
-  el.innerHTML = list.map((c) => {
-    const isOpen = openCommits.has(c.sha);
-    const cAdd = c.files.reduce((a, f) => a + f.add, 0);
-    const cDel = c.files.reduce((a, f) => a + f.del, 0);
+
+  const commits = run.commits.filter((c) => !q || `${c.sha} ${c.msg} ${c.note} ${c.files.map((f) => f.p).join(" ")}`.toLowerCase().includes(q));
+  if (!commits.length) {
+    area.innerHTML = `<div style="text-align:center;padding:30px;color:var(--ink-muted);">No matching commits.</div>`;
+    return;
+  }
+  area.innerHTML = `<div class="timeline">${commits.map((c) => {
+    const isOpen = openShas.has(c.sha);
+    const add = c.files.reduce((a, f) => a + f.add, 0);
+    const del = c.files.reduce((a, f) => a + f.del, 0);
     return `
-      <div class="commit-row ${isOpen ? "open" : ""}" data-sha="${c.sha}">
-        <div class="commit-summary">
-          <button type="button" class="sha-btn" data-copy-sha="${c.sha}" title="Copy commit SHA">${c.sha}</button>
-          <div class="c-msg" title="${c.msg}">${c.msg}</div>
-          ${stageBadge(c.stage)}
-          <span class="c-time">${c.time}</span>
-          <div class="c-diffstat"><span class="stat-add">+${cAdd}</span><span class="stat-del">-${cDel}</span></div>
-          <span class="chev">▶</span>
-        </div>
-        <div class="commit-drawer">
-          <div class="c-body-note">${c.body} <span style="color:var(--ink-muted);">· ${c.author}</span></div>
-          <div class="file-list">
-            ${c.files.map((f, idx) => `
-              <div class="file-item ${idx === 0 && f.diff.length ? "show-diff" : ""}">
-                <div class="file-head">
-                  <div class="file-left">
-                    <span class="f-status f-${f.status}">${f.status}</span>
-                    <span class="f-path">${f.path}</span>
-                  </div>
-                  <div class="c-diffstat">
-                    <span class="stat-add">+${f.add}</span>
-                    <span class="stat-del">-${f.del}</span>
-                  </div>
-                </div>
-                ${f.diff.length ? `
-                  <div class="diff-box">${f.diff.map((d) => `<div class="diff-line diff-${d.t}">${d.s.replace(/</g, "&lt;")}</div>`).join("")}</div>
-                ` : `<div class="diff-box" style="padding:8px 12px;color:var(--ink-muted);">Click to load full unified diff from git show ${c.sha} -- ${f.path}</div>`}
-              </div>
-            `).join("")}
+      <div class="commit-card stage-${c.stage} ${isOpen ? "open" : ""}" data-sha="${c.sha}">
+        <span class="tl-node"></span>
+        <div class="commit-box">
+          <div class="commit-row">
+            <button type="button" class="sha-btn" data-copy="${c.sha}" title="Copy SHA">${c.sha}</button>
+            <div class="c-msg" title="${c.msg}">${c.msg}</div>
+            ${stagePill(c.stage)}
+            <span class="c-fcount">${c.files.length} file${c.files.length === 1 ? "" : "s"}</span>
+            <div class="c-stat"><span class="stat-add">+${add}</span><span class="stat-del">-${del}</span></div>
+            <span class="c-time">${c.time}</span>
+            <span class="chev">▶</span>
+          </div>
+          <div class="commit-drawer">
+            ${c.note ? `<div class="c-note">${c.note}</div>` : ""}
+            <div class="file-list">${c.files.map((f) => renderFileRow(f, c.sha)).join("")}</div>
           </div>
         </div>
       </div>
     `;
-  }).join("");
+  }).join("")}</div>`;
 
-  el.querySelectorAll("[data-copy-sha]").forEach((btn) => {
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      toast(`Copied SHA ${btn.dataset.copySha}`);
+  area.querySelectorAll("[data-copy]").forEach((b) => {
+    b.onclick = (e) => { e.stopPropagation(); toast(`Copied ${b.dataset.copy}`); };
+  });
+  area.querySelectorAll(".commit-row").forEach((r) => {
+    r.onclick = () => {
+      const sha = r.closest(".commit-card").dataset.sha;
+      if (openShas.has(sha)) openShas.delete(sha);
+      else openShas.add(sha);
+      renderContent(run);
     };
   });
-  el.querySelectorAll(".commit-summary").forEach((sum) => {
-    sum.onclick = () => {
-      const sha = sum.closest(".commit-row").dataset.sha;
-      if (openCommits.has(sha)) openCommits.delete(sha);
-      else openCommits.add(sha);
-      renderCommits(run);
-    };
-  });
-  el.querySelectorAll(".file-head").forEach((fh) => {
-    fh.onclick = () => fh.closest(".file-item").classList.toggle("show-diff");
+  bindFileToggles(area);
+}
+
+function bindFileToggles(root) {
+  root.querySelectorAll(".file-row").forEach((fr) => {
+    fr.onclick = () => fr.closest(".file-item").classList.toggle("show-diff");
   });
 }
 
-function renderAll() {
-  const run = RUNS.find((x) => x.id === activeRunId) || RUNS[0];
-  renderRail();
-  renderHeader(run);
-  renderCommits(run);
-}
-
-document.querySelectorAll("#stage-chips .chip").forEach((ch) => {
-  ch.onclick = () => {
-    activeStage = ch.dataset.stage;
-    document.querySelectorAll("#stage-chips .chip").forEach((x) => x.classList.toggle("active", x === ch));
-    renderCommits(RUNS.find((x) => x.id === activeRunId));
+document.querySelectorAll("#rail-filter button").forEach((b) => {
+  b.onclick = () => {
+    railFilter = b.dataset.rf;
+    document.querySelectorAll("#rail-filter button").forEach((x) => x.classList.toggle("active", x === b));
+    render();
   };
 });
-document.getElementById("search-input").addEventListener("input", (e) => {
-  searchQ = e.target.value;
-  renderCommits(RUNS.find((x) => x.id === activeRunId));
+document.querySelectorAll("#view-tabs .tab").forEach((t) => {
+  t.onclick = () => {
+    activeTab = t.dataset.tab;
+    document.querySelectorAll("#view-tabs .tab").forEach((x) => x.classList.toggle("active", x === t));
+    renderContent(RUNS.find((r) => r.id === activeId) || RUNS[0]);
+  };
+});
+document.getElementById("search").addEventListener("input", (e) => {
+  query = e.target.value;
+  renderContent(RUNS.find((r) => r.id === activeId) || RUNS[0]);
 });
 document.getElementById("theme-btn").onclick = () => {
-  const html = document.documentElement;
-  html.setAttribute("data-theme", html.getAttribute("data-theme") === "dark" ? "light" : "dark");
+  const h = document.documentElement;
+  h.setAttribute("data-theme", h.getAttribute("data-theme") === "dark" ? "light" : "dark");
 };
 
-renderAll();
+render();
 </script>
 </body>
 </html>

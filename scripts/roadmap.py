@@ -68,6 +68,7 @@ from roadmap_pkg.parser import (  # noqa: E402,F401
 from roadmap_pkg.commits import (  # noqa: E402,F401
     get_commit_diff,
     list_run_commits,
+    summarize_run_commits,
 )
 from roadmap_pkg.cli_models import (  # noqa: E402,F401
     SUPPORTED_CLIS,

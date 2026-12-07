@@ -445,6 +445,10 @@
   .badge-orange { background: var(--orange-bg); color: var(--orange); }
   .badge-red    { background: var(--red-bg); color: var(--red); }
   .badge-gray   { background: var(--gray-bg); color: var(--gray); }
+  .btn-pill { font-family: var(--mono); font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 999px; background: var(--amber-bg); color: var(--amber); }
+  .commit-chip { font-family: var(--mono); font-size: 10.5px; font-weight: 600; color: var(--ink-2); background: var(--ink-bg); border: 1px solid var(--ink-border); padding: 1px 6px; border-radius: 5px; text-decoration: none; display: inline-flex; align-items: center; gap: 3px; }
+  .commit-chip:hover { border-color: var(--brand); color: var(--brand); }
+  .commit-chip.unmerged { border-color: rgba(252,211,77,0.45); color: var(--amber); }
   .empty { text-align: center; padding: 18px 8px; font-size: 12px; color: var(--ink-muted); }
 
   /* Interactive Dependency Map Canvas */
@@ -807,6 +811,11 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 6h9M6.2 8.2 10.7 15.8M17.8 8.2 13.3 15.8"/></svg>
       Dependency Map
     </button>
+    <a class="btn" id="view-commits" href="/commits" style="text-decoration:none;" title="Inspect accumulated git commits and diffs per ticket run">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><line x1="3" y1="12" x2="9" y2="12"/><line x1="15" y1="12" x2="21" y2="12"/></svg>
+      <span>Commits</span>
+      <span class="btn-pill" id="commits-unmerged-pill" hidden></span>
+    </a>
     <button class="btn" id="live-btn" type="button"><span class="pulse" id="pulse"></span><span id="live-lbl">Live (3s)</span></button>
     <button class="btn" id="restart-btn" type="button" title="Restart the local Kanban board server">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
@@ -827,10 +836,6 @@
   <span class="v-sep" aria-hidden="true"></span>
   <div class="seg" id="quick-seg" role="tablist" aria-label="Ticket filters"></div>
   <div class="toolbar-right">
-    <a class="btn" id="commits-btn" href="/commits" style="text-decoration:none;" title="Inspect accumulated git commits and diffs per ticket run">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><line x1="3" y1="12" x2="9" y2="12"/><line x1="15" y1="12" x2="21" y2="12"/></svg>
-      <span>Commits</span>
-    </a>
     <button type="button" class="btn btn-audit-entry" id="audit-btn" title="Run a standalone read-only codebase audit and import findings into ROADMAP.md">
       <span id="audit-btn-lbl">Audit Repo</span>
     </button>
@@ -1631,13 +1636,24 @@ function makeCard(it) {
               : `<span class="badge badge-green">Ready</span>`;
   const tagBadges = (it.tags || []).map((t) => `<span class="badge ${tagBadgeClass(t)}">${esc(t)}</span>`).join("");
 
+  const cMap = (ROADMAP_META && ROADMAP_META.commit_summary && ROADMAP_META.commit_summary.by_id) || {};
+  const cInfo = cMap[String(it.id || "").toUpperCase()] || null;
+  const commitChip = cInfo && cInfo.count > 0
+    ? `<a class="commit-chip unmerged" href="/commits?ticket=${encodeURIComponent(it.id)}" data-commit-link="1" title="Inspect ${cInfo.count} unmerged commit(s) on ${esc(cInfo.branch || "")}">${cInfo.count}c</a>`
+    : (it.completed_sha
+      ? `<a class="commit-chip" href="/commits?ticket=${encodeURIComponent(it.id)}" data-commit-link="1" title="Inspect merged commit ${esc(it.completed_sha)}">${esc(it.completed_sha)}</a>`
+      : "");
+
   card.innerHTML = `
     <div class="card-top">
       <div style="display:flex;align-items:center;gap:4px;">
         <span class="cid">${esc(it.id)}</span>
         <button type="button" class="copy-btn" data-copy-link="${esc(it.id)}" title="Copy link to ${esc(it.id)}" aria-label="Copy link to ${esc(it.id)}">${LINK_SVG}</button>
       </div>
-      <span class="corder">#${it.order}</span>
+      <div style="display:flex;align-items:center;gap:6px;">
+        ${commitChip}
+        <span class="corder">#${it.order}</span>
+      </div>
     </div>
     <div class="ctitle">${formatInline(it.title)}</div>
     ${it.story ? `<div class="cstory">${formatInline(it.story)}</div>` : ""}
@@ -1657,6 +1673,10 @@ function makeCard(it) {
         e.stopPropagation();
       }
     };
+  }
+  const cLink = card.querySelector("[data-commit-link]");
+  if (cLink) {
+    cLink.onclick = (e) => e.stopPropagation();
   }
   return card;
 }
@@ -2128,7 +2148,9 @@ function openModal(id, preferredTab) {
   const approvalHeadBadge = isAwaitingApproval
     ? `<span class="badge badge-amber"><span class="pulse-dot amber" style="margin-right:5px;"></span>Waiting for Approval</span>`
     : "";
-  mHead.innerHTML = `<span class="corder">#${it.order}</span><button type="button" class="cid-btn" id="m-copy-id" title="Click to copy ticket ID">${esc(it.id)}</button><button type="button" class="copy-btn" id="m-copy-link" title="Copy direct link to ${esc(it.id)}">${LINK_SVG}</button><span class="badge ${stCls}">${stLbl}</span>${approvalHeadBadge}<a class="btn" href="/commits?ticket=${encodeURIComponent(it.id)}" style="padding:2px 8px;font-size:11px;text-decoration:none;margin-left:4px;" title="View accumulated commits for ${esc(it.id)}">Commits</a>`;
+  const mCommitInfo = ((ROADMAP_META && ROADMAP_META.commit_summary && ROADMAP_META.commit_summary.by_id) || {})[String(it.id || "").toUpperCase()] || null;
+  const mCommitLbl = mCommitInfo && mCommitInfo.count > 0 ? `Commits (${mCommitInfo.count})` : "Commits";
+  mHead.innerHTML = `<span class="corder">#${it.order}</span><button type="button" class="cid-btn" id="m-copy-id" title="Click to copy ticket ID">${esc(it.id)}</button><button type="button" class="copy-btn" id="m-copy-link" title="Copy direct link to ${esc(it.id)}">${LINK_SVG}</button><span class="badge ${stCls}">${stLbl}</span>${approvalHeadBadge}<a class="btn" href="/commits?ticket=${encodeURIComponent(it.id)}" style="padding:2px 8px;font-size:11px;text-decoration:none;margin-left:4px;" title="View accumulated commits for ${esc(it.id)}">${mCommitLbl}</a>`;
   mHead.querySelector("#m-copy-id").onclick = () => copyText(it.id, `Copied ID: ${it.id}`);
   mHead.querySelector("#m-copy-link").onclick = () => copyText(ticketUrl(it.id), `Copied link: ${ticketUrl(it.id)}`);
   try { history.replaceState(null, "", "#" + encodeURIComponent(it.id)); } catch (_) {}
@@ -3922,9 +3944,22 @@ async function pollBoardState(force = false) {
     if (typeof ROADMAP_META.mockup_first === "boolean") currentMockupFirst = ROADMAP_META.mockup_first;
     if (typeof ROADMAP_META.auto_push === "boolean") currentAutoPush = ROADMAP_META.auto_push;
     updateAgentsBtnLabel();
+    updateCommitsNavBadge();
     render();
   } catch (_) {}
 }
+function updateCommitsNavBadge() {
+  const pill = document.getElementById("commits-unmerged-pill");
+  if (!pill) return;
+  const n = Number((ROADMAP_META && ROADMAP_META.commit_summary && ROADMAP_META.commit_summary.unmerged_runs) || 0);
+  if (n > 0) {
+    pill.textContent = `${n} unmerged`;
+    pill.hidden = false;
+  } else {
+    pill.hidden = true;
+  }
+}
+updateCommitsNavBadge();
 setInterval(() => pollBoardState(false), 3000);
 </script>
 </body>

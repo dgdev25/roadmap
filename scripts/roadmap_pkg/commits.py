@@ -280,6 +280,42 @@ def list_run_commits(
     }
 
 
+def summarize_run_commits(repo_root: Path, items: list) -> dict:
+    """Fast per-ticket unmerged commit counts for board topbar badge and card chips."""
+    if not any((p / ".git").exists() for p in (repo_root, *repo_root.parents)):
+        return {"unmerged_runs": 0, "by_id": {}}
+    if not is_git_repo(repo_root):
+        return {"unmerged_runs": 0, "by_id": {}}
+    # List all roadmap/* branches in one fast git call
+    res = subprocess.run(
+        ["git", "-C", str(repo_root), "for-each-ref", "--format=%(refname:short)", "refs/heads/roadmap/"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    existing_branches = {ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()}
+    by_id: dict[str, dict] = {}
+    unmerged_runs = 0
+    for it in items:
+        branch = worktree_branch_for(it.id)
+        if branch in existing_branches:
+            cnt_res = subprocess.run(
+                ["git", "-C", str(repo_root), "rev-list", "--count", f"HEAD..{branch}"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            cnt = int((cnt_res.stdout or "0").strip()) if (cnt_res.stdout or "").strip().isdigit() else 0
+            if cnt > 0:
+                unmerged_runs += 1
+                by_id[it.id.upper()] = {"count": cnt, "unmerged": True, "branch": branch}
+    return {"unmerged_runs": unmerged_runs, "by_id": by_id}
+
+
 def get_commit_diff(repo_root: Path, sha: str, file_path: str | None = None, *, max_bytes: int = 60000) -> dict:
     """Return parsed unified diff lines for a validated commit SHA (and optional file path)."""
     clean_sha = (sha or "").strip()

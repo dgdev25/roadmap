@@ -1,0 +1,642 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Roadmap Board + Run Commits — Full UI Integration Mockup</title>
+<style>
+  :root {
+    --brand:        #1868DB;
+    --brand-hover:  #1458BA;
+    --brand-light:  #F1F6FD;
+    --ink:          #24323D;
+    --ink-2:        #3D4F5C;
+    --ink-muted:    #6B7C8D;
+    --ink-border:   #E0E4E8;
+    --ink-bg:       #F5F6F7;
+    --surface:      #FFFFFF;
+    --surface-2:    #F8FAFC;
+    --radius-sm:    6px;
+    --radius:       10px;
+    --radius-lg:    14px;
+    --shadow:       0 1px 3px rgba(61,79,92,.08);
+    --shadow-md:    0 12px 32px rgba(36,50,61,.18);
+    --font:         -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --mono:         ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --green: #15803D; --green-bg: #F0FDF4;
+    --amber: #B45309; --amber-bg: #FFFBEB;
+    --orange: #C2410C; --orange-bg: #FFF7ED;
+    --red:   #DC2626; --red-bg:   #FEF2F2;
+    --gray:  #64748B; --gray-bg:  #F1F5F9;
+    --diff-add-bg: rgba(21,128,61,0.10);
+    --diff-del-bg: rgba(220,38,38,0.10);
+  }
+  [data-theme="dark"] {
+    --brand:        #4C9AFF;
+    --brand-hover:  #79B8FF;
+    --brand-light:  rgba(76,154,255,0.14);
+    --ink:          #F1F5F9;
+    --ink-2:        #CBD5E1;
+    --ink-muted:    #94A3B8;
+    --ink-border:   #243242;
+    --ink-bg:       #0C131C;
+    --surface:      #131D2A;
+    --surface-2:    #0F1722;
+    --shadow:       0 1px 4px rgba(0,0,0,.35);
+    --shadow-md:    0 16px 40px rgba(0,0,0,.6);
+    --green: #86EFAC; --green-bg: rgba(21,128,61,0.22);
+    --amber: #FCD34D; --amber-bg: rgba(180,83,9,0.22);
+    --orange: #FB923C; --orange-bg: rgba(234,88,12,0.22);
+    --red:   #FCA5A5; --red-bg:   rgba(220,38,38,0.22);
+    --gray:  #CBD5E1; --gray-bg:  rgba(100,116,139,0.22);
+    --diff-add-bg: rgba(34,197,94,0.13);
+    --diff-del-bg: rgba(239,68,68,0.13);
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font);
+    background: var(--ink-bg);
+    color: var(--ink);
+    font-size: 13px;
+    line-height: 1.45;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Existing Board Topbar */
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 14px; padding: 11px 22px; flex-wrap: wrap;
+    background: var(--surface); border-bottom: 1px solid var(--ink-border);
+  }
+  .brand-row { display: flex; align-items: center; gap: 10px; }
+  .brand-badge {
+    width: 30px; height: 30px; border-radius: 7px;
+    background: var(--brand); color: #fff; font-weight: 800; font-size: 15px;
+    display: grid; place-items: center;
+  }
+  .eyebrow { font-size: 11px; color: var(--ink-muted); }
+  .eyebrow em { color: var(--brand); font-style: normal; font-weight: 700; }
+  .topbar h1 { font-size: 16px; font-weight: 800; letter-spacing: -.01em; }
+
+  .top-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .btn {
+    border: 1px solid var(--ink-border); background: var(--surface); color: var(--ink);
+    font: inherit; font-size: 12px; font-weight: 600; padding: 5px 10px;
+    border-radius: var(--radius-sm); cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; transition: all 130ms ease;
+  }
+  .btn:hover { border-color: var(--brand); color: var(--brand); }
+  .btn.active { background: var(--brand-light); border-color: var(--brand); color: var(--brand); }
+  .btn-primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .btn-primary:hover { background: var(--brand-hover); color: #fff; }
+  .btn-pill {
+    font-family: var(--mono); font-size: 10px; font-weight: 700;
+    padding: 0 5px; border-radius: 999px; background: var(--amber-bg); color: var(--amber);
+  }
+  .btn.active .btn-pill { background: var(--brand); color: #fff; }
+  .pulse { width: 7px; height: 7px; border-radius: 50%; background: #22C55E; display: inline-block; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 7px; border-radius: 999px;
+    font-size: 10.5px; font-weight: 600; white-space: nowrap;
+  }
+  .badge-brand  { background: var(--brand-light); color: var(--brand); }
+  .badge-green  { background: var(--green-bg); color: var(--green); }
+  .badge-amber  { background: var(--amber-bg); color: var(--amber); }
+  .badge-orange { background: var(--orange-bg); color: var(--orange); }
+  .badge-red    { background: var(--red-bg); color: var(--red); }
+  .badge-gray   { background: var(--gray-bg); color: var(--gray); }
+
+  /* Interactive Guide Strip */
+  .guide-strip {
+    background: rgba(76,154,255,0.08); border-bottom: 1px solid rgba(76,154,255,0.22);
+    padding: 7px 22px; font-size: 12px; color: var(--ink-2);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .guide-strip strong { color: var(--brand); }
+
+  /* Board Toolbar */
+  .toolbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 10px 22px; background: var(--surface-2); border-bottom: 1px solid var(--ink-border);
+  }
+  .toolbar-left, .toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .seg { display: inline-flex; background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: 7px; padding: 2px; gap: 2px; }
+  .seg button {
+    border: 0; background: transparent; color: var(--ink-muted); font: inherit;
+    font-size: 11.5px; font-weight: 600; padding: 3px 9px; border-radius: 5px; cursor: pointer;
+  }
+  .seg button.active { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+
+  /* Board Columns View */
+  .board-view { padding: 16px 22px 28px; display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 14px; overflow-x: auto; }
+  .col {
+    background: var(--surface-2); border: 1px solid var(--ink-border);
+    border-radius: var(--radius); padding: 10px; display: grid; gap: 9px; align-content: start;
+  }
+  .col-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px; font-size: 12px; font-weight: 700; }
+  .card {
+    background: var(--surface); border: 1px solid var(--ink-border);
+    border-radius: 8px; padding: 10px 11px; cursor: pointer; display: grid; gap: 7px;
+    transition: border-color 130ms ease, transform 130ms ease;
+  }
+  .card:hover { border-color: var(--brand); transform: translateY(-1px); }
+  .card-top { display: flex; align-items: center; justify-content: space-between; font-family: var(--mono); font-size: 11.5px; }
+  .cid { font-weight: 700; color: var(--brand); }
+  .ctitle { font-size: 12.5px; font-weight: 600; color: var(--ink); line-height: 1.38; }
+  .card-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .badges { display: flex; gap: 4px; flex-wrap: wrap; }
+  .commit-chip {
+    font-family: var(--mono); font-size: 10.5px; font-weight: 600; color: var(--ink-2);
+    background: var(--ink-bg); border: 1px solid var(--ink-border);
+    padding: 1px 6px; border-radius: 5px; cursor: pointer;
+  }
+  .commit-chip:hover { border-color: var(--brand); color: var(--brand); }
+
+  /* Commits View (Integrated seamlessly below the SAME topbar) */
+  .commits-view { flex: 1; display: none; grid-template-columns: 268px minmax(0, 1fr); min-height: 0; }
+  .commits-view.active { display: grid; }
+  .board-shell.hidden { display: none; }
+
+  .rail { background: var(--surface-2); border-right: 1px solid var(--ink-border); display: flex; flex-direction: column; overflow: hidden; }
+  .rail-head { padding: 10px 12px; border-bottom: 1px solid var(--ink-border); display: flex; align-items: center; justify-content: space-between; }
+  .rail-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-muted); }
+  .rail-list { overflow-y: auto; padding: 8px; display: grid; gap: 5px; align-content: start; }
+  .run-card {
+    border: 1px solid var(--ink-border); background: var(--surface); border-radius: 8px;
+    padding: 9px 10px; cursor: pointer; text-align: left; color: inherit; font: inherit; display: grid; gap: 4px;
+  }
+  .run-card:hover { border-color: rgba(76,154,255,0.5); }
+  .run-card.active { border-color: var(--brand); background: var(--brand-light); box-shadow: inset 3px 0 0 var(--brand); }
+  .rc-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .rc-id { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--brand); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; }
+  .dot-amber { background: var(--amber); } .dot-brand { background: var(--brand); } .dot-green { background: var(--green); }
+  .rc-title { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rc-foot { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-muted); }
+
+  .main { display: flex; flex-direction: column; min-width: 0; overflow-y: auto; padding: 16px 22px 32px; gap: 14px; }
+  .run-header { background: var(--surface); border: 1px solid var(--ink-border); border-radius: var(--radius); padding: 13px 16px; display: grid; gap: 10px; }
+  .rh-row1 { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .rh-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .rh-id { font-family: var(--mono); font-size: 14px; font-weight: 800; color: var(--brand); }
+  .rh-title { font-size: 14.5px; font-weight: 700; }
+  .rh-row2 { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 9px; border-top: 1px solid var(--ink-border); }
+  .rh-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--ink-muted); }
+  .branch-pill { font-family: var(--mono); font-size: 11.5px; font-weight: 600; color: var(--ink-2); background: var(--ink-bg); border: 1px solid var(--ink-border); padding: 2px 8px; border-radius: 5px; cursor: pointer; }
+  .stat-add { color: var(--green); font-weight: 700; font-family: var(--mono); }
+  .stat-del { color: var(--red); font-weight: 700; font-family: var(--mono); }
+
+  .view-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .tabs { display: inline-flex; gap: 3px; padding: 3px; border-radius: 8px; background: var(--surface); border: 1px solid var(--ink-border); }
+  .tab { border: 0; background: transparent; color: var(--ink-muted); font: inherit; font-size: 12px; font-weight: 600; padding: 4px 11px; border-radius: 5px; cursor: pointer; }
+  .tab.active { background: var(--brand-light); color: var(--brand); }
+  .search { background: var(--surface); border: 1px solid var(--ink-border); color: var(--ink); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: var(--radius-sm); width: 220px; }
+
+  .timeline { position: relative; display: grid; gap: 6px; }
+  .timeline::before { content: ""; position: absolute; left: 15px; top: 18px; bottom: 18px; width: 2px; background: var(--ink-border); }
+  .commit-card { position: relative; padding-left: 34px; }
+  .tl-node { position: absolute; left: 10px; top: 14px; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); border: 2px solid var(--brand); z-index: 1; }
+  .commit-card.stage-tester .tl-node { border-color: var(--green); }
+  .commit-box { background: var(--surface); border: 1px solid var(--ink-border); border-radius: 8px; overflow: hidden; }
+  .commit-card.open .commit-box { border-color: var(--brand); }
+  .commit-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto auto auto 54px 18px; align-items: center; gap: 9px; padding: 9px 12px; cursor: pointer; }
+  .sha-btn { font-family: var(--mono); font-size: 11.5px; font-weight: 700; background: var(--ink-bg); border: 1px solid var(--ink-border); color: var(--brand); padding: 1px 6px; border-radius: 5px; cursor: pointer; }
+  .c-msg { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c-fcount, .c-time { font-size: 11px; color: var(--ink-muted); white-space: nowrap; }
+  .c-stat { font-family: var(--mono); font-size: 11.5px; display: flex; gap: 5px; white-space: nowrap; }
+  .chev { font-size: 10px; color: var(--ink-muted); text-align: center; transition: transform 120ms ease; }
+  .commit-card.open .chev { transform: rotate(90deg); color: var(--brand); }
+  .commit-drawer { display: none; border-top: 1px solid var(--ink-border); background: var(--surface-2); padding: 9px 12px 11px; gap: 8px; }
+  .commit-card.open .commit-drawer { display: grid; }
+
+  .file-list { display: grid; gap: 5px; }
+  .file-item { border: 1px solid var(--ink-border); border-radius: 6px; background: var(--surface); overflow: hidden; }
+  .file-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; cursor: pointer; font-size: 12px; }
+  .file-row:hover { background: var(--brand-light); }
+  .file-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .f-badge { font-family: var(--mono); font-size: 10px; font-weight: 800; width: 17px; height: 17px; border-radius: 4px; display: grid; place-items: center; }
+  .f-M { background: var(--amber-bg); color: var(--amber); } .f-A { background: var(--green-bg); color: var(--green); }
+  .f-path { font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .diff-pill { font-size: 10.5px; font-weight: 600; color: var(--ink-muted); background: var(--ink-bg); border: 1px solid var(--ink-border); padding: 1px 6px; border-radius: 4px; }
+  .diff-box { display: none; border-top: 1px solid var(--ink-border); background: var(--ink-bg); font-family: var(--mono); font-size: 11px; line-height: 1.5; padding: 6px 0; overflow-x: auto; }
+  .file-item.show-diff .diff-box { display: block; }
+  .dl { padding: 0 11px; white-space: pre; }
+  .dl-add { background: var(--diff-add-bg); color: var(--green); } .dl-del { background: var(--diff-del-bg); color: var(--red); } .dl-hunk { color: var(--brand); }
+
+  /* Ticket Modal Preview */
+  .backdrop {
+    position: fixed; inset: 0; background: rgba(7,12,20,0.68); display: none;
+    place-items: center; z-index: 100; padding: 20px;
+  }
+  .backdrop.open { display: grid; }
+  .modal {
+    width: min(640px, 100%); background: var(--surface); border: 1px solid var(--ink-border);
+    border-radius: var(--radius-lg); box-shadow: var(--shadow-md); overflow: hidden;
+  }
+  .modal-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 16px; border-bottom: 1px solid var(--ink-border);
+  }
+  .modal-body { padding: 16px; display: grid; gap: 12px; }
+  .modal-foot { padding: 10px 16px; border-top: 1px solid var(--ink-border); display: flex; justify-content: flex-end; gap: 8px; }
+
+  .toast {
+    position: fixed; bottom: 18px; right: 18px;
+    background: var(--surface); border: 1px solid var(--brand); color: var(--ink);
+    padding: 8px 13px; border-radius: 8px; font-size: 12px; font-weight: 600;
+    opacity: 0; pointer-events: none; transition: opacity 150ms ease; z-index: 200;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand-row">
+    <div class="brand-badge">R</div>
+    <div>
+      <div class="eyebrow"><em>mycalenda.com</em> · Live Roadmap · Updated 14:58 UTC</div>
+      <h1>Development Roadmap Board</h1>
+    </div>
+  </div>
+  <div class="top-actions">
+    <button class="btn active" id="nav-board" type="button">Columns</button>
+    <button class="btn" type="button" onclick="toast('Switches to By Epic swimlanes')">By Epic</button>
+    <button class="btn" type="button" onclick="toast('Switches to Dependency Map')">Dependency Map</button>
+    <button class="btn" id="nav-commits" type="button" title="Dedicated /commits view with accumulated run commits & diffs">
+      Commits <span class="btn-pill">3 unmerged</span>
+    </button>
+    <button class="btn" type="button"><span class="pulse"></span> Live (3s)</button>
+    <button class="btn" id="theme-btn" type="button">Dark / Light</button>
+  </div>
+</header>
+
+<div class="guide-strip">
+  <div><strong>Interactive Preview:</strong> Click <strong>Commits (3 unmerged)</strong> in the top bar, click a card's <strong>3c</strong> chip, or open any ticket modal and click <strong>Commits</strong>.</div>
+  <span id="route-indicator" style="font-family:var(--mono);font-size:11.5px;color:var(--brand);">Route: /</span>
+</div>
+
+<!-- 1. Existing Kanban Board Shell -->
+<div class="board-shell" id="board-shell">
+  <section class="toolbar">
+    <div class="toolbar-left">
+      <div class="seg">
+        <button type="button" class="active">All (6)</button>
+        <button type="button">Ready (2)</button>
+        <button type="button">In Progress (3)</button>
+      </div>
+    </div>
+    <div class="toolbar-right">
+      <button type="button" class="btn" onclick="toast('Opens Audit Repo modal')">Audit Repo</button>
+      <button type="button" class="btn" onclick="toast('Opens Agents & Parallelism settings')">Agents · 4x parallel</button>
+    </div>
+  </section>
+
+  <section class="board-view">
+    <div class="col">
+      <div class="col-head"><span>To Do</span><span class="badge badge-gray">2</span></div>
+      <div class="card" onclick="openTicket('RM-25')">
+        <div class="card-top"><span class="cid">RM-25</span><span style="color:var(--ink-muted);">#1</span></div>
+        <div class="ctitle">Per-staff OAuth connections ignored during bookings</div>
+        <div class="card-foot">
+          <div class="badges"><span class="badge badge-green">Ready</span><span class="badge badge-red">P1 Bug</span></div>
+        </div>
+      </div>
+      <div class="card" onclick="openTicket('RM-28')">
+        <div class="card-top"><span class="cid">RM-28</span><span style="color:var(--ink-muted);">#2</span></div>
+        <div class="ctitle">Booking embed resize accepts unverified postMessage</div>
+        <div class="card-foot">
+          <div class="badges"><span class="badge badge-green">Ready</span><span class="badge badge-brand">P2 Security</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="col-head"><span>In Progress</span><span class="badge badge-brand">3</span></div>
+      <div class="card" onclick="openTicket('RM-24')">
+        <div class="card-top"><span class="cid">RM-24</span><button type="button" class="commit-chip" onclick="event.stopPropagation();goCommits('RM-24')" title="Inspect 3 unmerged commits">3c · +86 -6</button></div>
+        <div class="ctitle">Disconnecting single staff Zoom/Outlook wipes site-wide connection</div>
+        <div class="card-foot">
+          <div class="badges"><span class="badge badge-amber">Unmerged</span><span class="badge badge-red">P1 Bug</span></div>
+        </div>
+      </div>
+      <div class="card" onclick="openTicket('RM-26')">
+        <div class="card-top"><span class="cid">RM-26</span><button type="button" class="commit-chip" onclick="event.stopPropagation();goCommits('RM-26')" title="Inspect 1 commit">1c · +34 -6</button></div>
+        <div class="ctitle">Operator directory moderation ('Hide') overridden by owner</div>
+        <div class="card-foot">
+          <div class="badges"><span class="badge badge-green">Stage 2/3 · Builder</span><span class="badge badge-red">P1 Bug</span></div>
+        </div>
+      </div>
+      <div class="card" onclick="openTicket('RM-27')">
+        <div class="card-top"><span class="cid">RM-27</span><button type="button" class="commit-chip" onclick="event.stopPropagation();goCommits('RM-27')" title="Inspect 2 unmerged commits">2c · +65 -11</button></div>
+        <div class="ctitle">Unauthenticated GET params in recordOAuthReturn mutate options</div>
+        <div class="card-foot">
+          <div class="badges"><span class="badge badge-amber">Unmerged</span><span class="badge badge-brand">P2 Security</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="col-head"><span>Blocked</span><span class="badge badge-red">0</span></div>
+      <div style="text-align:center;padding:24px 8px;color:var(--ink-muted);font-size:12px;">No blocked tickets</div>
+    </div>
+
+    <div class="col">
+      <div class="col-head"><span>Done</span><span class="badge badge-green">1</span></div>
+      <div class="card" onclick="openTicket('RM-10')">
+        <div class="card-top"><span class="cid">RM-10</span><button type="button" class="commit-chip" onclick="event.stopPropagation();goCommits('RM-10')" title="Inspect merged commit">4352aad</button></div>
+        <div class="ctitle">Verify live sign-up, /account/ portal &amp; Stripe checkout</div>
+        <div class="card-foot">
+          <div class="badges"><span class="badge badge-green">Done</span><span class="badge badge-orange">Feature</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- 2. Dedicated Commits View (Peer Topbar Tab -> /commits) -->
+<div class="commits-view" id="commits-view">
+  <aside class="rail">
+    <div class="rail-head">
+      <span class="rail-lbl" id="rail-lbl">Runs (4)</span>
+      <div class="seg" id="rail-filter">
+        <button type="button" class="active" data-rf="all">All</button>
+        <button type="button" data-rf="unmerged">Unmerged</button>
+      </div>
+    </div>
+    <div class="rail-list" id="rail-list"></div>
+  </aside>
+  <main class="main">
+    <section class="run-header" id="run-header"></section>
+    <div class="view-bar">
+      <div class="tabs" id="view-tabs">
+        <button type="button" class="tab active" data-tab="commits">Commits <span id="cnt-commits">0</span></button>
+        <button type="button" class="tab" data-tab="files">Files Changed <span id="cnt-files">0</span></button>
+      </div>
+      <input class="search" id="c-search" type="search" placeholder="Filter commits or file paths..." />
+    </div>
+    <section id="content-area"></section>
+  </main>
+</div>
+
+<!-- 3. Ticket Modal (shows how Ticket Modal links straight to Commits) -->
+<div class="backdrop" id="modal-backdrop">
+  <div class="modal">
+    <div class="modal-head" id="modal-head"></div>
+    <div class="modal-body" id="modal-body"></div>
+    <div class="modal-foot">
+      <button type="button" class="btn" onclick="closeModal()">Close</button>
+      <button type="button" class="btn btn-primary" id="modal-go-commits">Inspect Commits →</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const RUNS = [
+  {
+    id: "RM-24", title: "Disconnecting single staff Zoom/Outlook wipes site-wide connection",
+    tag: { label: "P1 Bug", cls: "badge-red" }, branch: "roadmap/rm-24", state: "Unmerged", tone: "amber", unmerged: true,
+    commits: [
+      { sha: "c41d802", stage: "tester", time: "2m ago", msg: "Guard null staffLinks repository on fresh installs",
+        files: [{ s: "M", p: "plugin/mycalenda/src/Connect/ConnectOps.php", add: 4, del: 1, diff: [
+          { t: "hunk", s: "@@ -190,3 +190,6 @@ class ConnectOps {" },
+          { t: "del", s: "     $this->staffLinks->deleteForStaff( $staffId, $service );" },
+          { t: "add", s: "     if ( null !== $this->staffLinks ) { $this->staffLinks->deleteForStaff( $staffId, $service ); }" }
+        ]}]},
+      { sha: "3b7e910", stage: "builder", time: "5m ago", msg: "Add unit test verifying staff disconnect preserves site-wide Outlook & Zoom",
+        files: [{ s: "A", p: "plugin/mycalenda/tests/ConnectOpsStaffDisconnectTest.php", add: 64, del: 0, diff: [] }]},
+      { sha: "9f2c1a4", stage: "builder", time: "8m ago", msg: "Only invoke site-wide Connector::disconnect() when staff_id === 0",
+        files: [{ s: "M", p: "plugin/mycalenda/src/Connect/ConnectOps.php", add: 18, del: 5, diff: [] }]}
+    ]
+  },
+  {
+    id: "RM-26", title: "Operator directory moderation ('Hide') overridden by owner",
+    tag: { label: "P1 Bug", cls: "badge-red" }, branch: "roadmap/rm-26", state: "Running · Builder", tone: "brand", unmerged: true,
+    commits: [
+      { sha: "8a10f5c", stage: "builder", time: "1m ago", msg: "Add moderated_hidden lock column and preserve on upsert",
+        files: [
+          { s: "M", p: "control-app/src/Directory/DirectoryStore.php", add: 29, del: 6, diff: [] },
+          { s: "A", p: "control-app/migrations/014_directory_moderation_lock.sql", add: 5, del: 0, diff: [] }
+        ]}
+    ]
+  },
+  {
+    id: "RM-27", title: "Unauthenticated GET params in recordOAuthReturn mutate options",
+    tag: { label: "P2 Security", cls: "badge-brand" }, branch: "roadmap/rm-27", state: "Unmerged", tone: "amber", unmerged: true,
+    commits: [
+      { sha: "51d4c3e", stage: "tester", time: "11m ago", msg: "Add CSRF regression test for forged OAuth return URLs",
+        files: [{ s: "A", p: "plugin/mycalenda/tests/OAuthReturnCsrfTest.php", add: 41, del: 0, diff: [] }]},
+      { sha: "e72b901", stage: "builder", time: "14m ago", msg: "Require pending user transient in Page::recordOAuthReturn()",
+        files: [{ s: "M", p: "plugin/mycalenda/src/Settings/Page.php", add: 24, del: 11, diff: [] }]}
+    ]
+  },
+  {
+    id: "RM-10", title: "Verify live sign-up, /account/ portal & Stripe checkout",
+    tag: { label: "Feature", cls: "badge-orange" }, branch: "merged → main", state: "Merged", tone: "green", unmerged: false,
+    commits: [
+      { sha: "4352aad", stage: "human", time: "2h ago", msg: "Merge branch 'roadmap/rm-10' — E2E checkout verification",
+        files: [{ s: "M", p: "site/tests/e2e/checkout.spec.ts", add: 35, del: 4, diff: [] }]}
+    ]
+  }
+];
+
+let activeRunId = "RM-24";
+let railFilter = "all";
+let activeTab = "commits";
+let cQuery = "";
+const openShas = new Set();
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(window.__t);
+  window.__t = setTimeout(() => el.classList.remove("show"), 1800);
+}
+
+function goBoard() {
+  document.getElementById("board-shell").classList.remove("hidden");
+  document.getElementById("commits-view").classList.remove("active");
+  document.getElementById("nav-board").classList.add("active");
+  document.getElementById("nav-commits").classList.remove("active");
+  document.getElementById("route-indicator").textContent = "Route: /";
+}
+
+function goCommits(tid) {
+  closeModal();
+  if (tid && RUNS.some((r) => r.id === tid)) activeRunId = tid;
+  document.getElementById("board-shell").classList.add("hidden");
+  document.getElementById("commits-view").classList.add("active");
+  document.getElementById("nav-board").classList.remove("active");
+  document.getElementById("nav-commits").classList.add("active");
+  document.getElementById("route-indicator").textContent = `Route: /commits?ticket=${activeRunId}`;
+  renderCommitsView();
+}
+
+function openTicket(tid) {
+  const run = RUNS.find((r) => r.id === tid);
+  const cCount = run ? run.commits.length : 0;
+  document.getElementById("modal-head").innerHTML = `
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <span class="cid" style="font-size:14px;">${tid}</span>
+      ${run ? `<span class="badge ${run.tag.cls}">${run.tag.label}</span><span class="badge badge-${run.tone}">${run.state}</span>` : `<span class="badge badge-green">Ready</span>`}
+      ${cCount ? `<button type="button" class="btn" style="padding:2px 8px;font-size:11px;" onclick="goCommits('${tid}')">Commits (${cCount})</button>` : ""}
+    </div>
+    <button type="button" class="btn" onclick="closeModal()">✕</button>
+  `;
+  document.getElementById("modal-body").innerHTML = `
+    <div style="font-size:15px;font-weight:700;">${run ? run.title : "Per-staff OAuth connections / embed resize ticket"}</div>
+    <div style="font-size:12.5px;color:var(--ink-muted);">Standard Ticket Modal (Overview · Live Console · Comments). Click <strong>Commits (${cCount})</strong> in the header or footer to jump directly to this ticket's accumulated commits &amp; diffs.</div>
+  `;
+  const goBtn = document.getElementById("modal-go-commits");
+  goBtn.style.display = cCount ? "inline-flex" : "none";
+  goBtn.onclick = () => goCommits(tid);
+  document.getElementById("modal-backdrop").classList.add("open");
+}
+
+function closeModal() {
+  document.getElementById("modal-backdrop").classList.remove("open");
+}
+
+function aggregateFiles(run) {
+  const map = new Map();
+  for (const c of run.commits) {
+    for (const f of c.files) {
+      const ex = map.get(f.p);
+      if (ex) { ex.add += f.add; ex.del += f.del; }
+      else map.set(f.p, { s: f.s, p: f.p, add: f.add, del: f.del, diff: f.diff });
+    }
+  }
+  return [...map.values()];
+}
+
+function renderFileRow(f) {
+  const diffHtml = f.diff.length
+    ? f.diff.map((d) => `<div class="dl dl-${d.t}">${d.s.replace(/</g, "&lt;")}</div>`).join("")
+    : `<div class="dl" style="color:var(--ink-muted);">Loads live unified diff on click from git show</div>`;
+  return `
+    <div class="file-item">
+      <div class="file-row">
+        <div class="file-left"><span class="f-badge f-${f.s}">${f.s}</span><span class="f-path">${f.p}</span></div>
+        <div style="display:flex;align-items:center;gap:8px;"><span class="c-stat"><span class="stat-add">+${f.add}</span><span class="stat-del">-${f.del}</span></span><span class="diff-pill">Diff</span></div>
+      </div>
+      <div class="diff-box">${diffHtml}</div>
+    </div>
+  `;
+}
+
+function renderCommitsView() {
+  const visible = RUNS.filter((r) => railFilter === "all" || r.unmerged);
+  const run = visible.find((r) => r.id === activeRunId) || visible[0] || RUNS[0];
+  activeRunId = run.id;
+
+  document.getElementById("rail-lbl").textContent = `Runs (${visible.length})`;
+  document.getElementById("rail-list").innerHTML = visible.map((r) => {
+    const files = aggregateFiles(r);
+    const add = files.reduce((a, f) => a + f.add, 0);
+    const del = files.reduce((a, f) => a + f.del, 0);
+    return `
+      <button type="button" class="run-card ${r.id === run.id ? "active" : ""}" data-run="${r.id}">
+        <div class="rc-top"><span class="rc-id"><span class="dot dot-${r.tone}"></span>${r.id}</span><span class="badge ${r.tag.cls}">${r.tag.label}</span></div>
+        <div class="rc-title">${r.title}</div>
+        <div class="rc-foot"><span>${r.state}</span><span>${r.commits.length}c · <span class="stat-add">+${add}</span> <span class="stat-del">-${del}</span></span></div>
+      </button>
+    `;
+  }).join("");
+  document.querySelectorAll("[data-run]").forEach((b) => {
+    b.onclick = () => { activeRunId = b.dataset.run; openShas.clear(); document.getElementById("route-indicator").textContent = `Route: /commits?ticket=${activeRunId}`; renderCommitsView(); };
+  });
+
+  const files = aggregateFiles(run);
+  const add = files.reduce((a, f) => a + f.add, 0);
+  const del = files.reduce((a, f) => a + f.del, 0);
+  document.getElementById("run-header").innerHTML = `
+    <div class="rh-row1">
+      <div class="rh-title-wrap">
+        <span class="rh-id">${run.id}</span>
+        <span class="rh-title">${run.title}</span>
+        <span class="badge ${run.tag.cls}">${run.tag.label}</span>
+        <span class="badge badge-${run.tone}">${run.state}</span>
+      </div>
+      <div style="display:flex;gap:7px;">
+        <button type="button" class="btn" onclick="goBoard();openTicket('${run.id}')">Open Ticket</button>
+        ${run.unmerged ? `<button type="button" class="btn btn-primary" onclick="toast('Merges ${run.branch} into main')">Merge to Main</button>` : ""}
+      </div>
+    </div>
+    <div class="rh-row2">
+      <div class="rh-meta">
+        <button type="button" class="branch-pill" onclick="toast('Copied ${run.branch}')">${run.branch}</button>
+        <span>${run.commits.length} commits</span><span>·</span><span>${files.length} files</span><span>·</span>
+        <span><span class="stat-add">+${add}</span> / <span class="stat-del">-${del}</span></span>
+      </div>
+    </div>
+  `;
+  document.getElementById("cnt-commits").textContent = run.commits.length;
+  document.getElementById("cnt-files").textContent = files.length;
+
+  const area = document.getElementById("content-area");
+  const q = cQuery.trim().toLowerCase();
+  if (activeTab === "files") {
+    const fl = files.filter((f) => !q || f.p.toLowerCase().includes(q));
+    area.innerHTML = `<div class="file-list">${fl.map(renderFileRow).join("")}</div>`;
+  } else {
+    const cl = run.commits.filter((c) => !q || `${c.sha} ${c.msg} ${c.files.map((f) => f.p).join(" ")}`.toLowerCase().includes(q));
+    area.innerHTML = `<div class="timeline">${cl.map((c) => {
+      const isOpen = openShas.has(c.sha);
+      const ca = c.files.reduce((a, f) => a + f.add, 0);
+      const cd = c.files.reduce((a, f) => a + f.del, 0);
+      return `
+        <div class="commit-card stage-${c.stage} ${isOpen ? "open" : ""}" data-sha="${c.sha}">
+          <span class="tl-node"></span>
+          <div class="commit-box">
+            <div class="commit-row">
+              <button type="button" class="sha-btn" data-copy="${c.sha}">${c.sha}</button>
+              <div class="c-msg">${c.msg}</div>
+              <span class="badge ${c.stage === "tester" ? "badge-green" : "badge-brand"}">${c.stage}</span>
+              <span class="c-fcount">${c.files.length} file${c.files.length === 1 ? "" : "s"}</span>
+              <div class="c-stat"><span class="stat-add">+${ca}</span><span class="stat-del">-${cd}</span></div>
+              <span class="c-time">${c.time}</span>
+              <span class="chev">▶</span>
+            </div>
+            <div class="commit-drawer"><div class="file-list">${c.files.map(renderFileRow).join("")}</div></div>
+          </div>
+        </div>
+      `;
+    }).join("")}</div>`;
+    area.querySelectorAll("[data-copy]").forEach((b) => { b.onclick = (e) => { e.stopPropagation(); toast(`Copied ${b.dataset.copy}`); }; });
+    area.querySelectorAll(".commit-row").forEach((r) => {
+      r.onclick = () => {
+        const s = r.closest(".commit-card").dataset.sha;
+        if (openShas.has(s)) openShas.delete(s); else openShas.add(s);
+        renderCommitsView();
+      };
+    });
+  }
+  area.querySelectorAll(".file-row").forEach((fr) => {
+    fr.onclick = () => fr.closest(".file-item").classList.toggle("show-diff");
+  });
+}
+
+document.getElementById("nav-board").onclick = goBoard;
+document.getElementById("nav-commits").onclick = () => goCommits();
+document.getElementById("modal-backdrop").onclick = (e) => { if (e.target.id === "modal-backdrop") closeModal(); };
+document.querySelectorAll("#rail-filter button").forEach((b) => {
+  b.onclick = () => { railFilter = b.dataset.rf; document.querySelectorAll("#rail-filter button").forEach((x) => x.classList.toggle("active", x === b)); renderCommitsView(); };
+});
+document.querySelectorAll("#view-tabs .tab").forEach((t) => {
+  t.onclick = () => { activeTab = t.dataset.tab; document.querySelectorAll("#view-tabs .tab").forEach((x) => x.classList.toggle("active", x === t)); renderCommitsView(); };
+});
+document.getElementById("c-search").addEventListener("input", (e) => { cQuery = e.target.value; renderCommitsView(); });
+document.getElementById("theme-btn").onclick = () => {
+  const h = document.documentElement;
+  h.setAttribute("data-theme", h.getAttribute("data-theme") === "dark" ? "light" : "dark");
+};
+</script>
+</body>
+</html>

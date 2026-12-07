@@ -1229,6 +1229,16 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIn("tok123", html_out)
         self.assertNotIn("__PROJECT_NAME__", html_out)
         self.assertNotIn("__META_JSON__", html_out)
+        for needle in ("rail-filter", "Files Changed", "timeline", "top-unmerged-pill"):
+            self.assertIn(needle, html_out)
+
+        summary = roadmap.summarize_run_commits(repo, items)
+        self.assertEqual(summary["unmerged_runs"], 1)
+        self.assertEqual(summary["by_id"]["CM-01"]["count"], 2)
+
+        board_tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        for needle in ("view-commits", "commits-unmerged-pill", "commit-chip", "updateCommitsNavBadge"):
+            self.assertIn(needle, board_tpl)
 
 
 if __name__ == "__main__":

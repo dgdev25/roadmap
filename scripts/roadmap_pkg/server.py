@@ -40,7 +40,7 @@ from .cli_models import (
     effective_models,
     effective_roles,
 )
-from .commits import get_commit_diff, list_run_commits
+from .commits import get_commit_diff, list_run_commits, summarize_run_commits
 from .git_ops import (
     ensure_roadmap_gitignored,
     git_short_head,
@@ -167,6 +167,7 @@ def build_board_state(
         "server_url": srv_url,
         "api_token": api_token,
         "dep_analysis": analyze_dependencies(items),
+        "commit_summary": summarize_run_commits(roadmap_path.resolve().parent, items),
     }
     fp_payload = json.dumps(
         {
@@ -177,6 +178,7 @@ def build_board_state(
             "active_run": meta["active_run"],
             "roles": meta["roles"],
             "installed_clis": meta["installed_clis"],
+            "commit_summary": meta["commit_summary"],
         },
         sort_keys=True,
         ensure_ascii=True,
