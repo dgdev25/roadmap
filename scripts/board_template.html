@@ -837,13 +837,18 @@
         </div>
       </div>
       <div>
-        <div class="section-lbl">Sequential Ticket Pipeline</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+          <div class="section-lbl" style="margin:0;">Sequential Ticket Pipeline</div>
+          <button type="button" class="preset-btn" id="ag-refresh-models" title="Re-query installed CLIs for the latest available models">↻ Refresh Models</button>
+        </div>
         <div class="pipeline-grid">
           <div class="stage-card" id="ag-card-planner">
             <div class="stage-top"><span class="badge badge-brand">Stage 1 · Planner</span><span style="font-size:11px;color:var(--ink-muted);">Optional</span></div>
             <div class="stage-title">Design &amp; Plan</div>
             <div class="stage-desc">Reads ticket criteria &amp; codebase, writes <code>.roadmap/runs/&lt;ID&gt;-plan.md</code>.</div>
             <select class="stage-sel" id="ag-sel-planner" aria-label="Planner CLI"></select>
+            <select class="stage-sel" id="ag-model-planner" aria-label="Planner Model"></select>
+            <input class="stage-sel" id="ag-model-planner-custom" type="text" placeholder="Custom model ID..." style="display:none;" aria-label="Custom Planner Model" />
           </div>
           <div class="pipe-arrow" aria-hidden="true">→</div>
           <div class="stage-card" id="ag-card-builder">
@@ -851,6 +856,8 @@
             <div class="stage-title">Implement Code</div>
             <div class="stage-desc">Follows the plan (if present), implements the ticket, and passes build &amp; lint.</div>
             <select class="stage-sel" id="ag-sel-builder" aria-label="Builder CLI"></select>
+            <select class="stage-sel" id="ag-model-builder" aria-label="Builder Model"></select>
+            <input class="stage-sel" id="ag-model-builder-custom" type="text" placeholder="Custom model ID..." style="display:none;" aria-label="Custom Builder Model" />
           </div>
           <div class="pipe-arrow" aria-hidden="true">→</div>
           <div class="stage-card" id="ag-card-tester">
@@ -858,6 +865,8 @@
             <div class="stage-title">Verify &amp; Finish</div>
             <div class="stage-desc">Runs full tests, audits diff against criteria, commits, and calls <code>roadmap.py finish</code>.</div>
             <select class="stage-sel" id="ag-sel-tester" aria-label="Tester CLI"></select>
+            <select class="stage-sel" id="ag-model-tester" aria-label="Tester Model"></select>
+            <input class="stage-sel" id="ag-model-tester-custom" type="text" placeholder="Custom model ID..." style="display:none;" aria-label="Custom Tester Model" />
           </div>
         </div>
       </div>
@@ -2629,10 +2638,84 @@ document.getElementById("modal-backdrop").onclick = (e) => { if (e.target.id ===
 let agentsOpen = false;
 const INSTALLED_CLIS = (ROADMAP_META && ROADMAP_META.installed_clis) || [];
 let currentRoles = Object.assign({ planner: "none", builder: INSTALLED_CLIS[0] || "none", tester: "none" }, (ROADMAP_META && ROADMAP_META.roles) || {});
+let currentModels = Object.assign({ planner: "", builder: "", tester: "" }, (ROADMAP_META && ROADMAP_META.models) || {});
+let discoveredModels = {};
+let modelsLoaded = false;
 let currentWorktrees = (ROADMAP_META && typeof ROADMAP_META.worktrees === "boolean") ? ROADMAP_META.worktrees : true;
 let draftWorktrees = currentWorktrees;
 let currentPlanApproval = (ROADMAP_META && typeof ROADMAP_META.plan_approval === "boolean") ? ROADMAP_META.plan_approval : false;
 let draftPlanApproval = currentPlanApproval;
+
+function populateModelSelect(role, cli, selectedVal) {
+  const sel = document.getElementById(`ag-model-${role}`);
+  const customInp = document.getElementById(`ag-model-${role}-custom`);
+  if (!sel || !customInp) return;
+  if (!cli || cli === "none") {
+    sel.innerHTML = `<option value="">Model: skipped</option>`;
+    sel.disabled = true;
+    customInp.style.display = "none";
+    customInp.value = "";
+    return;
+  }
+  sel.disabled = false;
+  const list = Array.isArray(discoveredModels[cli]) ? discoveredModels[cli] : [];
+  const opts = [`<option value="">Model: CLI Default</option>`];
+  for (const m of list) {
+    const id = typeof m === "string" ? m : m.id;
+    const lbl = typeof m === "string" ? m : (m.label || m.id);
+    opts.push(`<option value="${esc(id)}">${esc(lbl)}</option>`);
+  }
+  opts.push(`<option value="__custom__">Custom model ID…</option>`);
+  sel.innerHTML = opts.join("");
+  const want = String(selectedVal || "").trim();
+  if (!want) {
+    sel.value = "";
+    customInp.style.display = "none";
+    customInp.value = "";
+  } else if (list.some((m) => (typeof m === "string" ? m : m.id) === want)) {
+    sel.value = want;
+    customInp.style.display = "none";
+    customInp.value = "";
+  } else {
+    sel.value = "__custom__";
+    customInp.style.display = "block";
+    customInp.value = want;
+  }
+}
+
+function selectedModelFor(role) {
+  const sel = document.getElementById(`ag-model-${role}`);
+  const customInp = document.getElementById(`ag-model-${role}-custom`);
+  if (!sel || sel.disabled) return "";
+  if (sel.value === "__custom__") return (customInp && customInp.value || "").trim();
+  return sel.value || "";
+}
+
+async function fetchDiscoveredModels(force = false) {
+  if (location.protocol !== "http:" && location.protocol !== "https:") return;
+  const btn = document.getElementById("ag-refresh-models");
+  if (btn) { btn.disabled = true; btn.textContent = "↻ Loading…"; }
+  try {
+    const res = await fetch(`/api/models${force ? "?refresh=1" : ""}`, { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.models && typeof data.models === "object") {
+      discoveredModels = data.models;
+      modelsLoaded = true;
+      for (const role of ["planner", "builder", "tester"]) {
+        const cli = document.getElementById(`ag-sel-${role}`).value;
+        const cur = selectedModelFor(role) || (currentRoles[role] === cli ? currentModels[role] : "");
+        populateModelSelect(role, cli, cur);
+      }
+      renderAgentsPreview();
+      if (force) showToast("Refreshed available models from installed CLIs.");
+    }
+  } catch (_) {
+    if (force) showToast("Could not refresh models from local board server.");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "↻ Refresh Models"; }
+  }
+}
 
 function updateAgentsBtnLabel() {
   const chain = [];
@@ -2656,16 +2739,24 @@ function renderAgentsPreview() {
   const p = document.getElementById("ag-sel-planner").value;
   const b = document.getElementById("ag-sel-builder").value;
   const t = document.getElementById("ag-sel-tester").value;
+  const pm = selectedModelFor("planner");
+  const bm = selectedModelFor("builder");
+  const tm = selectedModelFor("tester");
   document.getElementById("ag-card-planner").classList.toggle("skipped", p === "none");
   document.getElementById("ag-card-tester").classList.toggle("skipped", t === "none");
   const stages = [];
-  if (p !== "none") stages.push({ role: "Planner", cli: p });
-  if (b !== "none") stages.push({ role: "Builder", cli: b });
-  if (t !== "none") stages.push({ role: "Tester", cli: t });
+  if (p !== "none") stages.push({ role: "Planner", cli: p, model: pm });
+  if (b !== "none") stages.push({ role: "Builder", cli: b, model: bm });
+  if (t !== "none") stages.push({ role: "Tester", cli: t, model: tm });
   document.getElementById("ag-preview-pills").innerHTML = stages.length
-    ? stages.map((s, idx) => `<span class="sp ${idx === 0 ? "live" : ""}">${idx + 1}/${stages.length} ${s.role}: ${esc(s.cli)}</span>`).join("") + (draftWorktrees ? `<span class="sp">worktree: isolated</span>` : `<span class="sp">worktree: main checkout</span>`) + (draftPlanApproval && p !== "none" ? `<span class="sp">plan gate: human approval</span>` : "")
+    ? stages.map((s, idx) => `<span class="sp ${idx === 0 ? "live" : ""}">${idx + 1}/${stages.length} ${s.role}: ${esc(s.cli)}${s.model ? ` · ${esc(s.model)}` : ""}</span>`).join("") + (draftWorktrees ? `<span class="sp">worktree: isolated</span>` : `<span class="sp">worktree: main checkout</span>`) + (draftPlanApproval && p !== "none" ? `<span class="sp">plan gate: human approval</span>` : "")
     : `<span class="sp">No coding CLI detected on PATH</span>`;
-  document.getElementById("ag-cmd-preview").textContent = `roadmap.py agents --planner ${p} --builder ${b} --tester ${t} --worktrees ${draftWorktrees ? "on" : "off"} --plan-approval ${draftPlanApproval ? "on" : "off"}`;
+  const mFlags = [
+    pm ? `--planner-model ${pm}` : "",
+    bm ? `--builder-model ${bm}` : "",
+    tm ? `--tester-model ${tm}` : "",
+  ].filter(Boolean).join(" ");
+  document.getElementById("ag-cmd-preview").textContent = `roadmap.py agents --planner ${p} --builder ${b} --tester ${t}${mFlags ? " " + mFlags : ""} --worktrees ${draftWorktrees ? "on" : "off"} --plan-approval ${draftPlanApproval ? "on" : "off"}`;
 }
 
 function syncWorktreesSwitch() {
@@ -2712,6 +2803,10 @@ function openAgentsModal() {
         document.getElementById("ag-sel-builder").value = c;
         document.getElementById("ag-sel-tester").value = "none";
       }
+      for (const role of ["planner", "builder", "tester"]) {
+        const cli = document.getElementById(`ag-sel-${role}`).value;
+        populateModelSelect(role, cli, "");
+      }
       renderAgentsPreview();
     };
   });
@@ -2719,11 +2814,16 @@ function openAgentsModal() {
   populateAgentSelect(document.getElementById("ag-sel-planner"), true, currentRoles.planner);
   populateAgentSelect(document.getElementById("ag-sel-builder"), false, currentRoles.builder);
   populateAgentSelect(document.getElementById("ag-sel-tester"), true, currentRoles.tester);
+  for (const role of ["planner", "builder", "tester"]) {
+    const cli = document.getElementById(`ag-sel-${role}`).value;
+    populateModelSelect(role, cli, currentModels[role] || "");
+  }
   draftWorktrees = currentWorktrees;
   syncWorktreesSwitch();
   draftPlanApproval = currentPlanApproval;
   syncPlanApprovalSwitch();
   renderAgentsPreview();
+  if (!modelsLoaded) fetchDiscoveredModels(false);
   lastAgentsTrigger = document.activeElement;
   document.getElementById("agents-backdrop").classList.add("open");
   document.getElementById("ag-close").focus();
@@ -2752,19 +2852,37 @@ document.getElementById("ag-plan-approval-btn").onclick = () => {
   syncPlanApprovalSwitch();
   renderAgentsPreview();
 };
-["ag-sel-planner", "ag-sel-builder", "ag-sel-tester"].forEach((id) => {
-  document.getElementById(id).addEventListener("change", renderAgentsPreview);
+document.getElementById("ag-refresh-models").onclick = () => fetchDiscoveredModels(true);
+["planner", "builder", "tester"].forEach((role) => {
+  document.getElementById(`ag-sel-${role}`).addEventListener("change", () => {
+    const cli = document.getElementById(`ag-sel-${role}`).value;
+    populateModelSelect(role, cli, "");
+    renderAgentsPreview();
+  });
+  document.getElementById(`ag-model-${role}`).addEventListener("change", () => {
+    const sel = document.getElementById(`ag-model-${role}`);
+    const customInp = document.getElementById(`ag-model-${role}-custom`);
+    customInp.style.display = sel.value === "__custom__" ? "block" : "none";
+    if (sel.value === "__custom__") customInp.focus();
+    renderAgentsPreview();
+  });
+  document.getElementById(`ag-model-${role}-custom`).addEventListener("input", renderAgentsPreview);
 });
 document.getElementById("ag-save").onclick = () => {
   const nextPayload = {
     planner: document.getElementById("ag-sel-planner").value,
     builder: document.getElementById("ag-sel-builder").value,
     tester: document.getElementById("ag-sel-tester").value,
+    models: {
+      planner: selectedModelFor("planner"),
+      builder: selectedModelFor("builder"),
+      tester: selectedModelFor("tester"),
+    },
     worktrees: draftWorktrees,
     plan_approval: draftPlanApproval,
   };
   if (location.protocol !== "http:" && location.protocol !== "https:") {
-    showToast(`Static view: run "roadmap.py agents --planner ${nextPayload.planner} --builder ${nextPayload.builder} --tester ${nextPayload.tester} --worktrees ${draftWorktrees ? "on" : "off"} --plan-approval ${draftPlanApproval ? "on" : "off"}" to save.`);
+    showToast(`Static view: run "${document.getElementById("ag-cmd-preview").textContent}" to save.`);
     return;
   }
   fetch("/api/agents", {
@@ -2775,11 +2893,13 @@ document.getElementById("ag-save").onclick = () => {
     .then((r) => r.json())
     .then((d) => {
       if (d && d.roles) currentRoles = d.roles;
+      if (d && d.models) currentModels = Object.assign({ planner: "", builder: "", tester: "" }, d.models);
       if (d && typeof d.worktrees === "boolean") currentWorktrees = d.worktrees;
       if (d && typeof d.plan_approval === "boolean") currentPlanApproval = d.plan_approval;
       updateAgentsBtnLabel();
       closeAgentsModal();
-      showToast(`Saved: Planner=${currentRoles.planner}, Builder=${currentRoles.builder}, Tester=${currentRoles.tester}, Worktrees=${currentWorktrees ? "ON" : "OFF"}, PlanApproval=${currentPlanApproval ? "ON" : "OFF"}`);
+      const fmtRole = (r) => currentModels[r] ? `${currentRoles[r]} (${currentModels[r]})` : currentRoles[r];
+      showToast(`Saved: Planner=${fmtRole("planner")}, Builder=${fmtRole("builder")}, Tester=${fmtRole("tester")}`);
     })
     .catch(() => showToast("Could not save agent roles to local board server."));
 };
@@ -2847,6 +2967,7 @@ async function pollBoardState(force = false) {
     autoStart = Boolean(ROADMAP_META.auto_start);
     document.getElementById("auto-start-btn").setAttribute("aria-checked", String(autoStart));
     if (ROADMAP_META.roles) currentRoles = Object.assign({}, ROADMAP_META.roles);
+    if (ROADMAP_META.models) currentModels = Object.assign({ planner: "", builder: "", tester: "" }, ROADMAP_META.models);
     if (typeof ROADMAP_META.worktrees === "boolean") currentWorktrees = ROADMAP_META.worktrees;
     if (typeof ROADMAP_META.plan_approval === "boolean") currentPlanApproval = ROADMAP_META.plan_approval;
     updateAgentsBtnLabel();

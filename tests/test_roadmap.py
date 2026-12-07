@@ -951,6 +951,40 @@ class PlanApprovalGateTests(unittest.TestCase):
                 pass
             t.join(timeout=3)
 
+    def test_dynamic_model_discovery_and_per_stage_model_flags(self) -> None:
+        self.assertEqual(roadmap._sanitize_model_id("opus"), "opus")
+        self.assertEqual(roadmap._sanitize_model_id("gemini-4-neon-high"), "gemini-4-neon-high")
+        self.assertEqual(roadmap._sanitize_model_id("--malicious"), "")
+        self.assertEqual(roadmap._sanitize_model_id("default"), "")
+
+        with mock.patch.object(roadmap.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"):
+            _, claude_cmd = roadmap.command_for_cli("claude", "hi", model="opus")
+            self.assertIn("--model", claude_cmd)
+            self.assertIn("opus", claude_cmd)
+            _, codex_cmd = roadmap.command_for_cli("codex", "hi", model="gpt-6.2-sol")
+            self.assertIn("-m", codex_cmd)
+            self.assertIn("gpt-6.2-sol", codex_cmd)
+            _, agy_cmd = roadmap.command_for_cli("agy", "hi", model="gemini-4-neon-high")
+            self.assertIn("--model", agy_cmd)
+            self.assertIn("gemini-4-neon-high", agy_cmd)
+            _, grok_cmd = roadmap.command_for_cli("grok", "hi", model="grok-4.6")
+            self.assertIn("-m", grok_cmd)
+            self.assertIn("grok-4.6", grok_cmd)
+
+        claude_models = roadmap.discover_models_for_cli("claude", force_refresh=True)
+        self.assertTrue(any(m["id"] == "opus" for m in claude_models))
+
+        saved = roadmap.save_config(
+            self.rm,
+            {"models": {"planner": "opus", "builder": "gpt-6.2-sol", "tester": "gemini-4-neon-medium"}},
+        )
+        eff = roadmap.effective_models(saved)
+        self.assertEqual(eff, {"planner": "opus", "builder": "gpt-6.2-sol", "tester": "gemini-4-neon-medium"})
+
+        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        for needle in ("ag-model-planner", "ag-model-builder", "ag-model-tester", "ag-refresh-models", "/api/models"):
+            self.assertIn(needle, tpl)
+
 
 if __name__ == "__main__":
     unittest.main()

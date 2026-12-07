@@ -1189,7 +1189,176 @@ def effective_roles(cfg: dict, installed: list[str] | None = None) -> dict[str, 
     return out
 
 
-def command_for_cli(cli: str, prompt: str) -> tuple[str, list[str]] | None:
+_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$")
+_MODEL_CACHE_LOCK = threading.Lock()
+_MODEL_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
+_MODEL_CACHE_TTL_SEC = 900.0
+
+
+def _sanitize_model_id(raw: object) -> str:
+    val = str(raw or "").strip()
+    if not val or val.lower() in ("default", "none", "auto"):
+        return ""
+    return val if _MODEL_ID_RE.fullmatch(val) else ""
+
+
+def effective_models(cfg: dict) -> dict[str, str]:
+    saved = cfg.get("models") if isinstance(cfg.get("models"), dict) else {}
+    return {
+        role: _sanitize_model_id(saved.get(role, ""))
+        for role in ("planner", "builder", "tester")
+    }
+
+
+def _discover_agy_models() -> list[dict[str, str]]:
+    exe = shutil.which("agy")
+    if not exe:
+        return []
+    try:
+        res = subprocess.run([exe, "models"], capture_output=True, text=True, timeout=8, check=False)
+    except Exception:
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for line in (res.stdout or "").splitlines():
+        raw = line.strip()
+        if not raw or raw.lower().startswith("fetching"):
+            continue
+        parts = [p.strip() for p in line.split("\t") if p.strip()]
+        mid = _sanitize_model_id(parts[0] if parts else "")
+        if not mid or mid in seen:
+            continue
+        label = parts[1] if len(parts) > 1 else mid
+        seen.add(mid)
+        out.append({"id": mid, "label": label})
+    return out
+
+
+def _discover_grok_models() -> list[dict[str, str]]:
+    exe = shutil.which("grok")
+    if not exe:
+        return []
+    try:
+        res = subprocess.run([exe, "models"], capture_output=True, text=True, timeout=8, check=False)
+    except Exception:
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for line in (res.stdout or "").splitlines():
+        m = re.match(r"^\s*[*-]\s+([A-Za-z0-9][A-Za-z0-9._:/@-]+)(.*)$", line)
+        if not m:
+            continue
+        mid = _sanitize_model_id(m.group(1))
+        if not mid or mid in seen:
+            continue
+        extra = m.group(2).strip()
+        seen.add(mid)
+        out.append({"id": mid, "label": f"{mid} {extra}".strip() if extra else mid})
+    return out
+
+
+def _discover_codex_models() -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for p in (Path.home() / ".codex" / "models_cache.json", Path.home() / ".codex" / "models.json"):
+        if not p.exists() or p.is_symlink():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            continue
+        entries = data.get("models", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            if str(entry.get("visibility", "list")).lower() == "hide":
+                continue
+            mid = _sanitize_model_id(entry.get("slug") or entry.get("id") or "")
+            if not mid or mid in seen:
+                continue
+            label = str(entry.get("display_name") or entry.get("name") or mid).strip() or mid
+            seen.add(mid)
+            out.append({"id": mid, "label": label})
+        if out:
+            break
+    return out
+
+
+def _discover_claude_models() -> list[dict[str, str]]:
+    out: list[dict[str, str]] = [
+        {"id": "opus", "label": "Opus (latest alias)"},
+        {"id": "sonnet", "label": "Sonnet (latest alias)"},
+        {"id": "haiku", "label": "Haiku (latest alias)"},
+        {"id": "opusplan", "label": "OpusPlan (Opus plan + Sonnet build)"},
+    ]
+    seen = {m["id"] for m in out}
+    settings_path = Path.home() / ".claude" / "settings.json"
+    if settings_path.exists() and not settings_path.is_symlink():
+        try:
+            sdata = json.loads(settings_path.read_text(encoding="utf-8", errors="replace"))
+            sm = _sanitize_model_id(sdata.get("model", "")) if isinstance(sdata, dict) else ""
+            if sm and sm not in seen:
+                seen.add(sm)
+                out.append({"id": sm, "label": f"{sm} (configured)"})
+        except Exception:
+            pass
+    api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if api_key:
+        try:
+            req = urllib.request.Request(
+                "https://api.anthropic.com/v1/models",
+                headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+                for entry in payload.get("data", []) if isinstance(payload, dict) else []:
+                    if not isinstance(entry, dict):
+                        continue
+                    mid = _sanitize_model_id(entry.get("id", ""))
+                    if not mid or mid in seen:
+                        continue
+                    label = str(entry.get("display_name") or mid).strip() or mid
+                    seen.add(mid)
+                    out.append({"id": mid, "label": label})
+        except Exception:
+            pass
+    return out
+
+
+def discover_models_for_cli(cli: str, *, force_refresh: bool = False) -> list[dict[str, str]]:
+    name = cli.strip().lower()
+    if name not in SUPPORTED_CLIS:
+        return []
+    now = time.time()
+    with _MODEL_CACHE_LOCK:
+        cached = _MODEL_CACHE.get(name)
+        if cached and not force_refresh and (now - cached[0]) < _MODEL_CACHE_TTL_SEC:
+            return list(cached[1])
+    if name == "agy":
+        found = _discover_agy_models()
+    elif name == "grok":
+        found = _discover_grok_models()
+    elif name == "codex":
+        found = _discover_codex_models()
+    elif name == "claude":
+        found = _discover_claude_models()
+    else:
+        found = []
+    with _MODEL_CACHE_LOCK:
+        _MODEL_CACHE[name] = (now, list(found))
+    return found
+
+
+def discover_all_models(installed_clis: list[str] | None = None, *, force_refresh: bool = False) -> dict:
+    clis = installed_clis if installed_clis is not None else detect_installed_clis()
+    models_by_cli = {c: discover_models_for_cli(c, force_refresh=force_refresh) for c in clis}
+    return {
+        "models": models_by_cli,
+        "fetched_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+def command_for_cli(cli: str, prompt: str, model: str | None = None) -> tuple[str, list[str]] | None:
     custom = os.environ.get("ROADMAP_AGENT_CMD", "").strip()
     if custom:
         import shlex
@@ -1200,14 +1369,30 @@ def command_for_cli(cli: str, prompt: str) -> tuple[str, list[str]] | None:
     exe = shutil.which(name)
     if not exe:
         return None
+    m = _sanitize_model_id(model)
     if name == "claude":
-        return "claude", [exe, "-p", prompt, "--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose"]
+        cmd = [exe, "-p", prompt]
+        if m:
+            cmd.extend(["--model", m])
+        cmd.extend(["--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose"])
+        return "claude", cmd
     if name == "codex":
-        return "codex", [exe, "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", prompt]
+        cmd = [exe, "exec"]
+        if m:
+            cmd.extend(["-m", m])
+        cmd.extend(["--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", prompt])
+        return "codex", cmd
     if name == "agy":
-        return "agy", [exe, "-p", prompt, "--dangerously-skip-permissions", "--output-format", "stream-json"]
+        cmd = [exe, "-p", prompt]
+        if m:
+            cmd.extend(["--model", m])
+        cmd.extend(["--dangerously-skip-permissions", "--output-format", "stream-json"])
+        return "agy", cmd
     if name == "grok":
-        return "grok", [exe, "-p", prompt]
+        cmd = [exe, "-p", prompt]
+        if m:
+            cmd.extend(["-m", m])
+        return "grok", cmd
     return None
 
 
@@ -1586,6 +1771,7 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
         return 2
     cfg = load_config(roadmap_path)
     roles = effective_roles(cfg)
+    stage_models = effective_models(cfg)
     stages: list[tuple[str, str]] = []
     if roles["planner"] != "none" and not (skip_planner and (roles["builder"] != "none" or roles["tester"] != "none")):
         stages.append(("planner", roles["planner"]))
@@ -1659,7 +1845,12 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
                     lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: Planner ({cli_name}) reused existing plan ===\n".encode("utf-8"))
                     lf.flush()
                     continue
-                resolved = command_for_cli(cli_name, prompts[stage_name])
+                stage_model = stage_models.get(stage_name, "")
+                resolved = (
+                    command_for_cli(cli_name, prompts[stage_name], model=stage_model)
+                    if stage_model
+                    else command_for_cli(cli_name, prompts[stage_name])
+                )
                 if not resolved:
                     lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({cli_name}) unavailable ===\n".encode("utf-8"))
                     lf.flush()
@@ -1668,7 +1859,8 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
                 actual_cli, cmd = resolved
                 write_active(stage_name, actual_cli, idx)
                 record_run_status(roadmap_path, item.id, "running", stage=stage_name)
-                lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({actual_cli}) ===\n".encode("utf-8"))
+                model_tag = f" · {stage_model}" if stage_model else ""
+                lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({actual_cli}{model_tag}) ===\n".encode("utf-8"))
                 lf.flush()
                 env = os.environ.copy()
                 env["PYTHONUNBUFFERED"] = "1"
@@ -2063,6 +2255,7 @@ def build_board_state(
         "active_runs": active_runs,
         "installed_clis": installed,
         "roles": roles,
+        "models": effective_models(cfg),
         "server_url": srv_url,
         "api_token": api_token,
         "dep_analysis": analyze_dependencies(items),
@@ -2173,6 +2366,9 @@ def main() -> int:
     p_agents.add_argument("--planner", default=None, help="CLI for Planner stage (claude|codex|agy|none)")
     p_agents.add_argument("--builder", default=None, help="CLI for Builder stage (claude|codex|agy)")
     p_agents.add_argument("--tester", default=None, help="CLI for Tester stage (claude|codex|agy|none)")
+    p_agents.add_argument("--planner-model", dest="planner_model", default=None, help="Model ID for Planner stage (or 'default')")
+    p_agents.add_argument("--builder-model", dest="builder_model", default=None, help="Model ID for Builder stage (or 'default')")
+    p_agents.add_argument("--tester-model", dest="tester_model", default=None, help="Model ID for Tester stage (or 'default')")
     p_agents.add_argument("--worktrees", choices=["on", "off"], default=None, help="Isolate each ticket in its own git worktree (default: on)")
     p_agents.add_argument("--plan-approval", dest="plan_approval", choices=["on", "off"], default=None, help="Require human approval of the Planner output before Builder starts (default: off)")
     p_agents.add_argument("--timeout", type=int, default=None, help="Per-stage timeout in seconds (0 disables, default: 1800)")
@@ -2268,6 +2464,15 @@ def main() -> int:
                 changed = True
         if changed:
             save_config(roadmap_path, {"roles": roles})
+        models_cfg = effective_models(cfg)
+        models_changed = False
+        for role in ("planner", "builder", "tester"):
+            mval = getattr(args, f"{role}_model", None)
+            if mval is not None:
+                models_cfg[role] = _sanitize_model_id(mval)
+                models_changed = True
+        if models_changed:
+            save_config(roadmap_path, {"models": models_cfg})
         if getattr(args, "worktrees", None) is not None:
             save_config(roadmap_path, {"worktrees": args.worktrees == "on"})
         if getattr(args, "plan_approval", None) is not None:
@@ -2441,6 +2646,10 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 enriched, meta, _ = build_board_state(items, repo_root.name, roadmap_path, api_token=None)
                 meta.pop("api_token", None)
                 self._send_json(200, {"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")})
+            elif path == "/api/models":
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                force = qs.get("refresh", ["0"])[0] in ("1", "true", "yes")
+                self._send_json(200, discover_all_models(detect_installed_clis(), force_refresh=force))
             elif path.startswith("/api/ticket/") and path.endswith("/comments"):
                 tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/comments")].strip("/"))).name
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", tid):
@@ -2622,7 +2831,12 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     val = str(incoming.get(role, "")).strip().lower()
                     if val in allowed_clis_for_role(role, installed):
                         roles[role] = val
-                updates: dict[str, object] = {"roles": roles}
+                models_cfg = effective_models(cfg)
+                if isinstance(incoming.get("models"), dict):
+                    for role in ("planner", "builder", "tester"):
+                        if role in incoming["models"]:
+                            models_cfg[role] = _sanitize_model_id(incoming["models"].get(role, ""))
+                updates: dict[str, object] = {"roles": roles, "models": models_cfg}
                 if "worktrees" in incoming:
                     updates["worktrees"] = bool(incoming.get("worktrees"))
                 if "plan_approval" in incoming:
@@ -2631,6 +2845,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 regenerate()
                 self._send_json(200, {
                     "roles": roles,
+                    "models": effective_models(saved),
                     "worktrees": bool(saved.get("worktrees", True)),
                     "plan_approval": bool(saved.get("plan_approval", False)),
                     "installed_clis": installed,
