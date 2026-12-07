@@ -2454,14 +2454,18 @@ def import_audit_findings_to_roadmap(roadmap_path: Path, finding_nums: list[int]
     if not selected:
         return []
     items = parse_roadmap(roadmap_path)
-    # Detect existing ID prefix (default RM) and highest numeric suffix
-    prefix = "RM"
-    max_num = 0
+    # Detect the repo's dominant ID prefix (default RM) and highest numeric suffix for that prefix
+    prefix_counts: dict[str, int] = {}
+    prefix_max: dict[str, int] = {}
     for it in items:
         m = re.match(r"^([A-Za-z]+)-(\d+)$", it.id)
         if m:
-            prefix = m.group(1)
-            max_num = max(max_num, int(m.group(2)))
+            p_key = m.group(1)
+            num_val = int(m.group(2))
+            prefix_counts[p_key] = prefix_counts.get(p_key, 0) + 1
+            prefix_max[p_key] = max(prefix_max.get(p_key, 0), num_val)
+    prefix = max(prefix_counts, key=lambda k: (prefix_counts[k], k == "RM")) if prefix_counts else "RM"
+    max_num = prefix_max.get(prefix, 0)
     pad = 2 if max_num < 100 else 3
     new_ids: list[str] = []
     block_lines: list[str] = [f"\n### [Epic] Codebase Audit Remediation ({latest['file']})"]
