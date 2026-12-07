@@ -1313,6 +1313,28 @@ def _has_human_approval(roadmap_path: Path, item_id: str) -> bool:
         return False
 
 
+def _extract_tail_question(tail_lines: list[str]) -> str:
+    """Detect an explicit 'Question: ...' or human-approval question in the last lines of stage output."""
+    cleaned = [ln.strip() for ln in tail_lines[-30:] if ln and ln.strip()]
+    for line in reversed(cleaned):
+        m = re.match(r"^(?:\*\*|__)?Question(?:\*\*|__)?\s*:\s*(.+)$", line, re.IGNORECASE)
+        if m:
+            q = re.sub(r"[*_`]+", "", m.group(1)).strip()
+            if q:
+                return q
+    approval_cue = re.compile(
+        r"\b(approv\w*|confirm\w*|proceed|cannot be closed|await\w*\s+approval|should i|do you want|would you like)\b",
+        re.IGNORECASE,
+    )
+    for line in reversed(cleaned):
+        if "?" in line and approval_cue.search(line):
+            q = re.sub(r"[*_`]+", "", line).strip()
+            if len(q) > 220:
+                q = q[:219].rstrip() + "…"
+            return q
+    return ""
+
+
 def _extract_plan_question(plan_path: Path) -> str:
     if not plan_path.exists() or plan_path.is_symlink():
         return ""
@@ -1609,6 +1631,8 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
             if wt_branch:
                 lf.write(f"=== Worktree: {work_cwd} (branch {wt_branch}) ===\n".encode("utf-8"))
                 lf.flush()
+            last_stage_lines: list[str] = []
+            last_stage_name = stages[-1][0]
             for idx, (stage_name, cli_name) in enumerate(stages):
                 if stage_name == "builder" and not skip_planner and cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
                     plan_q = _extract_plan_question(plan_path) or f"Approve this plan for {item.id} so Builder can implement it?"
@@ -1665,16 +1689,22 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
                     timer = threading.Timer(stage_timeout, _on_timeout)
                     timer.daemon = True
                     timer.start()
+                last_stage_lines: list[str] = []
+                last_stage_name = stage_name
                 try:
                     delta_buf: list[str] = []
                     for raw_line in proc.stdout:
                         decoded = raw_line.decode("utf-8", errors="replace")
                         for formatted in _format_stream_line(actual_cli, decoded, delta_buf):
+                            last_stage_lines.append(formatted)
+                            if len(last_stage_lines) > 40:
+                                del last_stage_lines[:-40]
                             lf.write((formatted + "\n").encode("utf-8"))
                             lf.flush()
                     if delta_buf:
                         rem = "".join(delta_buf).strip()
                         if rem:
+                            last_stage_lines.append(rem)
                             lf.write((rem + "\n").encode("utf-8"))
                             lf.flush()
                     rc = proc.wait()
@@ -1691,15 +1721,31 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
                     lf.flush()
                     record_run_status(roadmap_path, item.id, "failed", stage=stage_name, exit_code=rc, message=f"{stage_name.title()} exited with code {rc}")
                     return rc
-            lf.write(f"\n=== Pipeline completed for {item.id} ===\n".encode("utf-8"))
-            lf.flush()
+            refreshed_items = parse_roadmap(roadmap_path)
+            refreshed_it = next((i for i in refreshed_items if i.id.upper() == item.id.upper()), None)
+            is_now_done = bool(refreshed_it and refreshed_it.status == "done")
+            tail_q = "" if is_now_done else _extract_tail_question(last_stage_lines if stages else [])
             if not skip_planner and cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
                 plan_q = _extract_plan_question(plan_path) or f"Approve this plan for {item.id} so Builder can implement it?"
+                lf.write(f"\n=== Paused: awaiting human plan approval for {item.id} ===\nQuestion: {plan_q}\n".encode("utf-8"))
+                lf.flush()
                 record_run_status(roadmap_path, item.id, "awaiting_approval", stage="planner", exit_code=0, message="Awaiting human plan approval", question=plan_q)
             elif _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id):
                 mockup_q = f"Approve the HTML mockup for {item.id} to build the production UI?"
+                lf.write(f"\n=== Paused: awaiting human mockup approval for {item.id} ===\nQuestion: {mockup_q}\n".encode("utf-8"))
+                lf.flush()
                 record_run_status(roadmap_path, item.id, "awaiting_approval", stage="builder", exit_code=0, message="Awaiting human mockup approval", question=mockup_q)
+            elif tail_q:
+                lf.write(f"\n=== Paused: {item.id} needs human approval ===\nQuestion: {tail_q}\n".encode("utf-8"))
+                lf.flush()
+                record_run_status(roadmap_path, item.id, "awaiting_approval", stage=last_stage_name, exit_code=0, message="Awaiting human approval", question=tail_q)
+            elif is_now_done:
+                lf.write(f"\n=== Pipeline finished — {item.id} is Done ===\n".encode("utf-8"))
+                lf.flush()
+                record_run_status(roadmap_path, item.id, "completed", exit_code=0)
             else:
+                lf.write(f"\n=== Pipeline finished — {item.id} is still In Progress (review or mark Done) ===\n".encode("utf-8"))
+                lf.flush()
                 record_run_status(roadmap_path, item.id, "completed", exit_code=0)
         return 0
     finally:

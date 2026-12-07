@@ -848,6 +848,28 @@ class PlanApprovalGateTests(unittest.TestCase):
         rs = roadmap.load_run_statuses(self.rm).get("PL-01") or {}
         self.assertEqual(rs.get("state"), "completed")
 
+    def test_agent_approval_question_without_finish_triggers_awaiting_approval(self) -> None:
+        roadmap.save_config(
+            self.rm,
+            {
+                "roles": {"planner": "none", "builder": "codex", "tester": "none"},
+                "worktrees": False,
+                "plan_approval": False,
+            },
+        )
+        def fake_cmd(cli: str, prompt: str):
+            return cli, [sys.executable, "-c", "print('The ticket cannot be closed yet. Do you approve the mockup?')"]
+
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            rc = roadmap.run_ticket_pipeline(self.rm, "PL-01")
+        self.assertEqual(rc, 0)
+        rs = roadmap.load_run_statuses(self.rm).get("PL-01") or {}
+        self.assertEqual(rs.get("state"), "awaiting_approval")
+        self.assertIn("Do you approve the mockup?", rs.get("question", ""))
+
+        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        self.assertIn('openModal(it.id, "done")', tpl)
+
 
 if __name__ == "__main__":
     unittest.main()

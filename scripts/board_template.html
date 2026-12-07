@@ -2087,7 +2087,10 @@ function openModal(id, preferredTab) {
             const refreshed = ITEMS.find((x) => x.id === it.id);
             if (!refreshed) return;
             const nowAwaiting = refreshed.status === "in_progress" && refreshed.run_status && refreshed.run_status.state === "awaiting_approval";
-            if ((nowAwaiting && !isAwaitingApproval) || refreshed.status !== it.status) {
+            const stillRunning = Boolean(activeRunFor(it.id));
+            if (refreshed.status === "done" && it.status !== "done") {
+              openModal(it.id, "done");
+            } else if ((nowAwaiting && !isAwaitingApproval) || refreshed.status !== it.status || (isRunningHere && !stillRunning)) {
               openModal(it.id, "agent");
             }
           })
