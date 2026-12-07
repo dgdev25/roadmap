@@ -2889,7 +2889,7 @@ function openModal(id, preferredTab) {
       ? `Merged ${d.merged_branch} & marked ${it.id} Done${d.push_message ? " · " + d.push_message : ""}`
       : `${it.id} -> ${label}${d.push_message ? " · " + d.push_message : ""}`;
     showToast(res.ok ? okMsg : (d.error || "Could not update status."));
-    if (res.ok) { await pollBoardState(true); openModal(it.id); }
+    if (res.ok) { await pollBoardState(true); openModal(it.id, st === "done" ? "done" : undefined); }
     return res.ok;
   };
   const showBlockForm = () => {
