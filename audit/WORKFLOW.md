@@ -79,6 +79,7 @@ Excluded from this run by switch.
 ```
 
 Rules:
+- Write the **title** and the **second sentence (impact)** in short, plain English (avoid raw method-name/code soup in the title and impact so a human can scan findings in seconds; keep specific symbol/method names in the first technical detail line).
 - Omit the `Quick run (--quick): ...` line on `deep` runs.
 - Always include all three headings (`## Bugs`, `## Refactoring`, `## Features`). Write `None found.` if examined and clean, or `Excluded from this run by switch.` if out of scope.
 - Print a crisp final summary line with the file path and counts (`P0 / P1 / P2 / P3`) and exit `0`. Do NOT prompt for interactive input.

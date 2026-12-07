@@ -721,16 +721,52 @@
   .ag-pane.active { display: grid; }
   .audit-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   @media (max-width: 720px) { .audit-grid-2 { grid-template-columns: 1fr; } }
-  .audit-modal { width: min(1080px, 100%); max-height: 88vh; }
-  .audit-kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; }
-  @media (max-width: 640px) { .audit-kpi-row { grid-template-columns: 1fr 1fr; } }
-  .audit-kpi { background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: var(--radius); padding: 9px 12px; display: flex; align-items: center; justify-content: space-between; }
+  .audit-modal { width: min(1140px, 100%); max-height: 90vh; }
+  .audit-kpi-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  @media (max-width: 720px) { .audit-kpi-row { grid-template-columns: repeat(2, 1fr); } }
+  .audit-kpi { background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: var(--radius); padding: 9px 12px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; transition: border-color .15s, background .15s, transform .12s; text-align: left; width: 100%; font: inherit; color: inherit; }
+  .audit-kpi:hover { border-color: var(--brand); }
+  .audit-kpi.active { border-color: var(--brand); background: rgba(0, 160, 222, .12); box-shadow: inset 0 0 0 1px var(--brand); }
   .audit-kpi-n { font-family: var(--mono); font-size: 18px; font-weight: 800; }
-  .audit-tbl-wrap { border: 1px solid var(--ink-border); border-radius: var(--radius); overflow: auto; max-height: 280px; background: var(--ink-bg); }
-  .audit-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  .audit-tbl th, .audit-tbl td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--ink-border); vertical-align: top; }
-  .audit-tbl th { background: var(--surface); font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-muted); position: sticky; top: 0; }
-  .audit-tbl tr:last-child td { border-bottom: none; }
+  .audit-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 12px; border-radius: var(--radius); background: var(--ink-bg); border: 1px solid var(--ink-border); font-size: 12px; color: var(--ink-muted); }
+  .audit-banner strong { color: var(--ink); }
+  .audit-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .audit-search { flex: 1; min-width: 190px; max-width: 300px; }
+  .audit-cards-wrap { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; max-height: 48vh; min-height: 220px; padding-right: 2px; }
+  .audit-card { background: var(--ink-bg); border: 1px solid var(--ink-border); border-left: 3px solid var(--ink-border); border-radius: var(--radius); overflow: hidden; transition: border-color .15s, background .15s; }
+  .audit-card:hover { border-color: var(--brand); }
+  .audit-card.sev-border-P0 { border-left-color: #F87171; }
+  .audit-card.sev-border-P1 { border-left-color: #FBBF24; }
+  .audit-card.sev-border-P2 { border-left-color: #60A5FA; }
+  .audit-card.sev-border-P3 { border-left-color: #94A3B8; }
+  .audit-card.selected { border-color: var(--brand); background: rgba(76, 154, 255, .07); }
+  .audit-card.is-done { opacity: .62; }
+  .audit-row-summary { display: grid; grid-template-columns: 22px 44px 86px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer; user-select: none; }
+  @media (max-width: 780px) { .audit-row-summary { grid-template-columns: 22px 44px minmax(0, 1fr) auto; } .audit-cat-pill, .audit-file-pill { display: none; } }
+  .audit-row-summary input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--brand); cursor: pointer; }
+  .audit-row-txt { min-width: 0; display: grid; gap: 2px; }
+  .audit-card-title { font-size: 13px; font-weight: 700; color: var(--ink); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .audit-card.is-done .audit-card-title { text-decoration: line-through; }
+  .audit-card-tldr { font-size: 11.5px; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .audit-cat-pill { font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--surface); border: 1px solid var(--ink-border); color: var(--ink-muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .audit-file-pill { font-family: var(--mono); font-size: 11px; color: var(--ink-muted); background: var(--surface); border: 1px solid var(--ink-border); padding: 2px 8px; border-radius: 5px; white-space: nowrap; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+  .audit-chev { font-size: 11px; font-weight: 600; color: var(--ink-muted); white-space: nowrap; }
+  .audit-card.open .audit-chev { color: var(--brand); }
+  .audit-done-pill { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--green-bg, rgba(16, 185, 129, .15)); color: var(--green, #34D399); margin-left: 6px; }
+  .audit-drawer { display: none; border-top: 1px solid var(--ink-border); background: var(--surface-2, #0F1722); padding: 11px 14px 12px 44px; gap: 8px; }
+  .audit-card.open .audit-drawer { display: grid; }
+  .audit-drawer-grid { display: grid; grid-template-columns: 84px 1fr; gap: 6px 10px; font-size: 12.5px; align-items: baseline; }
+  .audit-d-lbl { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-muted); }
+  .audit-d-val { color: var(--ink-2); line-height: 1.5; word-break: break-word; }
+  .audit-d-val code { font-family: var(--mono); font-size: 11.5px; color: #93C5FD; background: var(--ink-bg); border: 1px solid var(--ink-border); padding: 1px 5px; border-radius: 4px; }
+  .audit-drawer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid rgba(36, 50, 66, .55); }
+  .audit-card-body { margin-top: 5px; display: flex; flex-direction: column; gap: 4px; font-size: 12.2px; line-height: 1.45; }
+  .audit-card-what { color: var(--ink-soft, var(--ink)); }
+  .audit-card-why { color: var(--ink-muted); }
+  .audit-card-foot { margin-top: 6px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .audit-loc-btn { font-family: var(--mono); font-size: 11px; color: var(--ink-muted); background: var(--surface); border: 1px solid var(--ink-border); border-radius: 6px; padding: 2px 7px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .audit-loc-btn:hover { color: var(--ink); border-color: var(--brand); }
+  .audit-empty { border: 1px dashed var(--ink-border); border-radius: var(--radius); padding: 26px 16px; text-align: center; color: var(--ink-muted); font-size: 12.5px; }
   .sev-badge { font-family: var(--mono); font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; display: inline-block; }
   .sev-P0 { background: var(--red-bg); color: var(--red); }
   .sev-P1 { background: var(--amber-bg); color: var(--amber); }
@@ -1055,7 +1091,7 @@
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div class="modal-tabs" role="tablist">
           <button type="button" class="modal-tab active" data-audtab="console" id="aud-tab-console">Live SSE Console</button>
-          <button type="button" class="modal-tab" data-audtab="findings" id="aud-tab-findings">Findings Backlog (0)</button>
+          <button type="button" class="modal-tab" data-audtab="findings" id="aud-tab-findings">Audit Results (0)</button>
         </div>
         <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);" id="aud-file-meta">No audit report yet</span>
       </div>
@@ -1082,34 +1118,33 @@
       </div>
 
       <div id="aud-pane-findings" style="display:none;gap:10px;">
+        <div class="audit-banner" id="aud-summary-banner" style="display:none;"></div>
         <div class="audit-kpi-row" id="aud-kpis"></div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <div class="audit-toolbar">
           <div class="presets" id="aud-fcat-chips">
             <button type="button" class="preset-btn active" data-fcat="all">All</button>
             <button type="button" class="preset-btn" data-fcat="Bugs">Bugs &amp; Security</button>
             <button type="button" class="preset-btn" data-fcat="Refactoring">Refactoring</button>
             <button type="button" class="preset-btn" data-fcat="Features">Features &amp; Gaps</button>
           </div>
-          <div style="display:flex;gap:6px;">
+          <input class="stage-sel audit-search" id="aud-fsearch" type="search" placeholder="Search findings, impact, or file..." aria-label="Search audit findings" />
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="preset-btn" id="aud-toggle-done" title="Show or hide already completed findings">Show completed</button>
+            <button type="button" class="btn" id="aud-expand-all">Expand All</button>
+            <button type="button" class="btn" id="aud-sel-open">Select Open</button>
             <button type="button" class="btn" id="aud-sel-p01">Select P0/P1</button>
             <button type="button" class="btn" id="aud-sel-none">Clear</button>
           </div>
         </div>
-        <div class="audit-tbl-wrap">
-          <table class="audit-tbl">
-            <thead>
-              <tr><th style="width:30px;"></th><th style="width:54px;">Sev</th><th style="width:92px;">Category</th><th>Finding &amp; Impact</th><th style="width:170px;">Location</th></tr>
-            </thead>
-            <tbody id="aud-tbody"></tbody>
-          </table>
-        </div>
+        <div class="audit-cards-wrap" id="aud-cards"></div>
       </div>
     </div>
     <div class="modal-footer">
-      <span style="font-size:12px;color:var(--ink-muted);" id="aud-sel-summary">Select findings to import as Roadmap tickets.</span>
+      <span style="font-size:12px;color:var(--ink-muted);" id="aud-sel-summary">Review findings and check the issues you approve to fix.</span>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <a class="btn" id="aud-html-link" href="/api/audit/html" target="_blank" rel="noopener" style="display:none;text-decoration:none;">Open Full HTML Report</a>
-        <button type="button" class="btn btn-done" id="aud-import-btn" disabled>+ Add Selected to Roadmap (0)</button>
+        <a class="btn" id="aud-html-link" href="/api/audit/html" target="_blank" rel="noopener" style="display:none;text-decoration:none;">Open HTML</a>
+        <a class="btn" id="aud-export-link" href="/api/audit/html?download=1" style="display:none;text-decoration:none;">Export HTML</a>
+        <button type="button" class="btn btn-done" id="aud-import-btn" disabled>Approve &amp; Add to Roadmap (0)</button>
       </div>
     </div>
   </div>
@@ -3239,6 +3274,10 @@ let auditAutoScroll = true;
 let auditFindings = [];
 let auditSelected = new Set();
 let auditCatFilter = "all";
+let auditSevFilter = "all";
+let auditShowDone = false;
+let auditSearchQuery = "";
+let auditMeta = null;
 let auditPhase = -1;
 let auditRunScope = new Set(currentAuditCfg.scope || ["bugs", "refactor"]);
 let auditRunDepth = currentAuditCfg.depth || "quick";
@@ -3278,58 +3317,220 @@ function switchAuditTab(tab) {
 
 function updateAuditSelectionUI() {
   const n = auditSelected.size;
+  const openCount = auditFindings.filter((f) => !f.done).length;
   const btn = document.getElementById("aud-import-btn");
   const sum = document.getElementById("aud-sel-summary");
-  if (btn) { btn.textContent = `+ Add Selected to Roadmap (${n})`; btn.disabled = n === 0; }
-  if (sum) sum.textContent = n ? `${n} finding${n === 1 ? "" : "s"} selected — imported items become normal Roadmap tickets.` : "Select findings to import as Roadmap tickets.";
+  if (btn) { btn.textContent = `Approve & Add to Roadmap (${n})`; btn.disabled = n === 0; }
+  if (sum) {
+    sum.textContent = n
+      ? `${n} of ${openCount || auditFindings.length} finding${n === 1 ? "" : "s"} approved — imported items become Roadmap tickets.`
+      : (openCount ? `${openCount} open finding${openCount === 1 ? "" : "s"} ready for review. Check the issues you approve to fix.` : "Review findings and check the issues you approve to fix.");
+  }
+}
+
+function renderAuditKpis() {
+  const kpis = document.getElementById("aud-kpis");
+  if (!kpis) return;
+  const cnt = (auditMeta && auditMeta.counts) || { P0: 0, P1: 0, P2: 0, P3: 0, total: 0 };
+  const openCount = auditFindings.filter((f) => !f.done).length;
+  const defs = [
+    { key: "all", label: "All Findings", count: cnt.total, color: "var(--ink)" },
+    { key: "P0", label: "P0 Critical", count: cnt.P0, color: "#F87171" },
+    { key: "P1", label: "P1 High", count: cnt.P1, color: "#FBBF24" },
+    { key: "P2", label: "P2 Medium", count: cnt.P2, color: "#60A5FA" },
+    { key: "P3", label: "P3 Low", count: cnt.P3, color: "#94A3B8" },
+  ];
+  kpis.innerHTML = defs.map((d) => `
+    <button type="button" class="audit-kpi ${auditSevFilter === d.key ? "active" : ""}" data-fsev="${d.key}" aria-pressed="${auditSevFilter === d.key}">
+      <span class="section-lbl" style="margin:0;">${d.label}</span>
+      <span class="audit-kpi-n" style="color:${d.color};">${d.count}</span>
+    </button>
+  `).join("");
+  kpis.querySelectorAll("[data-fsev]").forEach((btn) => {
+    btn.onclick = () => {
+      const k = btn.dataset.fsev;
+      auditSevFilter = (auditSevFilter === k && k !== "all") ? "all" : k;
+      renderAuditKpis();
+      renderAuditFindings();
+    };
+  });
+  const banner = document.getElementById("aud-summary-banner");
+  if (banner) {
+    if (auditMeta && auditMeta.exists) {
+      const doneCount = Math.max(0, auditFindings.length - openCount);
+      const parts = [
+        `<strong>${esc(auditMeta.title || "Codebase Audit")}</strong>`,
+        auditMeta.focus ? `Focus: <span>${esc(auditMeta.focus)}</span>` : "",
+        `<span>${openCount} open · ${doneCount} completed</span>`,
+      ].filter(Boolean);
+      banner.innerHTML = `<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;">${parts.join('<span style="opacity:.4;">|</span>')}</div>${auditMeta.quick_banner ? `<span style="font-size:11px;color:var(--amber, #FBBF24);">${esc(auditMeta.quick_banner)}</span>` : ""}`;
+      banner.style.display = "flex";
+    } else {
+      banner.style.display = "none";
+    }
+  }
+}
+
+function visibleAuditFindings() {
+  const q = auditSearchQuery.trim().toLowerCase();
+  return auditFindings.filter((f) => {
+    if (!auditShowDone && f.done) return false;
+    if (auditCatFilter !== "all" && f.section !== auditCatFilter) return false;
+    if (auditSevFilter !== "all" && f.sev !== auditSevFilter) return false;
+    if (q) {
+      const hay = `${f.num} ${f.sev} ${f.category} ${f.section} ${f.title} ${f.what || ""} ${f.why || ""} ${f.location || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+const auditExpanded = new Set();
+
+function shortAuditLocation(loc) {
+  const first = String(loc || "").split(";")[0].trim();
+  if (!first) return "";
+  const parts = first.split("/");
+  return parts[parts.length - 1] || first;
+}
+
+function plainAuditTldr(f) {
+  const raw = String(f.why || f.what || "").replace(/`([^`]+)`/g, "$1").replace(/\s+/g, " ").trim();
+  return raw.length > 130 ? raw.slice(0, 129).trimEnd() + "…" : raw;
 }
 
 function renderAuditFindings() {
-  const tbody = document.getElementById("aud-tbody");
-  if (!tbody) return;
-  const rows = auditFindings.filter((f) => auditCatFilter === "all" || f.section === auditCatFilter);
+  const wrap = document.getElementById("aud-cards");
+  if (!wrap) return;
+  const rows = visibleAuditFindings();
+  const expBtn = document.getElementById("aud-expand-all");
+  if (expBtn) {
+    const allOpen = rows.length > 0 && rows.every((f) => auditExpanded.has(f.num));
+    expBtn.textContent = allOpen ? "Collapse All" : "Expand All";
+  }
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="5" style="color:var(--ink-muted);text-align:center;padding:18px;">No findings in this view yet. Run an audit to generate a backlog.</td></tr>`;
+    const hasDoneOnly = !auditShowDone && auditFindings.length > 0 && auditFindings.every((f) => f.done);
+    wrap.innerHTML = `<div class="audit-empty">${hasDoneOnly ? 'All findings in this report are already completed. Click <strong>Show completed</strong> to inspect them.' : 'No findings match the current filter. Adjust filters or run an audit to generate results.'}</div>`;
     updateAuditSelectionUI();
     return;
   }
-  tbody.innerHTML = rows.map((f) => `
-    <tr>
-      <td><input type="checkbox" data-afid="${f.num}" ${auditSelected.has(f.num) ? "checked" : ""} /></td>
-      <td><span class="sev-badge sev-${esc(f.sev)}">${esc(f.sev)}</span></td>
-      <td>${esc(f.category)}</td>
-      <td><strong>${esc(f.title)}</strong>${f.what ? `<div style="color:var(--ink-muted);margin-top:2px;">${esc(f.what)}</div>` : ""}${f.why ? `<div style="color:var(--ink-muted);font-size:11.5px;margin-top:2px;">${esc(f.why)}</div>` : ""}</td>
-      <td style="font-family:var(--mono);font-size:11px;color:var(--ink-muted);word-break:break-word;">${esc(f.location || "—")}</td>
-    </tr>
-  `).join("");
-  tbody.querySelectorAll("[data-afid]").forEach((cb) => {
+  wrap.innerHTML = rows.map((f) => {
+    const checked = auditSelected.has(f.num);
+    const isOpen = auditExpanded.has(f.num);
+    const doneCls = f.done ? "is-done" : "";
+    const selCls = checked ? "selected" : "";
+    const openCls = isOpen ? "open" : "";
+    const shortLoc = shortAuditLocation(f.location);
+    const tldr = plainAuditTldr(f);
+    return `
+      <div class="audit-card sev-border-${esc(f.sev)} ${selCls} ${doneCls} ${openCls}" data-acard="${f.num}">
+        <div class="audit-row-summary" data-atoggle="${f.num}">
+          <input type="checkbox" data-afid="${f.num}" aria-label="Approve finding #${f.num}: ${esc(f.title)}" ${checked ? "checked" : ""} />
+          <span class="sev-badge sev-${esc(f.sev)}">${esc(f.sev)}</span>
+          <span class="audit-cat-pill">${esc(f.category)}</span>
+          <div class="audit-row-txt">
+            <div class="audit-card-title">${esc(f.title)}${f.done ? `<span class="audit-done-pill">Done</span>` : ""}</div>
+            ${tldr ? `<div class="audit-card-tldr">${esc(tldr)}</div>` : ""}
+          </div>
+          ${shortLoc ? `<span class="audit-file-pill" title="${esc(f.location)}">${esc(shortLoc)}</span>` : `<span></span>`}
+          <span class="audit-chev">${isOpen ? "Hide ▴" : "Details ▾"}</span>
+        </div>
+        <div class="audit-drawer">
+          <div class="audit-drawer-grid">
+            ${f.why ? `<span class="audit-d-lbl">Impact</span><span class="audit-d-val">${formatInline(f.why)}</span>` : ""}
+            ${f.what ? `<span class="audit-d-lbl">Technical</span><span class="audit-d-val">${formatInline(f.what)}</span>` : ""}
+            ${f.location ? `<span class="audit-d-lbl">Location</span><span class="audit-d-val"><button type="button" class="audit-loc-btn" data-aloc="${esc(f.location)}" title="Copy location">📍 ${esc(f.location)}</button></span>` : ""}
+          </div>
+          <div class="audit-drawer-foot">
+            <span style="font-size:11px;color:var(--ink-muted);">Finding #${f.num} · ${esc(f.sev)} ${esc(f.category)}</span>
+            <button type="button" class="btn" data-aimport-one="${f.num}">+ Add This to Roadmap</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join("");
+  wrap.querySelectorAll("[data-afid]").forEach((cb) => {
+    cb.onclick = (e) => e.stopPropagation();
     cb.onchange = () => {
       const n = Number(cb.dataset.afid);
       if (cb.checked) auditSelected.add(n); else auditSelected.delete(n);
+      const card = cb.closest(".audit-card");
+      if (card) card.classList.toggle("selected", cb.checked);
       updateAuditSelectionUI();
+    };
+  });
+  wrap.querySelectorAll("[data-atoggle]").forEach((row) => {
+    row.onclick = (e) => {
+      if (e.target.closest("button, a, input")) return;
+      const n = Number(row.dataset.atoggle);
+      if (auditExpanded.has(n)) auditExpanded.delete(n); else auditExpanded.add(n);
+      renderAuditFindings();
+    };
+  });
+  wrap.querySelectorAll("[data-aimport-one]").forEach((btn) => {
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      const n = Number(btn.dataset.aimportOne);
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/audit/import", {
+          method: "POST",
+          headers: apiHeaders(),
+          body: JSON.stringify({ nums: [n] }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (res.ok && d.ok) {
+          showToast(`Added finding #${n} to ROADMAP.md: ${(d.added || []).join(", ")}`);
+          auditSelected.delete(n);
+          updateAuditSelectionUI();
+          await pollBoardState(true);
+        } else {
+          showToast((d && d.error) || "Could not import finding.", "danger");
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  });
+  wrap.querySelectorAll("[data-aloc]").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      copyText(btn.dataset.aloc, `Copied ${btn.dataset.aloc}`);
     };
   });
   updateAuditSelectionUI();
 }
 
-async function loadLatestAudit() {
+async function loadLatestAudit(autoSwitch = false) {
   if (location.protocol !== "http:" && location.protocol !== "https:") return;
   try {
     const res = await fetch("/api/audit/latest", { cache: "no-store" });
     if (!res.ok) return;
     const d = await res.json();
+    auditMeta = d;
     auditFindings = Array.isArray(d.findings) ? d.findings : [];
     const cnt = d.counts || { P0: 0, P1: 0, P2: 0, P3: 0, total: 0 };
-    document.getElementById("aud-tab-findings").textContent = `Findings Backlog (${cnt.total})`;
+    const openCount = auditFindings.filter((f) => !f.done).length;
+    document.getElementById("aud-tab-findings").textContent = `Audit Results (${openCount}/${cnt.total})`;
     document.getElementById("aud-file-meta").textContent = d.exists ? d.file : "No audit report yet";
-    document.getElementById("aud-html-link").style.display = d.html_exists ? "inline-flex" : "none";
-    document.getElementById("aud-kpis").innerHTML = `
-      <div class="audit-kpi"><span class="section-lbl" style="margin:0;">P0 Critical</span><span class="audit-kpi-n" style="color:#F87171;">${cnt.P0}</span></div>
-      <div class="audit-kpi"><span class="section-lbl" style="margin:0;">P1 High</span><span class="audit-kpi-n" style="color:#FBBF24;">${cnt.P1}</span></div>
-      <div class="audit-kpi"><span class="section-lbl" style="margin:0;">P2 Medium</span><span class="audit-kpi-n" style="color:#60A5FA;">${cnt.P2}</span></div>
-      <div class="audit-kpi"><span class="section-lbl" style="margin:0;">P3 Low</span><span class="audit-kpi-n" style="color:#94A3B8;">${cnt.P3}</span></div>
-    `;
+    const htmlLink = document.getElementById("aud-html-link");
+    const exportLink = document.getElementById("aud-export-link");
+    if (htmlLink) htmlLink.style.display = d.exists ? "inline-flex" : "none";
+    if (exportLink) {
+      exportLink.style.display = d.exists ? "inline-flex" : "none";
+      if (d.file) {
+        const dlName = d.file.split("/").pop().replace(/\.md$/i, ".html");
+        exportLink.setAttribute("download", dlName);
+      }
+    }
+    const doneBtn = document.getElementById("aud-toggle-done");
+    if (openCount === 0 && cnt.total > 0) auditShowDone = true;
+    if (doneBtn) doneBtn.classList.toggle("active", auditShowDone);
+    renderAuditKpis();
     renderAuditFindings();
+    if (autoSwitch && d.exists && !d.active) {
+      switchAuditTab("findings");
+    }
   } catch (_) {}
 }
 
@@ -3395,7 +3596,7 @@ function connectAuditStream() {
     runBtn.disabled = false;
     cancelBtn.style.display = "none";
     renderAuditStepper();
-    loadLatestAudit();
+    loadLatestAudit(true);
   });
   es.onerror = () => { stopAuditStream(); };
 }
@@ -3414,6 +3615,16 @@ function populateAuditModalModels() {
 function openAuditModal() {
   auditOpen = true;
   auditSelected.clear();
+  auditSevFilter = "all";
+  auditCatFilter = "all";
+  auditShowDone = false;
+  auditSearchQuery = "";
+  auditExpanded.clear();
+  const fsearch = document.getElementById("aud-fsearch");
+  if (fsearch) fsearch.value = "";
+  document.querySelectorAll("[data-fcat]").forEach((x) => x.classList.toggle("active", x.dataset.fcat === "all"));
+  const doneBtn = document.getElementById("aud-toggle-done");
+  if (doneBtn) doneBtn.classList.remove("active");
   auditRunScope = new Set(currentAuditCfg.scope || ["bugs", "refactor"]);
   auditRunDepth = currentAuditCfg.depth || "quick";
   document.querySelectorAll("[data-rscope]").forEach((b) => b.classList.toggle("active", auditRunScope.has(b.dataset.rscope)));
@@ -3423,7 +3634,7 @@ function openAuditModal() {
   if (!modelsLoaded) fetchDiscoveredModels(false);
   renderAuditStepper();
   document.getElementById("audit-backdrop").classList.add("open");
-  loadLatestAudit();
+  loadLatestAudit(true);
   connectAuditStream();
 }
 
@@ -3467,8 +3678,28 @@ document.getElementById("aud-autoscroll").onclick = () => {
   b.textContent = `Auto-scroll: ${auditAutoScroll ? "ON" : "OFF"}`;
 };
 document.getElementById("aud-copy").onclick = () => copyText(auditLines.map((l) => l.txt).join("\n"), `Copied ${auditLines.length} audit log lines`);
+document.getElementById("aud-fsearch").oninput = (e) => {
+  auditSearchQuery = e.target.value || "";
+  renderAuditFindings();
+};
+document.getElementById("aud-toggle-done").onclick = () => {
+  auditShowDone = !auditShowDone;
+  document.getElementById("aud-toggle-done").classList.toggle("active", auditShowDone);
+  renderAuditFindings();
+};
+document.getElementById("aud-expand-all").onclick = () => {
+  const rows = visibleAuditFindings();
+  const allOpen = rows.length > 0 && rows.every((f) => auditExpanded.has(f.num));
+  if (allOpen) rows.forEach((f) => auditExpanded.delete(f.num));
+  else rows.forEach((f) => auditExpanded.add(f.num));
+  renderAuditFindings();
+};
+document.getElementById("aud-sel-open").onclick = () => {
+  auditSelected = new Set(visibleAuditFindings().filter((f) => !f.done).map((f) => f.num));
+  renderAuditFindings();
+};
 document.getElementById("aud-sel-p01").onclick = () => {
-  auditSelected = new Set(auditFindings.filter((f) => f.sev === "P0" || f.sev === "P1").map((f) => f.num));
+  auditSelected = new Set(auditFindings.filter((f) => !f.done && (f.sev === "P0" || f.sev === "P1")).map((f) => f.num));
   renderAuditFindings();
 };
 document.getElementById("aud-sel-none").onclick = () => { auditSelected.clear(); renderAuditFindings(); };

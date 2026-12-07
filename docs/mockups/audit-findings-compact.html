@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Audit Findings Redesign — Compact &amp; Scannable Mockup</title>
+<style>
+  :root {
+    --brand:        #4C9AFF;
+    --brand-light:  rgba(76,154,255,0.14);
+    --ink:          #F1F5F9;
+    --ink-2:        #CBD5E1;
+    --ink-muted:    #94A3B8;
+    --ink-border:   #243242;
+    --ink-bg:       #0C131C;
+    --surface:      #131D2A;
+    --surface-2:    #0F1722;
+    --radius-sm:    6px;
+    --radius:       10px;
+    --radius-lg:    14px;
+    --shadow-md:    0 18px 48px rgba(0,0,0,.6);
+    --font:         -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --mono:         ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --green: #86EFAC; --green-bg: rgba(21,128,61,0.22);
+    --amber: #FCD34D; --amber-bg: rgba(180,83,9,0.22);
+    --red:   #FCA5A5; --red-bg:   rgba(220,38,38,0.22);
+    --gray:  #CBD5E1; --gray-bg:  rgba(100,116,139,0.22);
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font);
+    background: radial-gradient(circle at top, #142235 0%, var(--ink-bg) 60%);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.45;
+    min-height: 100vh;
+    padding: 20px;
+    display: grid;
+    place-items: start center;
+  }
+
+  .modal {
+    width: min(1080px, 100%);
+    background: var(--surface);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .modal-head {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--ink-border);
+    background: rgba(12, 19, 28, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .head-title { font-size: 15.5px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+  .head-meta { font-size: 11.5px; color: var(--ink-muted); font-family: var(--mono); }
+  .quick-tag { font-size: 11px; color: var(--amber); background: var(--amber-bg); border: 1px solid rgba(252,211,77,0.3); padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+
+  /* Compact single-row filter + severity bar */
+  .toolbar {
+    padding: 11px 20px;
+    border-bottom: 1px solid var(--ink-border);
+    background: var(--surface-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+  .sev-tab {
+    border: 1px solid var(--ink-border);
+    background: var(--ink-bg);
+    color: var(--ink-muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 140ms ease;
+  }
+  .sev-tab:hover { border-color: var(--brand); color: var(--ink); }
+  .sev-tab.active { background: var(--brand-light); border-color: var(--brand); color: var(--brand); }
+  .cnt { font-family: var(--mono); font-size: 11px; opacity: 0.9; }
+  .c-p0 { color: #F87171; }
+  .c-p1 { color: #FBBF24; }
+  .c-p2 { color: #60A5FA; }
+  .c-p3 { color: #94A3B8; }
+
+  .search {
+    background: var(--ink-bg);
+    color: var(--ink);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius-sm);
+    padding: 5px 10px;
+    font: inherit;
+    font-size: 12.5px;
+    width: 220px;
+  }
+  .search:focus { outline: none; border-color: var(--brand); }
+
+  .btn {
+    border: 1px solid var(--ink-border);
+    background: var(--ink-bg);
+    color: var(--ink);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: all 140ms ease;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-blue { background: #1868DB; border-color: #1868DB; color: #fff; }
+  .btn-blue:hover:not(:disabled) { background: #1458BA; border-color: #1458BA; color: #fff; }
+
+  /* Compact scannable list */
+  .list-wrap {
+    padding: 12px 20px;
+    display: grid;
+    gap: 6px;
+    max-height: 520px;
+    overflow-y: auto;
+  }
+
+  .finding-row {
+    background: var(--ink-bg);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius);
+    transition: border-color 140ms ease;
+    overflow: hidden;
+  }
+  .finding-row:hover { border-color: rgba(76,154,255,0.45); }
+  .finding-row.selected { border-color: rgba(76,154,255,0.6); background: rgba(76,154,255,0.05); }
+
+  .row-summary {
+    display: grid;
+    grid-template-columns: 24px 44px 82px minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 13px;
+    cursor: pointer;
+    user-select: none;
+  }
+  @media (max-width: 780px) {
+    .row-summary { grid-template-columns: 24px 44px minmax(0, 1fr) auto; }
+    .cat-pill, .file-pill { display: none; }
+  }
+
+  .row-summary input[type="checkbox"] { width: 15px; height: 15px; accent-color: #1868DB; cursor: pointer; }
+  .sev { font-family: var(--mono); font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 999px; text-align: center; }
+  .sev-P0 { background: var(--red-bg); color: var(--red); }
+  .sev-P1 { background: var(--amber-bg); color: var(--amber); }
+  .sev-P2 { background: var(--brand-light); color: var(--brand); }
+  .sev-P3 { background: var(--gray-bg); color: var(--gray); }
+
+  .cat-pill {
+    font-size: 11px; font-weight: 600; color: var(--ink-muted);
+    background: var(--surface); border: 1px solid var(--ink-border);
+    padding: 2px 8px; border-radius: 999px; text-align: center; white-space: nowrap;
+  }
+
+  .main-txt { min-width: 0; display: grid; gap: 2px; }
+  .f-title { font-size: 13.5px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .f-tldr { font-size: 12px; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .file-pill {
+    font-family: var(--mono); font-size: 11px; color: var(--ink-muted);
+    background: var(--surface); border: 1px solid var(--ink-border);
+    padding: 2px 8px; border-radius: 5px; white-space: nowrap;
+  }
+  .chev {
+    font-size: 11.5px; color: var(--ink-muted); font-weight: 600;
+    padding: 2px 6px; border-radius: 5px; white-space: nowrap;
+  }
+  .finding-row.open .chev { color: var(--brand); }
+
+  /* Expanded technical drawer (hidden until clicked) */
+  .row-drawer {
+    display: none;
+    border-top: 1px solid var(--ink-border);
+    background: var(--surface-2);
+    padding: 12px 16px 13px 47px;
+    gap: 9px;
+  }
+  .finding-row.open .row-drawer { display: grid; }
+  .drawer-grid { display: grid; grid-template-columns: 92px 1fr; gap: 6px 10px; font-size: 12.5px; align-items: baseline; }
+  .d-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-muted); }
+  .d-val { color: var(--ink-2); line-height: 1.5; }
+  .d-val code {
+    font-family: var(--mono); font-size: 11.5px; color: #93C5FD;
+    background: rgba(15, 23, 42, 0.9); border: 1px solid var(--ink-border);
+    padding: 1px 5px; border-radius: 4px;
+  }
+  .drawer-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 6px; border-top: 1px solid rgba(36,50,66,0.55); flex-wrap: wrap; }
+
+  .modal-foot {
+    padding: 12px 20px;
+    border-top: 1px solid var(--ink-border);
+    background: rgba(12, 19, 28, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .toast {
+    position: fixed; bottom: 18px; right: 18px; background: var(--surface);
+    border: 1px solid var(--brand); color: var(--ink); padding: 10px 14px;
+    border-radius: var(--radius); box-shadow: var(--shadow-md); font-size: 12.5px; display: none;
+  }
+</style>
+</head>
+<body>
+
+<div class="modal">
+  <div class="modal-head">
+    <div class="head-title">
+      <span>Audit Results</span>
+      <span class="quick-tag">Quick Run · Hot Paths</span>
+      <span class="head-meta">docs/audits/audit-2026-12-07.md</span>
+    </div>
+    <div class="group">
+      <button type="button" class="btn" id="toggle-all-btn">Expand All</button>
+      <button type="button" class="btn">Close</button>
+    </div>
+  </div>
+
+  <!-- Compact single-row severity + category + search bar -->
+  <div class="toolbar">
+    <div class="group" id="sev-bar">
+      <button type="button" class="sev-tab active" data-sev="all">All <span class="cnt">6</span></button>
+      <button type="button" class="sev-tab" data-sev="P0">P0 <span class="cnt c-p0">0</span></button>
+      <button type="button" class="sev-tab" data-sev="P1">P1 <span class="cnt c-p1">3</span></button>
+      <button type="button" class="sev-tab" data-sev="P2">P2 <span class="cnt c-p2">2</span></button>
+      <button type="button" class="sev-tab" data-sev="P3">P3 <span class="cnt c-p3">1</span></button>
+    </div>
+    <div class="group">
+      <input class="search" id="search" type="search" placeholder="Filter findings or files..." />
+      <button type="button" class="btn" id="sel-p01">Select P0/P1</button>
+      <button type="button" class="btn" id="sel-clear">Clear</button>
+    </div>
+  </div>
+
+  <!-- Compact Scannable Findings List -->
+  <div class="list-wrap" id="list-wrap"></div>
+
+  <div class="modal-foot">
+    <span style="font-size:12px;color:var(--ink-muted);" id="sel-summary">3 findings selected — click any row to inspect technical details.</span>
+    <div class="group">
+      <button type="button" class="btn">Open Full HTML Report</button>
+      <button type="button" class="btn btn-blue" id="import-btn">+ Add Selected to Roadmap (3)</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const FINDINGS = [
+  {
+    num: 1, sev: "P1", cat: "Bug", checked: true, open: false,
+    title: "Disconnecting one staff member wipes site-wide Zoom/Outlook credentials",
+    tldr: "Disconnect falls through to the shared site connector even when targeting a single staff ID.",
+    impact: "Disconnecting one staff member clears the site-wide broker flag, Amelia Outlook/Teams settings, and S2S Zoom credentials for everyone.",
+    detail: "`ConnectOps::disconnect()` guards `clearZoomConnection()` and `clearOutlookConnection()` with `if (0 === $staffId)`, yet unconditionally falls through to `$this->connectors[$service]->disconnect()`.",
+    fileShort: "ConnectOps.php:180",
+    fileFull: "plugin/mycalenda/src/Connect/ConnectOps.php:180"
+  },
+  {
+    num: 2, sev: "P1", cat: "Bug", checked: true, open: false,
+    title: "Per-staff OAuth connections are ignored when no site-wide connection exists",
+    tldr: "Staff with their own Google/Zoom/Outlook link never get calendar events unless a site-wide account is also linked.",
+    impact: "A staff member who connects their own Google, Zoom, or Outlook account on a site without a site-wide connection never receives calendar events or video links.",
+    detail: "`BookingLifecycleHook::onAppointmentAdded()` returns early on `!$this->isProviderConnected()` (which only checks `$staff_id = 0`) before reading `$staffId`, and `Page::recordOAuthReturn()` ignores `$_GET['oauth_staff_id']`.",
+    fileShort: "BookingLifecycleHook.php:85",
+    fileFull: "plugin/mycalenda/src/Connect/BookingLifecycleHook.php:85; plugin/mycalenda/src/Settings/Page.php:91"
+  },
+  {
+    num: 3, sev: "P1", cat: "Bug", checked: true, open: false,
+    title: "Hidden directory listings can be re-published immediately by the site owner",
+    tldr: "Operator moderation uses the same flag that normal site settings overwrite on save.",
+    impact: "A spammed or abusive site hidden by an operator in the console can immediately re-publish itself to the public directory by saving Settings in WordPress.",
+    detail: "`DirectoryStore::setListed()` hides a listing by flipping `opted_in = 0` on the same column that `DirectoryStore::upsert()` overwrites from signed site pushes (`POST /api/directory/listing`), with no separate moderation lock column.",
+    fileShort: "DirectoryStore.php:97",
+    fileFull: "control-app/src/Directory/DirectoryStore.php:97,313"
+  },
+  {
+    num: 4, sev: "P2", cat: "Security", checked: false, open: false,
+    title: "OAuth return GET parameters mutate plugin options without CSRF protection",
+    tldr: "Any forged GET link can overwrite stored OAuth connection status and email in wp_options.",
+    impact: "An attacker can trick an admin into visiting a crafted URL that tampers with OAuth connection options without a nonce or pending state check.",
+    detail: "`Page::recordOAuthReturn()` reads `$_GET['oauth_connected']` and `$_GET['oauth_email']` on a plain GET request with no nonce or per-user pending transient (unlike `SquareOAuthReturn`) and writes them directly to `wp_options`.",
+    fileShort: "Page.php:91",
+    fileFull: "plugin/mycalenda/src/Settings/Page.php:91"
+  },
+  {
+    num: 5, sev: "P2", cat: "Refactor", checked: false, open: false,
+    title: "Duplicate HMAC verification helper across webhook and portal auth",
+    tldr: "Same signature check is copy-pasted in two classes; collapse into one shared helper.",
+    impact: "Reduces maintenance drift and guarantees identical constant-time signature checks with zero behavior change.",
+    detail: "Extract shared HMAC verification from `PortalAuth::verify()` and `WebhookVerifier::check()` into `Security\\Signature::verify()`.",
+    fileShort: "PortalAuth.php:42",
+    fileFull: "control-app/src/Auth/PortalAuth.php:42"
+  },
+  {
+    num: 6, sev: "P3", cat: "Performance", checked: false, open: false,
+    title: "Fleet status endpoint queries each site's health row individually",
+    tldr: "N+1 query pattern on the operator dashboard; replace with a single batched IN query.",
+    impact: "Keeps operator console load times flat as fleet size grows past 100 sites.",
+    detail: "`StatusRepository::listFleet()` loops over site IDs and calls `findLatestHealth($id)` per row instead of a single grouped `WHERE site_id IN (...)` query.",
+    fileShort: "StatusRepository.php:74",
+    fileFull: "control-app/src/Fleet/StatusRepository.php:74"
+  }
+];
+
+let sevFilter = "all";
+let allExpanded = false;
+
+function esc(s) {
+  return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+function fmtCode(s) {
+  return esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
+}
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.style.display = "none"; }, 3200);
+}
+
+function updateCounts() {
+  const n = FINDINGS.filter((f) => f.checked).length;
+  document.getElementById("import-btn").textContent = `+ Add Selected to Roadmap (${n})`;
+  document.getElementById("import-btn").disabled = n === 0;
+  document.getElementById("sel-summary").textContent = n
+    ? `${n} finding${n === 1 ? "" : "s"} selected — click any row to inspect technical details.`
+    : "Click any row to expand details, or check boxes to add to ROADMAP.md.";
+}
+
+function render() {
+  const q = (document.getElementById("search").value || "").toLowerCase();
+  const rows = FINDINGS.filter((f) => {
+    if (sevFilter !== "all" && f.sev !== sevFilter) return false;
+    if (q && !(f.title + " " + f.tldr + " " + f.fileFull + " " + f.cat).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const wrap = document.getElementById("list-wrap");
+  if (!rows.length) {
+    wrap.innerHTML = `<div style="text-align:center;color:var(--ink-muted);padding:24px;">No matching findings.</div>`;
+    updateCounts();
+    return;
+  }
+  wrap.innerHTML = rows.map((f) => `
+    <div class="finding-row ${f.checked ? "selected" : ""} ${f.open ? "open" : ""}" data-num="${f.num}">
+      <div class="row-summary" data-toggle="${f.num}">
+        <input type="checkbox" data-cb="${f.num}" ${f.checked ? "checked" : ""} />
+        <span class="sev sev-${f.sev}">${f.sev}</span>
+        <span class="cat-pill">${esc(f.cat)}</span>
+        <div class="main-txt">
+          <div class="f-title">${esc(f.title)}</div>
+          <div class="f-tldr">${esc(f.tldr)}</div>
+        </div>
+        <span class="file-pill" title="${esc(f.fileFull)}">${esc(f.fileShort)}</span>
+        <span class="chev">${f.open ? "Hide ▴" : "Details ▾"}</span>
+      </div>
+      <div class="row-drawer">
+        <div class="drawer-grid">
+          <span class="d-lbl">Impact</span><span class="d-val">${fmtCode(f.impact)}</span>
+          <span class="d-lbl">Technical</span><span class="d-val">${fmtCode(f.detail)}</span>
+          <span class="d-lbl">Location</span><span class="d-val"><code>${esc(f.fileFull)}</code></span>
+        </div>
+        <div class="drawer-foot">
+          <span style="font-size:11.5px;color:var(--ink-muted);">Finding #${f.num} · ${esc(f.sev)} ${esc(f.cat)}</span>
+          <button type="button" class="btn" data-add-one="${f.num}">+ Add This to Roadmap</button>
+        </div>
+      </div>
+    </div>
+  `).join("");
+
+  wrap.querySelectorAll("[data-cb]").forEach((cb) => {
+    cb.onclick = (e) => e.stopPropagation();
+    cb.onchange = () => {
+      const f = FINDINGS.find((x) => x.num === Number(cb.dataset.cb));
+      if (f) f.checked = cb.checked;
+      render();
+    };
+  });
+  wrap.querySelectorAll("[data-toggle]").forEach((row) => {
+    row.onclick = () => {
+      const f = FINDINGS.find((x) => x.num === Number(row.dataset.toggle));
+      if (f) f.open = !f.open;
+      render();
+    };
+  });
+  wrap.querySelectorAll("[data-add-one]").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const f = FINDINGS.find((x) => x.num === Number(btn.dataset.addOne));
+      if (f) showToast(`Added #${f.num} (${f.sev}) to ROADMAP.md as a ready ticket.`);
+    };
+  });
+  updateCounts();
+}
+
+document.querySelectorAll("[data-sev]").forEach((b) => {
+  b.onclick = () => {
+    sevFilter = b.dataset.sev;
+    document.querySelectorAll("[data-sev]").forEach((x) => x.classList.toggle("active", x === b));
+    render();
+  };
+});
+document.getElementById("search").oninput = render;
+document.getElementById("sel-p01").onclick = () => { FINDINGS.forEach((f) => { f.checked = f.sev === "P0" || f.sev === "P1"; }); render(); };
+document.getElementById("sel-clear").onclick = () => { FINDINGS.forEach((f) => { f.checked = false; }); render(); };
+document.getElementById("toggle-all-btn").onclick = () => {
+  allExpanded = !allExpanded;
+  FINDINGS.forEach((f) => { f.open = allExpanded; });
+  document.getElementById("toggle-all-btn").textContent = allExpanded ? "Collapse All" : "Expand All";
+  render();
+};
+document.getElementById("import-btn").onclick = () => {
+  const n = FINDINGS.filter((f) => f.checked).length;
+  showToast(`Imported ${n} finding${n === 1 ? "" : "s"} into ROADMAP.md!`);
+};
+
+render();
+</script>
+</body>
+</html>
