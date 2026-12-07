@@ -1386,6 +1386,19 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(g_st.get("exit_code"), 1)
         self.assertIn("1 uncommitted file", g_st.get("message", ""))
 
+        # Verify untracked .claude-flow/ and .swarm/ runtime dirs do NOT block merge_and_cleanup_worktree
+        (wt_info[0] / "dirty.txt").unlink()
+        (wt_info[0] / "clean.txt").write_text("shipped\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(wt_info[0]), "add", "clean.txt"], check=True)
+        subprocess.run(["git", "-C", str(wt_info[0]), "commit", "-q", "-m", "add clean"], check=True)
+        (wt_info[0] / ".claude-flow").mkdir(exist_ok=True)
+        (wt_info[0] / ".claude-flow" / "state.json").write_text("{}\n", encoding="utf-8")
+        (wt_info[0] / ".swarm").mkdir(exist_ok=True)
+        (wt_info[0] / ".swarm" / "db.sqlite").write_text("x\n", encoding="utf-8")
+        ok, err = roadmap.merge_and_cleanup_worktree(repo, "GD-01")
+        self.assertTrue(ok, err)
+        self.assertFalse(wt_info[0].exists())
+
 
 if __name__ == "__main__":
     unittest.main()

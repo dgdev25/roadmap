@@ -28,6 +28,7 @@ from .git_ops import (
     ensure_ticket_worktree,
     git_short_head,
     is_git_repo,
+    is_ignored_worktree_path,
     merge_and_cleanup_worktree,
     worktree_branch_for,
     worktree_path_for,
@@ -941,7 +942,7 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
                     )
                     return sum(
                         1 for ln in (st_res.stdout or "").splitlines()
-                        if ln.strip() and not ln[3:].strip().startswith(".roadmap/")
+                        if ln.strip() and not is_ignored_worktree_path(ln[3:])
                     )
 
                 dirty_count = _dirty_file_count()

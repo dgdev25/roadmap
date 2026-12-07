@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
 from .storage import write_text_atomic
+
+IGNORED_WORKTREE_PREFIXES = (".roadmap/", ".claude-flow/", ".swarm/", ".claude/")
+
+
+def is_ignored_worktree_path(rel_path: str) -> bool:
+    p = rel_path.strip().strip('"')
+    return any(p == pref.rstrip("/") or p.startswith(pref) for pref in IGNORED_WORKTREE_PREFIXES)
 
 
 def is_git_repo(repo_root: Path) -> bool:
@@ -69,7 +77,7 @@ def check_ticket_branch_merged(repo_root: Path, item_id: str) -> tuple[bool, str
         )
         dirty_lines = [
             ln for ln in (status_res.stdout or "").splitlines()
-            if ln.strip() and not ln[3:].strip().startswith(".roadmap/")
+            if ln.strip() and not is_ignored_worktree_path(ln[3:])
         ]
         if dirty_lines:
             return (
@@ -117,7 +125,7 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str) -> tuple[bool, str
         )
         dirty_lines = [
             ln for ln in (status_res.stdout or "").splitlines()
-            if ln.strip() and not ln[3:].strip().startswith(".roadmap/")
+            if ln.strip() and not is_ignored_worktree_path(ln[3:])
         ]
         if dirty_lines:
             return False, f"Worktree {wt} has uncommitted changes ({len(dirty_lines)} path(s)); commit or stash them before finishing."
@@ -139,12 +147,27 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str) -> tuple[bool, str
             )
             return False, f"Failed to merge branch '{branch}': {err_msg}"
     if wt.exists():
-        subprocess.run(
+        # Clean ignored agent runtime directories so `git worktree remove` succeeds without --force
+        for pref in IGNORED_WORKTREE_PREFIXES:
+            r_dir = wt / pref.rstrip("/")
+            if r_dir.exists() and not r_dir.is_symlink():
+                try:
+                    shutil.rmtree(r_dir)
+                except OSError:
+                    pass
+        rm_res = subprocess.run(
             ["git", "-C", str(repo_root), "worktree", "remove", str(wt)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
         )
+        if rm_res.returncode != 0 and wt.exists():
+            subprocess.run(
+                ["git", "-C", str(repo_root), "worktree", "remove", "--force", str(wt)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
     if branch_exists:
         subprocess.run(
             ["git", "-C", str(repo_root), "branch", "-d", branch],
