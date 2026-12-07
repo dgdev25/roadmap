@@ -1,0 +1,347 @@
+"""Coding CLI detection, dynamic model discovery, and CLI command builders (stdlib only)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+SUPPORTED_CLIS = ("claude", "codex", "agy", "grok")
+
+
+def detect_installed_clis() -> list[str]:
+    return [name for name in SUPPORTED_CLIS if shutil.which(name)]
+
+
+def default_roles(installed: list[str]) -> dict[str, str]:
+    if len(installed) >= 3:
+        return {"planner": installed[0], "builder": installed[1], "tester": installed[2]}
+    if len(installed) == 2:
+        return {"planner": installed[0], "builder": installed[1], "tester": installed[0]}
+    if len(installed) == 1:
+        return {"planner": "none", "builder": installed[0], "tester": "none"}
+    return {"planner": "none", "builder": "none", "tester": "none"}
+
+
+def allowed_clis_for_role(role: str, installed: list[str]) -> set[str]:
+    allowed = set(installed)
+    if os.environ.get("ROADMAP_AGENT_CMD", "").strip():
+        allowed.add("custom")
+    if role != "builder":
+        allowed.add("none")
+    return allowed
+
+
+def effective_roles(cfg: dict, installed: list[str] | None = None) -> dict[str, str]:
+    avail = installed if installed is not None else detect_installed_clis()
+    defaults = default_roles(avail)
+    raw = cfg.get("roles") if isinstance(cfg.get("roles"), dict) else {}
+    custom_env = bool(os.environ.get("ROADMAP_AGENT_CMD", "").strip())
+    valid_opt = set(avail) | {"none"} | ({"custom"} if custom_env else set())
+    valid_req = set(avail) | ({"custom"} if custom_env else set())
+    out: dict[str, str] = {}
+    for role in ("planner", "builder", "tester"):
+        val = str(raw.get(role, "")).strip().lower()
+        allowed = valid_req if role == "builder" else valid_opt
+        if val in allowed:
+            out[role] = val
+        elif custom_env and role == "builder":
+            out[role] = "custom"
+        else:
+            out[role] = defaults[role]
+    return out
+
+
+_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$")
+_EFFORT_LABELS = {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "XHigh",
+    "max": "Max",
+    "ultra": "Ultra",
+}
+_MODEL_CACHE_LOCK = threading.Lock()
+_MODEL_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
+_MODEL_CACHE_TTL_SEC = 900.0
+
+
+def _sanitize_model_id(raw: object) -> str:
+    val = str(raw or "").strip()
+    if not val or val.lower() in ("default", "none", "auto"):
+        return ""
+    return val if _MODEL_ID_RE.fullmatch(val) else ""
+
+
+def _split_model_effort(raw: str) -> tuple[str, str]:
+    if "@" in raw:
+        base, eff = raw.rsplit("@", 1)
+        eff_low = eff.strip().lower()
+        if base and re.fullmatch(r"[a-z0-9_-]{1,20}", eff_low):
+            return base, eff_low
+    return raw, ""
+
+
+def _effort_label(effort: str) -> str:
+    low = effort.strip().lower()
+    return _EFFORT_LABELS.get(low, low.title())
+
+
+def effective_models(cfg: dict) -> dict[str, str]:
+    saved = cfg.get("models") if isinstance(cfg.get("models"), dict) else {}
+    return {
+        role: _sanitize_model_id(saved.get(role, ""))
+        for role in ("planner", "builder", "tester")
+    }
+
+
+def effective_audit_config(cfg: dict, installed: list[str] | None = None) -> dict:
+    clis = installed if installed is not None else detect_installed_clis()
+    saved = cfg.get("audit") if isinstance(cfg.get("audit"), dict) else {}
+    default_cli = "claude" if "claude" in clis else (clis[0] if clis else "none")
+    raw_cli = str(saved.get("cli", "")).strip().lower()
+    cli = raw_cli if raw_cli in clis else default_cli
+    model = _sanitize_model_id(saved.get("model", ""))
+    raw_scope = saved.get("scope")
+    valid_scopes = ("bugs", "refactor", "features")
+    if isinstance(raw_scope, list):
+        scope = [s for s in (str(x).strip().lower() for x in raw_scope) if s in valid_scopes]
+    else:
+        scope = ["bugs", "refactor"]
+    if not scope:
+        scope = ["bugs", "refactor"]
+    depth = str(saved.get("depth", "quick")).strip().lower()
+    if depth not in ("quick", "deep"):
+        depth = "quick"
+    return {"cli": cli, "model": model, "scope": scope, "depth": depth}
+
+
+def _discover_agy_models() -> list[dict[str, str]]:
+    exe = shutil.which("agy")
+    if not exe:
+        return []
+    try:
+        res = subprocess.run([exe, "models"], capture_output=True, text=True, timeout=8, check=False)
+    except Exception:
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for line in (res.stdout or "").splitlines():
+        raw = line.strip()
+        if not raw or raw.lower().startswith("fetching"):
+            continue
+        parts = [p.strip() for p in line.split("\t") if p.strip()]
+        mid = _sanitize_model_id(parts[0] if parts else "")
+        if not mid or mid in seen:
+            continue
+        label = parts[1] if len(parts) > 1 else mid
+        seen.add(mid)
+        out.append({"id": mid, "label": label})
+    return out
+
+
+def _discover_grok_models() -> list[dict[str, str]]:
+    exe = shutil.which("grok")
+    if not exe:
+        return []
+    try:
+        res = subprocess.run([exe, "models"], capture_output=True, text=True, timeout=8, check=False)
+    except Exception:
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for line in (res.stdout or "").splitlines():
+        m = re.match(r"^\s*[*-]\s+([A-Za-z0-9][A-Za-z0-9._:/@-]+)(.*)$", line)
+        if not m:
+            continue
+        mid = _sanitize_model_id(m.group(1))
+        if not mid or mid in seen:
+            continue
+        seen.add(mid)
+        for eff in ("low", "medium", "high"):
+            out.append({"id": f"{mid}@{eff}", "label": f"{mid} ({_effort_label(eff)})"})
+    return out
+
+
+def _discover_codex_models() -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for p in (Path.home() / ".codex" / "models_cache.json", Path.home() / ".codex" / "models.json"):
+        if not p.exists() or p.is_symlink():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            continue
+        entries = data.get("models", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            if str(entry.get("visibility", "list")).lower() == "hide":
+                continue
+            mid = _sanitize_model_id(entry.get("slug") or entry.get("id") or "")
+            if not mid or mid in seen:
+                continue
+            label = str(entry.get("display_name") or entry.get("name") or mid).strip() or mid
+            seen.add(mid)
+            levels = [
+                str(lvl.get("effort", "")).strip().lower()
+                for lvl in (entry.get("supported_reasoning_levels") or [])
+                if isinstance(lvl, dict) and str(lvl.get("effort", "")).strip()
+            ]
+            if levels:
+                for eff in levels:
+                    out.append({"id": f"{mid}@{eff}", "label": f"{label} ({_effort_label(eff)})"})
+            else:
+                out.append({"id": mid, "label": label})
+        if out:
+            break
+    return out
+
+
+def _discover_claude_efforts() -> list[str]:
+    default_efforts = ["low", "medium", "high", "xhigh", "max"]
+    exe = shutil.which("claude")
+    if not exe:
+        return default_efforts
+    try:
+        res = subprocess.run([exe, "--help"], capture_output=True, text=True, timeout=5, check=False)
+        txt = (res.stdout or "") + "\n" + (res.stderr or "")
+        m = re.search(r"--effort\s+<[^>]+>.*?\(([a-z0-9_,\s-]+)\)", txt, re.IGNORECASE | re.DOTALL)
+        if m:
+            found = [tok.strip().lower() for tok in m.group(1).split(",") if tok.strip()]
+            if found:
+                return found
+    except Exception:
+        pass
+    return default_efforts
+
+
+def _discover_claude_models() -> list[dict[str, str]]:
+    efforts = _discover_claude_efforts()
+    base_models: list[tuple[str, str]] = [
+        ("opus", "Opus"),
+        ("sonnet", "Sonnet"),
+        ("haiku", "Haiku"),
+    ]
+    seen = {mid for mid, _ in base_models}
+    settings_path = Path.home() / ".claude" / "settings.json"
+    if settings_path.exists() and not settings_path.is_symlink():
+        try:
+            sdata = json.loads(settings_path.read_text(encoding="utf-8", errors="replace"))
+            sm = _sanitize_model_id(sdata.get("model", "")) if isinstance(sdata, dict) else ""
+            if sm and sm not in seen:
+                seen.add(sm)
+                base_models.append((sm, sm))
+        except Exception:
+            pass
+    api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if api_key:
+        try:
+            req = urllib.request.Request(
+                "https://api.anthropic.com/v1/models",
+                headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+                for entry in payload.get("data", []) if isinstance(payload, dict) else []:
+                    if not isinstance(entry, dict):
+                        continue
+                    mid = _sanitize_model_id(entry.get("id", ""))
+                    if not mid or mid in seen:
+                        continue
+                    label = str(entry.get("display_name") or mid).strip() or mid
+                    seen.add(mid)
+                    base_models.append((mid, label))
+        except Exception:
+            pass
+    out: list[dict[str, str]] = []
+    for mid, label in base_models:
+        for eff in efforts:
+            out.append({"id": f"{mid}@{eff}", "label": f"{label} ({_effort_label(eff)})"})
+    return out
+
+
+def discover_models_for_cli(cli: str, *, force_refresh: bool = False) -> list[dict[str, str]]:
+    name = cli.strip().lower()
+    if name not in SUPPORTED_CLIS:
+        return []
+    now = time.time()
+    with _MODEL_CACHE_LOCK:
+        cached = _MODEL_CACHE.get(name)
+        if cached and not force_refresh and (now - cached[0]) < _MODEL_CACHE_TTL_SEC:
+            return list(cached[1])
+    if name == "agy":
+        found = _discover_agy_models()
+    elif name == "grok":
+        found = _discover_grok_models()
+    elif name == "codex":
+        found = _discover_codex_models()
+    elif name == "claude":
+        found = _discover_claude_models()
+    else:
+        found = []
+    with _MODEL_CACHE_LOCK:
+        _MODEL_CACHE[name] = (now, list(found))
+    return found
+
+
+def discover_all_models(installed_clis: list[str] | None = None, *, force_refresh: bool = False) -> dict:
+    clis = installed_clis if installed_clis is not None else detect_installed_clis()
+    models_by_cli = {c: discover_models_for_cli(c, force_refresh=force_refresh) for c in clis}
+    return {
+        "models": models_by_cli,
+        "fetched_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+def command_for_cli(cli: str, prompt: str, model: str | None = None) -> tuple[str, list[str]] | None:
+    custom = os.environ.get("ROADMAP_AGENT_CMD", "").strip()
+    if custom:
+        import shlex
+        return (cli if cli and cli != "none" else "custom"), shlex.split(custom) + [prompt]
+    name = cli.strip().lower()
+    if name not in SUPPORTED_CLIS:
+        return None
+    exe = shutil.which(name)
+    if not exe:
+        return None
+    m = _sanitize_model_id(model)
+    base_m, effort = _split_model_effort(m)
+    if name == "claude":
+        cmd = [exe, "-p", prompt]
+        if base_m:
+            cmd.extend(["--model", base_m])
+        if effort:
+            cmd.extend(["--effort", effort])
+        cmd.extend(["--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose"])
+        return "claude", cmd
+    if name == "codex":
+        cmd = [exe, "exec"]
+        if base_m:
+            cmd.extend(["-m", base_m])
+        if effort:
+            cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
+        cmd.extend(["--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", prompt])
+        return "codex", cmd
+    if name == "agy":
+        cmd = [exe, "-p", prompt]
+        if m:
+            cmd.extend(["--model", m])
+        cmd.extend(["--dangerously-skip-permissions", "--output-format", "stream-json"])
+        return "agy", cmd
+    if name == "grok":
+        cmd = [exe, "-p", prompt]
+        if base_m:
+            cmd.extend(["-m", base_m])
+        if effort:
+            cmd.extend(["--effort", effort])
+        return "grok", cmd
+    return None
+
+

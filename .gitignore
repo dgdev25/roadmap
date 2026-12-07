@@ -1,4 +1,5 @@
 __pycache__/
 *.pyc
 .roadmap/
+/mockups/
 .DS_Store

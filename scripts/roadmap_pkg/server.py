@@ -1,0 +1,986 @@
+"""Live Kanban + SSE + /commits HTTP server and HTML board renderers (stdlib only)."""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import hmac
+import html
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from dataclasses import asdict
+from pathlib import Path
+
+from . import ROADMAP_SCRIPT, SCRIPTS_DIR, resolve_override
+from .audit import (
+    _audit_renderer_path,
+    active_audit_info,
+    audit_log_path_for,
+    cancel_active_audit,
+    import_audit_findings_to_roadmap,
+    latest_audit_md_path,
+    parse_latest_audit,
+    spawn_audit_task,
+)
+from .cli_models import (
+    _sanitize_model_id,
+    allowed_clis_for_role,
+    detect_installed_clis,
+    discover_all_models,
+    effective_audit_config,
+    effective_models,
+    effective_roles,
+)
+from .commits import get_commit_diff, list_run_commits
+from .git_ops import (
+    ensure_roadmap_gitignored,
+    git_short_head,
+    is_git_repo,
+    merge_and_cleanup_worktree,
+    worktree_branch_for,
+    worktree_path_for,
+)
+from .parser import (
+    RoadmapItem,
+    _epic_slug_and_label,
+    _extract_blocked_block,
+    _extract_completed_block,
+    _extract_completed_sha,
+    _extract_story,
+    analyze_dependencies,
+    parse_roadmap,
+    set_item_status,
+)
+from .runner import (
+    _detached_popen_kwargs,
+    _server_alive,
+    active_run_info,
+    active_runs_info,
+    add_ticket_comment,
+    cancel_active_run,
+    ensure_auto_started,
+    find_ticket_mockups,
+    load_run_statuses,
+    load_ticket_comments,
+    plan_path_for,
+    resolve_ticket_mockup,
+    resume_ticket,
+    server_state_path,
+    spawn_agent_for_ticket,
+)
+from .storage import (
+    _is_safe_contained_path,
+    clamp_max_parallel,
+    load_config,
+    load_history,
+    roadmap_lock,
+    runs_dir_for,
+    save_config,
+    write_text_atomic,
+)
+
+def _extract_completed_date(summary: str) -> str:
+    m = re.search(r"(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?)", summary)
+    return m.group(1) if m else ""
+
+
+def _safe_json_for_html(obj: object) -> str:
+    return (
+        json.dumps(obj, ensure_ascii=True)
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+    )
+
+
+def build_board_state(
+    items: list[RoadmapItem],
+    project_name: str,
+    roadmap_path: Path,
+    api_token: str | None = None,
+) -> tuple[list[dict], dict, str]:
+    hist = load_history(roadmap_path)
+    run_statuses = load_run_statuses(roadmap_path)
+    enriched = []
+    for it in items:
+        epic_id, epic_label = _epic_slug_and_label(it.section)
+        comp_sum, comp_bullets, overview_details = _extract_completed_block(it.details)
+        blk_reason, blk_resolve, overview_details = _extract_blocked_block(overview_details)
+        row = asdict(it)
+        row["epic"] = epic_id
+        row["epicLabel"] = epic_label
+        row["details"] = overview_details
+        row["story"] = _extract_story(overview_details)
+        row["completed_summary"] = comp_sum
+        row["completed_details"] = comp_bullets
+        row["blocked_reason"] = blk_reason
+        row["blocked_resolve"] = blk_resolve
+        row["branch"] = worktree_branch_for(it.id)
+        row["comment_count"] = sum(1 for c in load_ticket_comments(roadmap_path, it.id) if c.get("kind") == "comment")
+        row["completed_sha"] = _extract_completed_sha(comp_sum)
+        row["completed_at"] = hist.get(it.id.upper()) or _extract_completed_date(comp_sum)
+        row["run_status"] = run_statuses.get(it.id.upper())
+        enriched.append(row)
+
+    cfg = load_config(roadmap_path)
+    installed = detect_installed_clis()
+    roles = effective_roles(cfg, installed)
+    active_runs = active_runs_info(roadmap_path)
+    run_info = active_runs[0] if active_runs else None
+    srv_url = None
+    sp = server_state_path(roadmap_path)
+    if sp.exists() and not sp.is_symlink():
+        try:
+            sd = json.loads(sp.read_text(encoding="utf-8"))
+            raw_port = sd.get("port")
+            if isinstance(raw_port, int) and not isinstance(raw_port, bool) and 1 <= raw_port <= 65535:
+                srv_url = f"http://127.0.0.1:{raw_port}/"
+        except Exception:
+            pass
+    now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    meta = {
+        "project": project_name,
+        "updated_at": now_str,
+        "roadmap_path": str(roadmap_path.resolve()),
+        "auto_start": bool(cfg.get("auto_start", False)),
+        "worktrees": bool(cfg.get("worktrees", True)),
+        "plan_approval": bool(cfg.get("plan_approval", False)),
+        "mockup_first": bool(cfg.get("mockup_first", True)),
+        "auto_push": bool(cfg.get("auto_push", False)),
+        "max_parallel": clamp_max_parallel(cfg.get("max_parallel", 1)),
+        "active_run": run_info,
+        "active_runs": active_runs,
+        "installed_clis": installed,
+        "roles": roles,
+        "models": effective_models(cfg),
+        "audit": effective_audit_config(cfg, installed),
+        "audit_running": bool(active_audit_info(roadmap_path)),
+        "server_url": srv_url,
+        "api_token": api_token,
+        "dep_analysis": analyze_dependencies(items),
+    }
+    fp_payload = json.dumps(
+        {
+            "items": enriched,
+            "auto_start": meta["auto_start"],
+            "worktrees": meta["worktrees"],
+            "plan_approval": meta["plan_approval"],
+            "active_run": meta["active_run"],
+            "roles": meta["roles"],
+            "installed_clis": meta["installed_clis"],
+        },
+        sort_keys=True,
+        ensure_ascii=True,
+    )
+    fingerprint = hashlib.sha256(fp_payload.encode("utf-8")).hexdigest()[:16]
+    meta["fingerprint"] = fingerprint
+    return enriched, meta, now_str
+
+
+def render_board_html(
+    items: list[RoadmapItem],
+    project_name: str,
+    roadmap_path: Path,
+    api_token: str | None = None,
+) -> str:
+    enriched, meta, now_str = build_board_state(items, project_name, roadmap_path, api_token=api_token)
+    items_json = _safe_json_for_html(enriched)
+    meta_json = _safe_json_for_html(meta)
+
+    tpl_path = SCRIPTS_DIR / "board_template.html"
+    tpl = tpl_path.read_text(encoding="utf-8")
+    replacements = {
+        "__PROJECT_NAME__": html.escape(project_name),
+        "__UPDATED_AT__": html.escape(now_str),
+        "__ITEMS_JSON__": items_json,
+        "__META_JSON__": meta_json,
+    }
+    return re.sub(
+        r"__(?:PROJECT_NAME|UPDATED_AT|ITEMS_JSON|META_JSON)__",
+        lambda m: replacements[m.group(0)],
+        tpl,
+    )
+
+
+def render_commits_html(project_name: str, api_token: str | None = None) -> str:
+    tpl_path = SCRIPTS_DIR / "commits_template.html"
+    tpl = tpl_path.read_text(encoding="utf-8")
+    meta_json = _safe_json_for_html({"project_name": project_name, "api_token": api_token})
+    replacements = {
+        "__PROJECT_NAME__": html.escape(project_name),
+        "__META_JSON__": meta_json,
+    }
+    return re.sub(
+        r"__(?:PROJECT_NAME|META_JSON)__",
+        lambda m: replacements[m.group(0)],
+        tpl,
+    )
+
+
+def write_board_atomic(board_path: Path, html_str: str) -> None:
+    if board_path.parent.name == ".roadmap":
+        ensure_roadmap_gitignored(board_path.parent.parent)
+    write_text_atomic(board_path, html_str, allowed_root=board_path.parent)
+
+
+
+def open_uri(uri: str, local_path: Path | None = None) -> None:
+    if sys.platform.startswith("win"):
+        target = str(local_path.resolve()) if local_path is not None else uri
+        os.startfile(target)  # type: ignore[attr-defined]
+    elif sys.platform.startswith("linux") and shutil.which("setsid"):
+        subprocess.run(
+            ["setsid", "-f", "xdg-open", uri],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    else:
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        proc = subprocess.Popen(
+            [opener, uri],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            **_detached_popen_kwargs(),
+        )
+        threading.Thread(target=proc.wait, daemon=True).start()
+
+
+def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
+    repo_root = roadmap_path.resolve().parent
+    board_path = repo_root / ".roadmap" / "board.html"
+    session_token = secrets.token_urlsafe(32)
+    allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+    stop_event = threading.Event()
+    restart_requested = threading.Event()
+
+    last_written_fp: list[str | None] = [None]
+
+    def regenerate(*, include_token: bool = False, force_write: bool = False) -> str:
+        items = parse_roadmap(roadmap_path)
+        enriched, meta, now_str = build_board_state(items, repo_root.name, roadmap_path, api_token=None)
+        fp = meta.get("fingerprint")
+        if force_write or fp != last_written_fp[0] or not board_path.exists():
+            static_html = render_board_html(items, repo_root.name, roadmap_path, api_token=None)
+            write_board_atomic(board_path, static_html)
+            last_written_fp[0] = fp
+            if not include_token:
+                return static_html
+        if include_token:
+            return render_board_html(items, repo_root.name, roadmap_path, api_token=session_token)
+        return board_path.read_text(encoding="utf-8")
+
+    auto_start_lock = threading.Lock()
+
+    def maybe_auto_start() -> None:
+        if not auto_start_lock.acquire(blocking=False):
+            return
+        try:
+            ensure_auto_started(roadmap_path)
+        finally:
+            auto_start_lock.release()
+
+    maybe_auto_start()
+    regenerate(force_write=True)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: object) -> None:
+            return
+
+        def _send_json(self, status: int, data: object) -> None:
+            payload = json.dumps(data, ensure_ascii=True).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def _read_json_body(self, max_bytes: int = 4096, *, allow_empty: bool = False) -> tuple[dict | None, bool]:
+            try:
+                length = max(0, min(int(self.headers.get("Content-Length", "0")), max_bytes))
+            except ValueError:
+                length = 0
+            raw = self.rfile.read(length)
+            if not raw and allow_empty:
+                return {}, True
+            try:
+                parsed = json.loads(raw)
+                if not isinstance(parsed, dict):
+                    return None, False
+                return parsed, True
+            except Exception:
+                return None, False
+
+        def _validate_host(self) -> bool:
+            host = (self.headers.get("Host") or "").strip().lower()
+            if host not in allowed_hosts:
+                self._send_json(403, {"ok": False, "error": "Forbidden Host header"})
+                return False
+            return True
+
+        def _validate_post_request(self) -> bool:
+            ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if ctype != "application/json":
+                self._send_json(415, {"ok": False, "code": "unsupported_media_type", "error": "Content-Type must be application/json"})
+                return False
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin and origin not in allowed_origins:
+                self._send_json(403, {"ok": False, "code": "forbidden_origin", "error": f"Forbidden origin ({origin})"})
+                return False
+            sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if sfs and sfs not in ("same-origin", "none"):
+                self._send_json(403, {"ok": False, "code": "cross_site", "error": f"Forbidden cross-site request ({sfs})"})
+                return False
+            token = self.headers.get("X-Roadmap-Token") or ""
+            if not token or not hmac.compare_digest(token, session_token):
+                self._send_json(403, {"ok": False, "code": "invalid_token", "error": "Session token expired (server was already restarted) — reload the page (F5)."})
+                return False
+            return True
+
+        def do_GET(self) -> None:
+            if not self._validate_host():
+                return
+            path = self.path.split("?")[0]
+            if path == "/health":
+                self._send_json(200, {"ok": True, "roadmap": str(roadmap_path.resolve()), "pid": os.getpid()})
+            elif path == "/api/state":
+                maybe_auto_start()
+                items = parse_roadmap(roadmap_path)
+                enriched, meta, _ = build_board_state(items, repo_root.name, roadmap_path, api_token=None)
+                meta.pop("api_token", None)
+                self._send_json(200, {"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")})
+            elif path == "/api/models":
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                force = qs.get("refresh", ["0"])[0] in ("1", "true", "yes")
+                self._send_json(200, discover_all_models(detect_installed_clis(), force_refresh=force))
+            elif path == "/api/audit/latest":
+                latest = parse_latest_audit(roadmap_path)
+                latest["active"] = active_audit_info(roadmap_path)
+                self._send_json(200, latest)
+            elif path == "/api/audit/html":
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                download = qs.get("download", ["0"])[0] in ("1", "true", "yes")
+                latest_md = latest_audit_md_path(roadmap_path)
+                audits_dir = repo_root / "docs" / "audits"
+                if latest_md:
+                    hp = latest_md.with_suffix(".html")
+                    if not hp.exists() and not hp.is_symlink() and _is_safe_contained_path(hp, audits_dir):
+                        renderer = _audit_renderer_path()
+                        if renderer.exists():
+                            try:
+                                subprocess.run(
+                                    [sys.executable, str(renderer), str(latest_md)],
+                                    cwd=str(repo_root),
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                    timeout=20,
+                                    check=False,
+                                )
+                            except Exception:
+                                pass
+                    if hp.exists() and not hp.is_symlink() and _is_safe_contained_path(hp, audits_dir):
+                        body = hp.read_bytes()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/html; charset=utf-8")
+                        self.send_header("Content-Length", str(len(body)))
+                        if download:
+                            safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", hp.name) or "audit-report.html"
+                            self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                self.send_response(404)
+                self.end_headers()
+            elif path == "/api/audit/stream":
+                rdir = runs_dir_for(roadmap_path)
+                lp = audit_log_path_for(roadmap_path)
+                if not _is_safe_contained_path(lp, rdir):
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+
+                def send_audit_sse(event: str, data: object) -> bool:
+                    msg = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=True)}\n\n".encode("utf-8")
+                    try:
+                        self.wfile.write(msg)
+                        self.wfile.flush()
+                        return True
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        return False
+
+                offset = 0
+                mid_file_seek = False
+                if lp.exists():
+                    size = lp.stat().st_size
+                    if size > 65536:
+                        offset = size - 65536
+                        mid_file_seek = True
+                last_key = None
+                idle_ticks = 0
+                while not stop_event.is_set():
+                    act = active_audit_info(roadmap_path)
+                    running_here = bool(act)
+                    key = (running_here, act.get("pid") if act else None)
+                    if key != last_key:
+                        if not send_audit_sse("status", {"running": running_here, "active": act}):
+                            break
+                        last_key = key
+                    if lp.exists():
+                        size = lp.stat().st_size
+                        if size < offset:
+                            offset = 0
+                            mid_file_seek = False
+                        if size > offset:
+                            with open(lp, "rb") as fh:
+                                fh.seek(offset)
+                                chunk = fh.read(size - offset)
+                            if mid_file_seek and b"\n" in chunk:
+                                chunk = chunk.split(b"\n", 1)[1]
+                            mid_file_seek = False
+                            offset = size
+                            batch = chunk.decode("utf-8", errors="replace").splitlines()
+                            if len(batch) > 600:
+                                batch = [f"... ({len(batch) - 600} earlier lines omitted) ..."] + batch[-600:]
+                            if batch:
+                                if not send_audit_sse("batch", {"lines": batch}):
+                                    return
+                            idle_ticks = 0
+                            continue
+                    if not running_here and idle_ticks >= 4:
+                        send_audit_sse("done", {"running": False})
+                        break
+                    idle_ticks += 1
+                    time.sleep(0.25)
+                return
+            elif path.startswith("/api/ticket/") and path.endswith("/comments"):
+                tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/comments")].strip("/"))).name
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", tid):
+                    self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
+                    return
+                self._send_json(200, {"ok": True, "id": tid, "comments": load_ticket_comments(roadmap_path, tid)})
+            elif path.startswith("/api/ticket/") and path.endswith("/plan"):
+                tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/plan")].strip("/"))).name
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", tid):
+                    self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
+                    return
+                pp = plan_path_for(roadmap_path, tid)
+                txt = pp.read_text(encoding="utf-8", errors="replace")[:65536] if (_is_safe_contained_path(pp, pp.parent) and pp.exists()) else ""
+                self._send_json(200, {"ok": True, "id": tid, "exists": bool(txt), "plan": txt})
+            elif path.startswith("/api/ticket/") and path.endswith("/diff"):
+                tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/diff")].strip("/"))).name
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", tid):
+                    self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
+                    return
+                diff_txt = ""
+                source = "none"
+                if is_git_repo(repo_root):
+                    wt = worktree_path_for(repo_root, tid)
+                    if wt.exists() and not wt.is_symlink():
+                        source = f"worktree:{worktree_branch_for(tid)}"
+                        st = subprocess.run(["git", "-C", str(wt), "diff", "--stat", "HEAD"], capture_output=True, text=True, check=False)
+                        log_diff = subprocess.run(["git", "-C", str(repo_root), "diff", "--stat", f"HEAD...{worktree_branch_for(tid)}"], capture_output=True, text=True, check=False)
+                        parts = [p.strip() for p in (log_diff.stdout, st.stdout) if p and p.strip()]
+                        diff_txt = "\n\n".join(parts)[:32768]
+                    else:
+                        items = parse_roadmap(roadmap_path)
+                        match = next((i for i in items if i.id.upper() == tid.upper()), None)
+                        if match:
+                            comp_sum, _, _ = _extract_completed_block(match.details)
+                            sha = _extract_completed_sha(comp_sum)
+                            if sha and re.fullmatch(r"[0-9a-fA-F]{6,40}", sha):
+                                source = f"commit:{sha}"
+                                sh = subprocess.run(["git", "-C", str(repo_root), "show", "--stat", "--oneline", sha], capture_output=True, text=True, check=False)
+                                diff_txt = (sh.stdout or "").strip()[:32768]
+                self._send_json(200, {"ok": True, "id": tid, "source": source, "diff": diff_txt})
+            elif path.startswith("/api/mockup/"):
+                rest = path.split("/api/mockup/", 1)[1].strip("/")
+                parts = rest.split("/", 1)
+                if len(parts) == 2:
+                    item_seg = urllib.parse.unquote(parts[0])
+                    file_seg = urllib.parse.unquote(parts[1])
+                    mp = resolve_ticket_mockup(repo_root, item_seg, file_seg)
+                    if mp:
+                        body = mp.read_bytes()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/html; charset=utf-8")
+                        self.send_header(
+                            "Content-Security-Policy",
+                            "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;",
+                        )
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                self.send_response(404)
+                self.end_headers()
+            elif path.startswith("/api/run-stream/"):
+                tid = Path(urllib.parse.unquote(path.split("/api/run-stream/", 1)[1].strip())).name
+                rdir = runs_dir_for(roadmap_path)
+                lp = rdir / f"{tid}.log"
+                if not _is_safe_contained_path(lp, rdir):
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+
+                def send_sse(event: str, data: object) -> bool:
+                    msg = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=True)}\n\n".encode("utf-8")
+                    try:
+                        self.wfile.write(msg)
+                        self.wfile.flush()
+                        return True
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        return False
+
+                offset = 0
+                mid_file_seek = False
+                if lp.exists():
+                    size = lp.stat().st_size
+                    # Tail last 64KB on initial connect so huge logs open instantly
+                    if size > 65536:
+                        offset = size - 65536
+                        mid_file_seek = True
+                last_status_key = None
+                idle_ticks = 0
+                while not stop_event.is_set():
+                    act = active_run_info(roadmap_path, item_id=tid)
+                    running_here = bool(act and act.get("id", "").upper() == tid.upper())
+                    status_key = (running_here, act.get("stage") if running_here else None, act.get("agent") if running_here else None, act.get("pid") if running_here else None)
+                    if status_key != last_status_key:
+                        if not send_sse("status", {
+                            "running": running_here,
+                            "active": act if running_here else None,
+                            "mockups": find_ticket_mockups(repo_root, tid),
+                        }):
+                            break
+                        last_status_key = status_key
+
+                    if lp.exists():
+                        size = lp.stat().st_size
+                        if size < offset:
+                            offset = 0
+                            mid_file_seek = False
+                        if size > offset:
+                            with open(lp, "rb") as fh:
+                                fh.seek(offset)
+                                chunk = fh.read(size - offset)
+                            if mid_file_seek and b"\n" in chunk:
+                                chunk = chunk.split(b"\n", 1)[1]
+                            mid_file_seek = False
+                            offset = size
+                            batch = chunk.decode("utf-8", errors="replace").splitlines()
+                            if len(batch) > 600:
+                                batch = [f"... ({len(batch) - 600} earlier lines omitted) ..."] + batch[-600:]
+                            if batch:
+                                if not send_sse("batch", {"lines": batch}):
+                                    return
+                            idle_ticks = 0
+                            continue
+
+                    if not running_here and idle_ticks >= 4:
+                        send_sse("done", {"running": False})
+                        break
+                    idle_ticks += 1
+                    if idle_ticks % 20 == 0:
+                        if not send_sse("ping", {"t": int(time.time())}):
+                            break
+                    stop_event.wait(0.25)
+            elif path in ("/", "/board.html"):
+                body = regenerate(include_token=True).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            elif path in ("/commits", "/commits.html"):
+                body = render_commits_html(project_name, api_token=api_token).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            elif path == "/api/commits":
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                tid_q = (qs.get("ticket") or [""])[0].strip() or None
+                items = parse_roadmap(roadmap_path)
+                payload = list_run_commits(
+                    roadmap_path,
+                    items,
+                    active_runs_info(roadmap_path),
+                    _extract_completed_sha,
+                    ticket_id=tid_q,
+                )
+                self._send_json(200, payload)
+            elif path == "/api/commits/diff":
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                sha_q = (qs.get("sha") or [""])[0].strip()
+                file_q = (qs.get("file") or [""])[0].strip() or None
+                res = get_commit_diff(repo_root, sha_q, file_q)
+                self._send_json(200 if res.get("ok") else 400, res)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def do_POST(self) -> None:
+            if not self._validate_host():
+                return
+            if not self._validate_post_request():
+                return
+            path = self.path.split("?", 1)[0]
+            if path == "/api/auto-start":
+                payload, ok = self._read_json_body(4096)
+                if not ok or payload is None or "enabled" not in payload:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body; expected {\"enabled\": bool}"})
+                    return
+                enabled = bool(payload["enabled"])
+                save_config(roadmap_path, {"auto_start": enabled})
+                started, run_info = ensure_auto_started(roadmap_path) if enabled else (None, None)
+                regenerate()
+                self._send_json(200, {
+                    "auto_start": enabled,
+                    "started": started.id if started else None,
+                    "agent": run_info["agent"] if run_info else None,
+                    "pid": run_info["pid"] if run_info else None,
+                })
+            elif path == "/api/commits/merge":
+                payload, ok = self._read_json_body(4096)
+                tid = str((payload or {}).get("id", "")).strip()
+                if not ok or not tid or not re.match(r"^[A-Za-z0-9._-]+$", tid):
+                    self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
+                    return
+                with roadmap_lock(roadmap_path):
+                    merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, tid)
+                if not merged_ok:
+                    self._send_json(409, {"ok": False, "error": merge_err})
+                    return
+                regenerate()
+                self._send_json(200, {"ok": True, "id": tid, "head": git_short_head(repo_root)})
+            elif path == "/api/agents":
+                incoming, _ = self._read_json_body(4096, allow_empty=True)
+                incoming = incoming or {}
+                installed = detect_installed_clis()
+                cfg = load_config(roadmap_path)
+                roles = effective_roles(cfg, installed)
+                for role in ("planner", "builder", "tester"):
+                    val = str(incoming.get(role, "")).strip().lower()
+                    if val in allowed_clis_for_role(role, installed):
+                        roles[role] = val
+                models_cfg = effective_models(cfg)
+                if isinstance(incoming.get("models"), dict):
+                    for role in ("planner", "builder", "tester"):
+                        if role in incoming["models"]:
+                            models_cfg[role] = _sanitize_model_id(incoming["models"].get(role, ""))
+                updates: dict[str, object] = {"roles": roles, "models": models_cfg}
+                if "worktrees" in incoming:
+                    updates["worktrees"] = bool(incoming.get("worktrees"))
+                if "plan_approval" in incoming:
+                    updates["plan_approval"] = bool(incoming.get("plan_approval"))
+                if "mockup_first" in incoming:
+                    updates["mockup_first"] = bool(incoming.get("mockup_first"))
+                if "auto_push" in incoming:
+                    updates["auto_push"] = bool(incoming.get("auto_push"))
+                if "max_parallel" in incoming:
+                    updates["max_parallel"] = clamp_max_parallel(incoming.get("max_parallel"))
+                if isinstance(incoming.get("audit"), dict):
+                    ac = effective_audit_config(cfg, installed)
+                    ain = incoming["audit"]
+                    if "cli" in ain and str(ain["cli"]).strip().lower() in installed:
+                        ac["cli"] = str(ain["cli"]).strip().lower()
+                    if "model" in ain:
+                        ac["model"] = _sanitize_model_id(ain["model"])
+                    if isinstance(ain.get("scope"), list):
+                        sc = [s for s in (str(x).strip().lower() for x in ain["scope"]) if s in ("bugs", "refactor", "features")]
+                        if sc:
+                            ac["scope"] = sc
+                    if str(ain.get("depth", "")).strip().lower() in ("quick", "deep"):
+                        ac["depth"] = str(ain["depth"]).strip().lower()
+                    updates["audit"] = ac
+                saved = save_config(roadmap_path, updates)
+                if saved.get("auto_start", False):
+                    ensure_auto_started(roadmap_path)
+                regenerate()
+                self._send_json(200, {
+                    "roles": roles,
+                    "models": effective_models(saved),
+                    "audit": effective_audit_config(saved, installed),
+                    "worktrees": bool(saved.get("worktrees", True)),
+                    "max_parallel": clamp_max_parallel(saved.get("max_parallel", 1)),
+                    "plan_approval": bool(saved.get("plan_approval", False)),
+                    "mockup_first": bool(saved.get("mockup_first", True)),
+                    "auto_push": bool(saved.get("auto_push", False)),
+                    "installed_clis": installed,
+                })
+            elif path == "/api/audit/run":
+                incoming, _ = self._read_json_body(4096, allow_empty=True)
+                incoming = incoming or {}
+                raw_scope = incoming.get("scope")
+                scope = [s for s in (str(x).strip().lower() for x in raw_scope) if s in ("bugs", "refactor", "features")] if isinstance(raw_scope, list) else None
+                run_info = spawn_audit_task(
+                    roadmap_path,
+                    cli=str(incoming.get("cli", "")).strip().lower() or None,
+                    model=incoming.get("model"),
+                    scope=scope,
+                    depth=str(incoming.get("depth", "")).strip().lower() or None,
+                    focus=str(incoming.get("focus", "")).strip(),
+                )
+                if not run_info:
+                    self._send_json(400, {"ok": False, "error": "No supported coding CLI available for audit."})
+                    return
+                self._send_json(200, {"ok": True, "active": run_info})
+            elif path == "/api/audit/cancel":
+                ok, msg = cancel_active_audit(roadmap_path)
+                self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+            elif path == "/api/audit/import":
+                incoming, ok = self._read_json_body(16384)
+                if not ok or not incoming or not isinstance(incoming.get("nums"), list):
+                    self._send_json(400, {"ok": False, "error": "Invalid nums list"})
+                    return
+                nums = [int(n) for n in incoming["nums"] if str(n).isdigit()]
+                added = import_audit_findings_to_roadmap(roadmap_path, nums)
+                if not added:
+                    self._send_json(400, {"ok": False, "error": "No matching audit findings to import."})
+                    return
+                regenerate()
+                self._send_json(200, {"ok": True, "added": added, "count": len(added)})
+            elif path.startswith("/api/ticket/") and path.endswith("/comments"):
+                tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/comments")].strip("/"))).name
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", tid):
+                    self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
+                    return
+                incoming, ok = self._read_json_body(16384)
+                if not ok or not incoming:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                    return
+                body_txt = str(incoming.get("body", "")).strip()
+                author = str(incoming.get("author", "Owner")).strip() or "Owner"
+                if not body_txt:
+                    self._send_json(400, {"ok": False, "error": "Comment cannot be empty"})
+                    return
+                entry = add_ticket_comment(roadmap_path, tid, body_txt, author=author, role="owner", kind="comment")
+                regenerate()
+                self._send_json(200, {"ok": True, "id": tid, "comment": entry, "comments": load_ticket_comments(roadmap_path, tid)})
+            elif path.startswith("/api/ticket/") and path.endswith("/resume"):
+                tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/resume")].strip("/"))).name
+                incoming, _ = self._read_json_body(16384, allow_empty=True)
+                incoming = incoming or {}
+                action = "approve" if str(incoming.get("action", "")).lower() == "approve" else "feedback"
+                msg = str(incoming.get("message", ""))
+                run_info = resume_ticket(roadmap_path, tid, action, msg)
+                regenerate()
+                if not run_info:
+                    self._send_json(400, {"ok": False, "error": "Could not resume ticket"})
+                    return
+                self._send_json(200, {
+                    "ok": True,
+                    "id": tid,
+                    "stage": run_info.get("stage"),
+                    "agent": run_info.get("agent"),
+                })
+            elif path.startswith("/api/ticket/") and path.endswith("/status"):
+                tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/status")].strip("/"))).name
+                incoming, ok = self._read_json_body(2048)
+                if not ok or not incoming:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                    return
+                new_status = str(incoming.get("status", "")).strip().lower()
+                if new_status not in ("todo", "in_progress", "blocked", "done"):
+                    self._send_json(400, {"ok": False, "error": "Invalid status"})
+                    return
+                summary = str(incoming.get("summary", "")).strip() or None
+                reason = str(incoming.get("reason", "")).strip() or None
+                resolve = str(incoming.get("resolve", "")).strip() or None
+                items_now = parse_roadmap(roadmap_path)
+                match_it = next((i for i in items_now if i.id.lower() == tid.lower()), None)
+                if not match_it:
+                    self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
+                    return
+                merged_branch = ""
+                resolved_sha = None
+                with roadmap_lock(roadmap_path):
+                    if new_status == "done":
+                        branch_name = worktree_branch_for(match_it.id)
+                        had_branch = is_git_repo(repo_root) and (
+                            worktree_path_for(repo_root, match_it.id).exists()
+                            or subprocess.run(
+                                ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+                                check=False,
+                            ).returncode == 0
+                        )
+                        if had_branch:
+                            merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, match_it.id)
+                            if not merged_ok:
+                                self._send_json(409, {"ok": False, "error": merge_err})
+                                return
+                            merged_branch = branch_name
+                        resolved_sha = git_short_head(repo_root) if is_git_repo(repo_root) else None
+                    try:
+                        updated = set_item_status(
+                            roadmap_path,
+                            match_it.id,
+                            new_status,
+                            resolved_sha,
+                            summary,
+                            blocked_reason=reason,
+                            blocked_resolve=resolve,
+                        )
+                    except RuntimeError as exc:
+                        code = 400 if new_status == "blocked" else 409
+                        self._send_json(code, {"ok": False, "error": str(exc)})
+                        return
+                if not updated:
+                    self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
+                    return
+                try:
+                    if new_status == "blocked":
+                        act_msg = f"Moved to Blocked — Why: {reason} · To resolve: {resolve}"
+                    elif new_status == "done" and merged_branch:
+                        act_msg = f"Merged {merged_branch} and marked Done"
+                    else:
+                        act_msg = f"Moved status to {new_status.replace('_', ' ').title()}"
+                    add_ticket_comment(roadmap_path, match_it.id, act_msg, author="System", role="system", kind="activity")
+                except Exception:
+                    pass
+                push_msg = ""
+                if new_status == "done" and load_config(roadmap_path).get("auto_push"):
+                    push_ok, push_msg = auto_commit_and_push_roadmap(roadmap_path, match_it.id)
+                    if push_msg:
+                        try:
+                            add_ticket_comment(
+                                roadmap_path,
+                                match_it.id,
+                                push_msg if push_ok else f"Warning: {push_msg}",
+                                author="System",
+                                role="system",
+                                kind="activity",
+                            )
+                        except Exception:
+                            pass
+                regenerate()
+                self._send_json(200, {"ok": True, "id": match_it.id, "status": new_status, "merged_branch": merged_branch, "push_message": push_msg})
+            elif path.startswith("/api/ticket/") and path.endswith("/start"):
+                tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/start")].strip("/"))).name
+                incoming, _ = self._read_json_body(2048, allow_empty=True)
+                incoming = incoming or {}
+                items = parse_roadmap(roadmap_path)
+                item = next((i for i in items if i.id.upper() == tid.upper()), None)
+                if not item:
+                    self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
+                    return
+                was_blocked = item.status == "blocked"
+                skip_planner = was_blocked or bool(incoming.get("skip_planner", False))
+                if item.status != "in_progress":
+                    set_item_status(roadmap_path, item.id, "in_progress", None, None)
+                if was_blocked:
+                    try:
+                        add_ticket_comment(
+                            roadmap_path,
+                            item.id,
+                            "Resumed from Blocked → In Progress (skipping Planner)",
+                            author="System",
+                            role="system",
+                            kind="activity",
+                        )
+                    except Exception:
+                        pass
+                run_info = resolve_override("spawn_agent_for_ticket", spawn_agent_for_ticket)(roadmap_path, item, append_log=was_blocked, skip_planner=skip_planner)
+                regenerate()
+                self._send_json(200, {
+                    "ok": True,
+                    "id": item.id,
+                    "started": bool(run_info),
+                    "stage": run_info.get("stage") if run_info else None,
+                    "agent": run_info.get("agent") if run_info else None,
+                    "skipped_planner": skip_planner,
+                })
+            elif path == "/api/cancel":
+                incoming, _ = self._read_json_body(1024, allow_empty=True)
+                tid = str((incoming or {}).get("id", "")).strip() or None
+                ok, msg = cancel_active_run(roadmap_path, tid)
+                regenerate()
+                self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+            elif path == "/api/shutdown":
+                self._send_json(200, {"ok": True, "message": "Shutting down board server"})
+                stop_event.set()
+                threading.Thread(target=server.shutdown, daemon=True).start()
+            elif path == "/api/restart":
+                self._send_json(200, {"ok": True, "message": "Restarting board server", "port": port})
+                restart_requested.set()
+                stop_event.set()
+                threading.Thread(target=server.shutdown, daemon=True).start()
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.daemon_threads = True
+    sp = server_state_path(roadmap_path)
+    write_text_atomic(
+        sp,
+        json.dumps({"pid": os.getpid(), "port": port, "roadmap": str(roadmap_path.resolve())}) + "\n",
+        allowed_root=sp.parent,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    print(f"Serving live Roadmap Kanban at {url} (Ctrl+C to stop)")
+    if should_open:
+        open_uri(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop_event.set()
+        server.server_close()
+        if sp.exists() and not sp.is_symlink():
+            try:
+                cur = json.loads(sp.read_text(encoding="utf-8"))
+                if int(cur.get("pid", 0)) == os.getpid():
+                    sp.unlink()
+            except Exception:
+                pass
+        if restart_requested.is_set():
+            cmd = [
+                sys.executable,
+                "-B",
+                str(ROADMAP_SCRIPT),
+                "serve",
+                "--port",
+                str(port),
+                str(roadmap_path.resolve()),
+            ]
+            subprocess.Popen(
+                cmd,
+                cwd=str(repo_root),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                **_detached_popen_kwargs(),
+            )
+    return 0
+
+
