@@ -939,6 +939,20 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     set_item_status(roadmap_path, item.id, "in_progress", None, None)
                 if was_blocked:
                     try:
+                        blk_parts = []
+                        if item.blocked_reason:
+                            blk_parts.append(f"Why: {item.blocked_reason}")
+                        if item.blocked_resolve:
+                            blk_parts.append(f"To resolve: {item.blocked_resolve}")
+                        if blk_parts:
+                            add_ticket_comment(
+                                roadmap_path,
+                                item.id,
+                                "Previous blocker to resolve — " + " | ".join(blk_parts),
+                                author="System",
+                                role="system",
+                                kind="comment",
+                            )
                         add_ticket_comment(
                             roadmap_path,
                             item.id,
