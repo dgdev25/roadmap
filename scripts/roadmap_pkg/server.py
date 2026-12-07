@@ -874,7 +874,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                             ).returncode == 0
                         )
                         if had_branch:
-                            merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, match_it.id)
+                            merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, match_it.id, auto_commit=True)
                             if not merged_ok:
                                 self._send_json(409, {"ok": False, "error": merge_err})
                                 return

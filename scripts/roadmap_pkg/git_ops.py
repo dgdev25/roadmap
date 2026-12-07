@@ -104,7 +104,7 @@ def check_ticket_branch_merged(repo_root: Path, item_id: str) -> tuple[bool, str
     return True, ""
 
 
-def merge_and_cleanup_worktree(repo_root: Path, item_id: str) -> tuple[bool, str]:
+def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bool = False) -> tuple[bool, str]:
     if not is_git_repo(repo_root):
         return True, ""
     wt = worktree_path_for(repo_root, item_id)
@@ -128,7 +128,34 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str) -> tuple[bool, str
             if ln.strip() and not is_ignored_worktree_path(ln[3:])
         ]
         if dirty_lines:
-            return False, f"Worktree {wt} has uncommitted changes ({len(dirty_lines)} path(s)); commit or stash them before finishing."
+            if not auto_commit:
+                return False, f"Worktree {wt} has uncommitted changes ({len(dirty_lines)} path(s)); commit or stash them before finishing."
+            # Remove ignored agent runtime dirs first so they are never staged
+            for pref in IGNORED_WORKTREE_PREFIXES:
+                r_dir = wt / pref.rstrip("/")
+                if r_dir.exists() and not r_dir.is_symlink():
+                    try:
+                        shutil.rmtree(r_dir)
+                    except OSError:
+                        pass
+            add_res = subprocess.run(
+                ["git", "-C", str(wt), "add", "-A"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if add_res.returncode != 0:
+                return False, f"Failed to stage worktree changes for {item_id}: {(add_res.stderr or add_res.stdout).strip()}"
+            c_res = subprocess.run(
+                ["git", "-C", str(wt), "commit", "-m", f"chore(roadmap): auto-commit worktree changes for {item_id}"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if c_res.returncode != 0:
+                return False, f"Failed to auto-commit worktree changes for {item_id}: {(c_res.stderr or c_res.stdout).strip()}"
     if branch_exists:
         merge_res = subprocess.run(
             ["git", "-C", str(repo_root), "merge", "--no-edit", branch],

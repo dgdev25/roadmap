@@ -1423,6 +1423,18 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(og_by_id["OG-01"], "todo")
         self.assertEqual(og_by_id["OG-02"], "in_progress")
 
+        # Verify merge_and_cleanup_worktree(..., auto_commit=True) commits dirty files, skips .claude-flow/, and merges cleanly
+        ac_wt = roadmap.ensure_ticket_worktree(repo, "AC-01")
+        assert ac_wt is not None
+        (ac_wt[0] / "new_feature.txt").write_text("auto committed\n", encoding="utf-8")
+        (ac_wt[0] / ".claude-flow").mkdir(exist_ok=True)
+        (ac_wt[0] / ".claude-flow" / "tmp.json").write_text("{}\n", encoding="utf-8")
+        ac_ok, ac_err = roadmap.merge_and_cleanup_worktree(repo, "AC-01", auto_commit=True)
+        self.assertTrue(ac_ok, ac_err)
+        self.assertTrue((repo / "new_feature.txt").exists())
+        self.assertFalse((repo / ".claude-flow").exists())
+        self.assertFalse(ac_wt[0].exists())
+
 
 if __name__ == "__main__":
     unittest.main()
