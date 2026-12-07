@@ -94,6 +94,9 @@ foreach ($root in $TargetRoots) {
   if (Test-Path (Join-Path $SrcDir "scripts\commits_template.html")) {
     Copy-Item (Join-Path $SrcDir "scripts\commits_template.html") (Join-Path $dest "scripts\commits_template.html")
   }
+  if (Test-Path (Join-Path $SrcDir "scripts\analytics_template.html")) {
+    Copy-Item (Join-Path $SrcDir "scripts\analytics_template.html") (Join-Path $dest "scripts\analytics_template.html")
+  }
   if (Test-Path (Join-Path $SrcDir "scripts\roadmap_pkg")) {
     Copy-Item -Recurse (Join-Path $SrcDir "scripts\roadmap_pkg") (Join-Path $dest "scripts\roadmap_pkg")
     $pycache = Join-Path $dest "scripts\roadmap_pkg\__pycache__"

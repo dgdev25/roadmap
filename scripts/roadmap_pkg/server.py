@@ -40,6 +40,7 @@ from .cli_models import (
     effective_models,
     effective_roles,
 )
+from .analytics import compute_analytics
 from .commits import get_commit_diff, list_run_commits, summarize_run_commits
 from .git_ops import (
     ensure_roadmap_gitignored,
@@ -215,6 +216,21 @@ def render_board_html(
 
 def render_commits_html(project_name: str, api_token: str | None = None) -> str:
     tpl_path = SCRIPTS_DIR / "commits_template.html"
+    tpl = tpl_path.read_text(encoding="utf-8")
+    meta_json = _safe_json_for_html({"project_name": project_name, "api_token": api_token})
+    replacements = {
+        "__PROJECT_NAME__": html.escape(project_name),
+        "__META_JSON__": meta_json,
+    }
+    return re.sub(
+        r"__(?:PROJECT_NAME|META_JSON)__",
+        lambda m: replacements[m.group(0)],
+        tpl,
+    )
+
+
+def render_analytics_html(project_name: str, api_token: str | None = None) -> str:
+    tpl_path = SCRIPTS_DIR / "analytics_template.html"
     tpl = tpl_path.read_text(encoding="utf-8")
     meta_json = _safe_json_for_html({"project_name": project_name, "api_token": api_token})
     replacements = {
@@ -627,6 +643,29 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(body)
+            elif path in ("/analytics", "/analytics.html"):
+                body = render_analytics_html(repo_root.name, api_token=session_token).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            elif path == "/api/analytics":
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                rng = (qs.get("range") or ["14d"])[0].strip() or "14d"
+                items = parse_roadmap(roadmap_path)
+                cfg = load_config(roadmap_path)
+                installed = detect_installed_clis()
+                roles = effective_roles(cfg, installed)
+                roles["auditor"] = effective_audit_config(cfg, installed).get("cli", "none")
+                payload = compute_analytics(
+                    roadmap_path,
+                    items,
+                    load_run_statuses(roadmap_path),
+                    roles,
+                    range_key=rng,
+                )
+                self._send_json(200, payload)
             elif path == "/api/commits":
                 qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 tid_q = (qs.get("ticket") or [""])[0].strip() or None

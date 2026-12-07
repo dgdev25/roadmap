@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>__PROJECT_NAME__ — Roadmap Analytics</title>
+<style>
+  :root {
+    --brand:        #1868DB;
+    --brand-hover:  #1458BA;
+    --brand-light:  #F1F6FD;
+    --ink:          #24323D;
+    --ink-2:        #3D4F5C;
+    --ink-muted:    #6B7C8D;
+    --ink-border:   #E0E4E8;
+    --ink-bg:       #F5F6F7;
+    --surface:      #FFFFFF;
+    --surface-2:    #F8FAFC;
+    --radius-sm:    6px;
+    --radius:       10px;
+    --radius-lg:    12px;
+    --shadow:       0 1px 3px rgba(61,79,92,.08);
+    --font:         -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --mono:         ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --green: #15803D; --green-bg: #F0FDF4;
+    --amber: #B45309; --amber-bg: #FFFBEB;
+    --orange: #C2410C; --orange-bg: #FFF7ED;
+    --red:   #DC2626; --red-bg:   #FEF2F2;
+    --gray:  #64748B; --gray-bg:  #F1F5F9;
+  }
+  [data-theme="dark"] {
+    --brand:        #4C9AFF;
+    --brand-hover:  #79B8FF;
+    --brand-light:  rgba(76,154,255,0.14);
+    --ink:          #F1F5F9;
+    --ink-2:        #CBD5E1;
+    --ink-muted:    #94A3B8;
+    --ink-border:   #243242;
+    --ink-bg:       #0C131C;
+    --surface:      #131D2A;
+    --surface-2:    #0F1722;
+    --shadow:       0 1px 4px rgba(0,0,0,.35);
+    --green: #86EFAC; --green-bg: rgba(21,128,61,0.22);
+    --amber: #FCD34D; --amber-bg: rgba(180,83,9,0.22);
+    --orange: #FB923C; --orange-bg: rgba(234,88,12,0.22);
+    --red:   #FCA5A5; --red-bg:   rgba(220,38,38,0.22);
+    --gray:  #CBD5E1; --gray-bg:  rgba(100,116,139,0.22);
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font);
+    background: var(--ink-bg);
+    color: var(--ink);
+    font-size: 13px;
+    line-height: 1.45;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Consistent Topbar */
+  .topbar {
+    position: sticky; top: 0; z-index: 50;
+    background: var(--surface); border-bottom: 1px solid var(--ink-border);
+    padding: 14px 28px; display: flex; align-items: center;
+    justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  }
+  .brand-row { display: flex; align-items: center; gap: 12px; }
+  .brand-badge {
+    width: 34px; height: 34px; border-radius: 9px;
+    background: var(--brand); color: #fff; font-weight: 800; font-size: 15px;
+    display: grid; place-items: center; text-decoration: none;
+    box-shadow: 0 3px 10px rgba(24,104,219,.28);
+  }
+  .eyebrow {
+    font-size: 10.5px; font-weight: 700; letter-spacing: .12em;
+    text-transform: uppercase; color: var(--ink-muted); line-height: 1.1;
+  }
+  .eyebrow em { color: var(--brand); font-style: normal; }
+  .topbar h1 { font-size: 18px; font-weight: 700; letter-spacing: -.3px; color: var(--ink); margin-top: 2px; }
+  .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .btn {
+    border: 1px solid var(--ink-border); background: var(--surface); color: var(--ink-2);
+    font: inherit; font-size: 12.5px; font-weight: 600; padding: 7px 12px;
+    border-radius: var(--radius-sm); cursor: pointer; text-decoration: none;
+    display: inline-flex; align-items: center; gap: 6px; transition: all 150ms ease;
+  }
+  .btn svg { width: 14px; height: 14px; }
+  .btn:hover { border-color: var(--brand); color: var(--brand); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn.active { background: var(--brand-light); border-color: var(--brand); color: var(--brand); }
+  .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block; }
+  .pulse.paused { background: var(--ink-muted); }
+
+  /* Sub-header Range Bar */
+  .subbar {
+    padding: 11px 28px; display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--ink-border); background: var(--surface-2);
+  }
+  .subbar-left { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--ink-muted); flex-wrap: wrap; }
+  .subbar-left strong { color: var(--ink); }
+  .subbar-left code { font-family: var(--mono); font-size: 11px; background: var(--surface); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--ink-border); }
+  .seg { display: inline-flex; background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: 7px; padding: 2px; gap: 2px; }
+  .seg button {
+    border: 0; background: transparent; color: var(--ink-muted); font: inherit;
+    font-size: 11.5px; font-weight: 600; padding: 4px 10px; border-radius: 5px; cursor: pointer;
+  }
+  .seg button.active { background: var(--surface); color: var(--brand); box-shadow: var(--shadow); }
+
+  /* Main Dashboard Grid */
+  .wrap { padding: 20px 28px 40px; max-width: 1440px; width: 100%; margin: 0 auto; display: grid; gap: 18px; }
+
+  /* KPI Strip */
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 960px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 540px) { .kpis { grid-template-columns: 1fr; } }
+  .kpi {
+    background: var(--surface); border: 1px solid var(--ink-border);
+    border-radius: var(--radius); padding: 14px 16px; display: grid; gap: 6px;
+  }
+  .kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .kpi-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-muted); }
+  .kpi-val { font-size: 24px; font-weight: 800; letter-spacing: -.02em; display: flex; align-items: baseline; gap: 8px; }
+  .kpi-sub { font-size: 11.5px; color: var(--ink-muted); }
+
+  .badge { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+  .b-green  { background: var(--green-bg); color: var(--green); }
+  .b-amber  { background: var(--amber-bg); color: var(--amber); }
+  .b-orange { background: var(--orange-bg); color: var(--orange); }
+  .b-red    { background: var(--red-bg); color: var(--red); }
+  .b-brand  { background: var(--brand-light); color: var(--brand); }
+  .b-gray   { background: var(--gray-bg); color: var(--gray); }
+
+  /* 2-Column Chart Rows */
+  .grid-2-1 { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 16px; }
+  .grid-2   { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 980px) { .grid-2-1, .grid-2 { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--ink-border);
+    border-radius: var(--radius-lg); padding: 16px 18px; display: grid; gap: 14px; align-content: start;
+  }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .card-title { font-size: 14px; font-weight: 700; color: var(--ink); }
+  .card-sub { font-size: 11.5px; color: var(--ink-muted); margin-top: 2px; }
+  .src-pill {
+    font-family: var(--mono); font-size: 10px; color: var(--ink-muted);
+    background: var(--ink-bg); border: 1px solid var(--ink-border); padding: 2px 7px; border-radius: 5px; white-space: nowrap;
+  }
+
+  .legend { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 11.5px; color: var(--ink-muted); }
+  .leg-item { display: inline-flex; align-items: center; gap: 6px; }
+  .leg-dot { width: 9px; height: 9px; border-radius: 3px; }
+
+  .mix-wrap { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 16px; align-items: center; }
+  @media (max-width: 480px) { .mix-wrap { grid-template-columns: 1fr; } }
+  .mix-list { display: grid; gap: 10px; }
+  .mix-row { display: grid; gap: 4px; }
+  .mix-top { display: flex; justify-content: space-between; font-size: 12px; gap: 8px; }
+  .mix-bar { height: 7px; border-radius: 999px; background: var(--ink-bg); overflow: hidden; }
+  .mix-fill { height: 100%; border-radius: 999px; }
+
+  .epic-list { display: grid; gap: 12px; }
+  .epic-row { display: grid; gap: 5px; }
+  .epic-top { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; gap: 8px; }
+  .epic-meta { font-family: var(--mono); font-size: 11px; color: var(--ink-muted); white-space: nowrap; }
+  .stack-bar { height: 10px; border-radius: 999px; background: var(--ink-bg); overflow: hidden; display: flex; }
+
+  .tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .tbl th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-muted); padding: 6px 8px; border-bottom: 1px solid var(--ink-border); }
+  .tbl td { padding: 9px 8px; border-bottom: 1px solid var(--ink-border); vertical-align: middle; }
+  .tbl tr:last-child td { border-bottom: 0; }
+  .mono { font-family: var(--mono); }
+  .rate-bar { width: 70px; height: 6px; border-radius: 999px; background: var(--ink-bg); overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 6px; }
+  .rate-fill { height: 100%; border-radius: 999px; background: var(--green); }
+
+  .hot-list { display: grid; gap: 8px; }
+  .hot-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px;
+    padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--ink-border);
+  }
+  .hot-path { font-family: var(--mono); font-size: 11.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hot-warn { font-size: 10.5px; font-weight: 700; color: var(--amber); background: var(--amber-bg); padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
+  .add { color: var(--green); font-family: var(--mono); font-weight: 700; }
+  .del { color: var(--red); font-family: var(--mono); font-weight: 700; }
+  .empty-note { text-align: center; padding: 24px 12px; color: var(--ink-muted); font-size: 12px; border: 1px dashed var(--ink-border); border-radius: 8px; }
+
+  .toast {
+    position: fixed; bottom: 18px; right: 18px;
+    background: var(--surface); border: 1px solid var(--brand); color: var(--ink);
+    padding: 8px 13px; border-radius: 8px; font-size: 12px; font-weight: 600;
+    opacity: 0; pointer-events: none; transition: opacity 150ms ease;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand-row">
+    <a class="brand-badge" href="/?view=board" title="Back to Roadmap Board">R</a>
+    <div>
+      <div class="eyebrow"><em>__PROJECT_NAME__</em> · Live Roadmap · Analytics</div>
+      <h1>Development Roadmap Board</h1>
+    </div>
+  </div>
+  <div class="top-actions">
+    <a class="btn" href="/?view=board">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="5" height="18" rx="1"/><rect x="10" y="3" width="5" height="12" rx="1"/><rect x="17" y="3" width="5" height="15" rx="1"/></svg>
+      Columns
+    </a>
+    <a class="btn" href="/?view=lanes">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="16" width="18" height="4" rx="1"/></svg>
+      By Epic
+    </a>
+    <a class="btn" href="/?view=map">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 6h9M6.2 8.2 10.7 15.8M17.8 8.2 13.3 15.8"/></svg>
+      Dependency Map
+    </a>
+    <a class="btn" href="/commits">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><line x1="3" y1="12" x2="9" y2="12"/><line x1="15" y1="12" x2="21" y2="12"/></svg>
+      Commits
+    </a>
+    <a class="btn active" href="/analytics">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+      Analytics
+    </a>
+    <button class="btn" id="live-btn" type="button" title="Toggle live 5s refresh">
+      <span class="pulse" id="pulse"></span>
+      <span id="live-lbl">Live (5s)</span>
+    </button>
+    <button class="btn" id="restart-btn" type="button" title="Restart the local Kanban board server">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+      <span id="restart-lbl">Restart Server</span>
+    </button>
+    <button class="btn" id="theme-btn" type="button">Dark / Light</button>
+  </div>
+</header>
+
+<div class="subbar">
+  <div class="subbar-left">
+    <strong>Roadmap Health &amp; Delivery Analytics</strong>
+    <span>· Live from <code>ROADMAP.md</code>, <code>history.json</code>, <code>.roadmap/runs/</code>, and <code>git log</code></span>
+  </div>
+  <div class="seg" id="range-seg">
+    <button type="button" data-range="7d">7D</button>
+    <button type="button" class="active" data-range="14d">14D</button>
+    <button type="button" data-range="30d">30D</button>
+    <button type="button" data-range="all">All</button>
+  </div>
+</div>
+
+<main class="wrap">
+  <section class="kpis" id="kpis"></section>
+
+  <section class="grid-2-1">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Roadmap Burndown &amp; Shipped Velocity</div>
+          <div class="card-sub">Remaining open tickets vs. cumulative shipped (dashed = projected completion)</div>
+        </div>
+        <span class="src-pill">history.json + ROADMAP.md</span>
+      </div>
+      <div id="burndown-svg"></div>
+      <div class="legend">
+        <span class="leg-item"><span class="leg-dot" style="background:var(--brand);"></span>Remaining Open</span>
+        <span class="leg-item"><span class="leg-dot" style="background:var(--green);"></span>Cumulative Shipped</span>
+        <span class="leg-item"><span class="leg-dot" style="background:var(--amber);"></span>Projected Completion</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Work Mix by Category</div>
+          <div class="card-sub">Shipped vs. open across Bugs, Features &amp; Security</div>
+        </div>
+        <span class="src-pill">ticket tags</span>
+      </div>
+      <div class="mix-wrap" id="mix-wrap"></div>
+    </div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Epic Progress &amp; Bottlenecks</div>
+          <div class="card-sub">Done, In Progress, Blocked, and To Do per epic</div>
+        </div>
+        <span class="src-pill">ROADMAP.md</span>
+      </div>
+      <div class="epic-list" id="epic-list"></div>
+      <div class="legend">
+        <span class="leg-item"><span class="leg-dot" style="background:var(--green);"></span>Done</span>
+        <span class="leg-item"><span class="leg-dot" style="background:var(--brand);"></span>In Progress</span>
+        <span class="leg-item"><span class="leg-dot" style="background:var(--red);"></span>Blocked</span>
+        <span class="leg-item"><span class="leg-dot" style="background:#475569;"></span>To Do</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Agent Pipeline Reliability</div>
+          <div class="card-sub">Runs, pass rate, and approval pauses per stage</div>
+        </div>
+        <span class="src-pill">.roadmap/runs/*</span>
+      </div>
+      <table class="tbl" id="agent-tbl"></table>
+    </div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Shipped Throughput</div>
+          <div class="card-sub">Tickets completed per bucket colored by category</div>
+        </div>
+        <span class="src-pill">history.json</span>
+      </div>
+      <div id="throughput-svg"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Code Churn &amp; Parallel Conflict Hotspots</div>
+          <div class="card-sub">Most frequently edited files — avoid running parallel tickets on the same hotspot</div>
+        </div>
+        <span class="src-pill">git log --numstat</span>
+      </div>
+      <div class="hot-list" id="hot-list"></div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const META = __META_JSON__;
+const savedTheme = (() => { try { return localStorage.getItem("roadmap_theme"); } catch (_) { return null; } })();
+if (savedTheme === "light" || savedTheme === "dark") {
+  document.documentElement.setAttribute("data-theme", savedTheme);
+}
+
+let activeRange = "14d";
+let liveEnabled = true;
+
+function esc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function apiHeaders() {
+  const h = { "Content-Type": "application/json" };
+  if (META && META.api_token) h["X-Roadmap-Token"] = META.api_token;
+  return h;
+}
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(window.__tt);
+  window.__tt = setTimeout(() => el.classList.remove("show"), 2200);
+}
+
+function renderBurndown(bd) {
+  const days = (bd && bd.days) || [];
+  const open = (bd && bd.open) || [];
+  const shipped = (bd && bd.shipped) || [];
+  if (days.length < 2) {
+    document.getElementById("burndown-svg").innerHTML = `<div class="empty-note">Not enough completion history yet to draw a burndown curve.</div>`;
+    return;
+  }
+  const W = 680, H = 220, padL = 36, padR = 24, padT = 16, padB = 28;
+  const maxY = Math.max(...open, ...shipped, 4) + 2;
+  const n = days.length;
+  const x = (i) => padL + (i / (n - 1)) * (W - padL - padR);
+  const y = (v) => padT + (1 - v / maxY) * (H - padT - padB);
+
+  const openPts = open.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const shipPts = shipped.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const areaOpen = `${padL},${H - padB} ${openPts} ${x(n - 1).toFixed(1)},${H - padB}`;
+
+  let grid = "";
+  for (let g = 0; g <= 4; g++) {
+    const val = Math.round((maxY / 4) * g);
+    const yy = y(val);
+    grid += `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="var(--ink-border)" stroke-dasharray="3,4" />`;
+    grid += `<text x="${padL - 8}" y="${yy + 4}" text-anchor="end" fill="var(--ink-muted)" font-size="10.5" font-family="var(--mono)">${val}</text>`;
+  }
+  const xLabels = days.map((d, i) => `<text x="${x(i)}" y="${H - 8}" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5">${esc(d)}</text>`).join("");
+  const dotsOpen = open.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="3.5" fill="var(--brand)"><title>${esc(days[i])}: ${v} open</title></circle>`).join("");
+  const dotsShip = shipped.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="3.5" fill="var(--green)"><title>${esc(days[i])}: ${v} shipped</title></circle>`).join("");
+
+  const lastOpen = open[n - 1] || 0;
+  const projLine = lastOpen > 0
+    ? `<line x1="${x(n - 1)}" y1="${y(lastOpen)}" x2="${W - 4}" y2="${y(0)}" stroke="var(--amber)" stroke-width="2" stroke-dasharray="5,4" opacity="0.85" />`
+    : "";
+
+  document.getElementById("burndown-svg").innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
+      <defs>
+        <linearGradient id="gOpen" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#4C9AFF" stop-opacity="0.24"/>
+          <stop offset="100%" stop-color="#4C9AFF" stop-opacity="0.01"/>
+        </linearGradient>
+      </defs>
+      ${grid}
+      <polygon points="${areaOpen}" fill="url(#gOpen)" />
+      <polyline points="${openPts}" fill="none" stroke="var(--brand)" stroke-width="2.5" stroke-linejoin="round" />
+      <polyline points="${shipPts}" fill="none" stroke="var(--green)" stroke-width="2.5" stroke-linejoin="round" />
+      ${projLine}
+      ${dotsOpen}${dotsShip}${xLabels}
+    </svg>
+  `;
+}
+
+function renderMix(mix) {
+  const list = mix || [];
+  const total = list.reduce((a, m) => a + m.done + m.open, 0) || 1;
+  const r = 52, C = 2 * Math.PI * r;
+  let offset = 0;
+  const arcs = list.map((m) => {
+    const val = m.done + m.open;
+    const len = (val / total) * C;
+    const seg = `<circle cx="70" cy="70" r="${r}" fill="none" stroke="${esc(m.color)}" stroke-width="18" stroke-dasharray="${len.toFixed(1)} ${(C - len).toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 70 70)" />`;
+    offset += len;
+    return seg;
+  }).join("");
+
+  const rows = list.map((m) => {
+    const tot = m.done + m.open;
+    const pct = tot ? Math.round((m.done / tot) * 100) : 0;
+    return `
+      <div class="mix-row">
+        <div class="mix-top">
+          <span><span class="badge ${esc(m.cls)}">${esc(m.name)}</span></span>
+          <span class="mono" style="color:var(--ink-muted);">${m.done}/${tot} done (${m.open} open)</span>
+        </div>
+        <div class="mix-bar"><div class="mix-fill" style="width:${pct}%;background:${esc(m.color)};"></div></div>
+      </div>
+    `;
+  }).join("");
+
+  document.getElementById("mix-wrap").innerHTML = `
+    <svg viewBox="0 0 140 140" style="width:136px;height:136px;margin:0 auto;display:block;">
+      ${arcs}
+      <text x="70" y="66" text-anchor="middle" fill="var(--ink)" font-size="20" font-weight="800">${list.reduce((a, m) => a + m.done + m.open, 0)}</text>
+      <text x="70" y="82" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5">tickets</text>
+    </svg>
+    <div class="mix-list">${rows}</div>
+  `;
+}
+
+function renderEpics(epics) {
+  const list = epics || [];
+  if (!list.length) {
+    document.getElementById("epic-list").innerHTML = `<div class="empty-note">No epics found in ROADMAP.md.</div>`;
+    return;
+  }
+  document.getElementById("epic-list").innerHTML = list.map((e) => {
+    const tot = (e.done + e.prog + e.blk + e.todo) || 1;
+    const pct = Math.round((e.done / tot) * 100);
+    return `
+      <div class="epic-row">
+        <div class="epic-top">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(e.name)}">${esc(e.name)}</span>
+          <span class="epic-meta">${pct}% (${e.done}/${tot})${e.blk ? ` · <span style="color:var(--red);">${e.blk} blocked</span>` : ""}</span>
+        </div>
+        <div class="stack-bar">
+          <div style="width:${(e.done / tot) * 100}%;background:var(--green);" title="Done: ${e.done}"></div>
+          <div style="width:${(e.prog / tot) * 100}%;background:var(--brand);" title="In Progress: ${e.prog}"></div>
+          <div style="width:${(e.blk / tot) * 100}%;background:var(--red);" title="Blocked: ${e.blk}"></div>
+          <div style="width:${(e.todo / tot) * 100}%;background:#475569;" title="To Do: ${e.todo}"></div>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function renderAgents(agents) {
+  const list = agents || [];
+  document.getElementById("agent-tbl").innerHTML = `
+    <thead><tr><th>Stage</th><th>CLI</th><th>Tracked</th><th>Pass Rate</th><th>Pauses</th><th>Failed</th></tr></thead>
+    <tbody>
+      ${list.map((a) => `
+        <tr>
+          <td style="font-weight:700;">${esc(a.stage)}</td>
+          <td class="mono" style="color:var(--brand);">${esc(a.cli)}</td>
+          <td class="mono">${a.runs}</td>
+          <td><span class="rate-bar"><span class="rate-fill" style="width:${a.pass_rate}%;"></span></span><span class="mono">${a.pass_rate}%</span></td>
+          <td class="mono" style="color:${a.pauses ? "var(--amber)" : "var(--ink-muted)"};">${a.pauses}</td>
+          <td class="mono" style="color:${a.failed ? "var(--red)" : "var(--ink-muted)"};">${a.failed}</td>
+        </tr>
+      `).join("")}
+    </tbody>
+  `;
+}
+
+function renderThroughput(daily) {
+  const rows = daily || [];
+  if (!rows.length) {
+    document.getElementById("throughput-svg").innerHTML = `<div class="empty-note">No completed tickets in this range yet.</div>`;
+    return;
+  }
+  const W = 540, H = 190, padL = 28, padR = 16, padT = 18, padB = 26;
+  const maxBar = Math.max(...rows.map((x) => x.bug + x.feat + x.sec + (x.ops || 0)), 3);
+  const bw = Math.min(34, ((W - padL - padR) / rows.length) * 0.52);
+  const step = (W - padL - padR) / rows.length;
+  const scaleH = (v) => (v / maxBar) * (H - padT - padB);
+
+  const bars = rows.map((row, i) => {
+    const cx = padL + i * step + step / 2;
+    let curY = H - padB;
+    const parts = [
+      { v: row.bug,  c: "#FCA5A5" },
+      { v: row.feat, c: "#FB923C" },
+      { v: row.sec,  c: "#4C9AFF" },
+      { v: row.ops || 0, c: "#94A3B8" }
+    ];
+    let rects = "";
+    for (const p of parts) {
+      if (!p.v) continue;
+      const h = scaleH(p.v);
+      curY -= h;
+      rects += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${curY.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, h - 1).toFixed(1)}" rx="3" fill="${p.c}" />`;
+    }
+    const tot = row.bug + row.feat + row.sec + (row.ops || 0);
+    return `${rects}<text x="${cx}" y="${curY - 5}" text-anchor="middle" fill="var(--ink-muted)" font-size="10" font-family="var(--mono)">${tot || ""}</text><text x="${cx}" y="${H - 7}" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5">${esc(row.d)}</text>`;
+  }).join("");
+
+  document.getElementById("throughput-svg").innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
+      <line x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}" stroke="var(--ink-border)" />
+      ${bars}
+    </svg>
+  `;
+}
+
+function renderHotspots(hotspots) {
+  const list = hotspots || [];
+  if (!list.length) {
+    document.getElementById("hot-list").innerHTML = `<div class="empty-note">No git file churn recorded in this time window.</div>`;
+    return;
+  }
+  document.getElementById("hot-list").innerHTML = list.map((h) => `
+    <div class="hot-row">
+      <div style="min-width:0;display:flex;align-items:center;gap:8px;">
+        <span class="hot-path" title="${esc(h.file)}">${esc(h.file)}</span>
+        ${h.warn ? `<span class="hot-warn">${esc(h.warn)}</span>` : ""}
+      </div>
+      <span class="mono" style="font-size:11px;color:var(--ink-muted);white-space:nowrap;">${h.touches} commit${h.touches === 1 ? "" : "s"}</span>
+      <span style="font-size:11.5px;white-space:nowrap;"><span class="add">+${h.add}</span> <span class="del">-${h.del}</span></span>
+    </div>
+  `).join("");
+}
+
+function renderAll(data) {
+  document.getElementById("kpis").innerHTML = (data.kpis || []).map((k) => `
+    <div class="kpi">
+      <div class="kpi-top"><span class="kpi-lbl">${esc(k.lbl)}</span><span class="badge ${esc(k.bCls)}">${esc(k.badge)}</span></div>
+      <div class="kpi-val">${esc(k.val)}<span style="font-size:12.5px;font-weight:600;color:var(--ink-muted);">${esc(k.unit)}</span></div>
+      <div class="kpi-sub">${esc(k.sub)}</div>
+    </div>
+  `).join("");
+  renderBurndown(data.burndown);
+  renderMix(data.mix);
+  renderEpics(data.epics);
+  renderAgents(data.agents);
+  renderThroughput(data.daily);
+  renderHotspots(data.hotspots);
+}
+
+async function fetchAnalytics() {
+  try {
+    const r = await fetch(`/api/analytics?range=${encodeURIComponent(activeRange)}`, { cache: "no-store" });
+    if (!r.ok) return;
+    const data = await r.json();
+    renderAll(data);
+  } catch (_) {}
+}
+
+document.querySelectorAll("#range-seg button").forEach((b) => {
+  b.onclick = () => {
+    activeRange = b.dataset.range;
+    document.querySelectorAll("#range-seg button").forEach((x) => x.classList.toggle("active", x === b));
+    fetchAnalytics();
+  };
+});
+
+document.getElementById("live-btn").onclick = () => {
+  liveEnabled = !liveEnabled;
+  document.getElementById("pulse").classList.toggle("paused", !liveEnabled);
+  document.getElementById("live-lbl").textContent = liveEnabled ? "Live (5s)" : "Paused";
+  if (liveEnabled) {
+    fetchAnalytics();
+    toast("Live refresh resumed");
+  }
+};
+setInterval(() => { if (liveEnabled && !document.hidden) fetchAnalytics(); }, 5000);
+
+document.getElementById("restart-btn").onclick = async () => {
+  const btn = document.getElementById("restart-btn");
+  const lbl = document.getElementById("restart-lbl");
+  btn.disabled = true;
+  lbl.textContent = "Restarting...";
+  try {
+    const r = await fetch("/api/restart", { method: "POST", headers: apiHeaders(), body: "{}" });
+    if (!r.ok) {
+      toast(`Restart failed (HTTP ${r.status})`);
+      btn.disabled = false;
+      lbl.textContent = "Restart Server";
+      return;
+    }
+    toast("Restarting server...");
+    setTimeout(() => location.reload(), 1200);
+  } catch (_) {
+    toast("Could not reach server to restart.");
+    btn.disabled = false;
+    lbl.textContent = "Restart Server";
+  }
+};
+
+document.getElementById("theme-btn").onclick = () => {
+  const h = document.documentElement;
+  const next = h.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  h.setAttribute("data-theme", next);
+  try { localStorage.setItem("roadmap_theme", next); } catch (_) {}
+};
+
+fetchAnalytics();
+</script>
+</body>
+</html>

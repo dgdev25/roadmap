@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Roadmap Analytics — Interactive Mockup</title>
+<style>
+  :root {
+    --brand:        #1868DB;
+    --brand-hover:  #1458BA;
+    --brand-light:  #F1F6FD;
+    --ink:          #24323D;
+    --ink-2:        #3D4F5C;
+    --ink-muted:    #6B7C8D;
+    --ink-border:   #E0E4E8;
+    --ink-bg:       #F5F6F7;
+    --surface:      #FFFFFF;
+    --surface-2:    #F8FAFC;
+    --radius-sm:    6px;
+    --radius:       10px;
+    --radius-lg:    12px;
+    --shadow:       0 1px 3px rgba(61,79,92,.08);
+    --font:         -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --mono:         ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --green: #15803D; --green-bg: #F0FDF4;
+    --amber: #B45309; --amber-bg: #FFFBEB;
+    --orange: #C2410C; --orange-bg: #FFF7ED;
+    --red:   #DC2626; --red-bg:   #FEF2F2;
+    --gray:  #64748B; --gray-bg:  #F1F5F9;
+  }
+  [data-theme="dark"] {
+    --brand:        #4C9AFF;
+    --brand-hover:  #79B8FF;
+    --brand-light:  rgba(76,154,255,0.14);
+    --ink:          #F1F5F9;
+    --ink-2:        #CBD5E1;
+    --ink-muted:    #94A3B8;
+    --ink-border:   #243242;
+    --ink-bg:       #0C131C;
+    --surface:      #131D2A;
+    --surface-2:    #0F1722;
+    --shadow:       0 1px 4px rgba(0,0,0,.35);
+    --green: #86EFAC; --green-bg: rgba(21,128,61,0.22);
+    --amber: #FCD34D; --amber-bg: rgba(180,83,9,0.22);
+    --orange: #FB923C; --orange-bg: rgba(234,88,12,0.22);
+    --red:   #FCA5A5; --red-bg:   rgba(220,38,38,0.22);
+    --gray:  #CBD5E1; --gray-bg:  rgba(100,116,139,0.22);
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font);
+    background: var(--ink-bg);
+    color: var(--ink);
+    font-size: 13px;
+    line-height: 1.45;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Consistent Topbar */
+  .topbar {
+    position: sticky; top: 0; z-index: 50;
+    background: var(--surface); border-bottom: 1px solid var(--ink-border);
+    padding: 14px 28px; display: flex; align-items: center;
+    justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  }
+  .brand-row { display: flex; align-items: center; gap: 12px; }
+  .brand-badge {
+    width: 34px; height: 34px; border-radius: 9px;
+    background: var(--brand); color: #fff; font-weight: 800; font-size: 15px;
+    display: grid; place-items: center; box-shadow: 0 3px 10px rgba(24,104,219,.28);
+  }
+  .eyebrow { font-size: 10.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-muted); line-height: 1.1; }
+  .eyebrow em { color: var(--brand); font-style: normal; }
+  .topbar h1 { font-size: 18px; font-weight: 700; letter-spacing: -.3px; margin-top: 2px; }
+  .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    border: 1px solid var(--ink-border); background: var(--surface); color: var(--ink-2);
+    font: inherit; font-size: 12.5px; font-weight: 600; padding: 7px 12px;
+    border-radius: var(--radius-sm); cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn svg { width: 14px; height: 14px; }
+  .btn:hover { border-color: var(--brand); color: var(--brand); }
+  .btn.active { background: var(--brand-light); border-color: var(--brand); color: var(--brand); }
+  .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+
+  /* Sub-header Range Bar */
+  .subbar {
+    padding: 12px 28px; display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--ink-border); background: var(--surface-2);
+  }
+  .subbar-left { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--ink-muted); }
+  .subbar-left strong { color: var(--ink); }
+  .seg { display: inline-flex; background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: 7px; padding: 2px; gap: 2px; }
+  .seg button {
+    border: 0; background: transparent; color: var(--ink-muted); font: inherit;
+    font-size: 11.5px; font-weight: 600; padding: 4px 10px; border-radius: 5px; cursor: pointer;
+  }
+  .seg button.active { background: var(--surface); color: var(--brand); box-shadow: var(--shadow); }
+
+  /* Main Dashboard Grid */
+  .wrap { padding: 20px 28px 40px; max-width: 1440px; width: 100%; margin: 0 auto; display: grid; gap: 18px; }
+
+  /* KPI Strip */
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 960px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 540px) { .kpis { grid-template-columns: 1fr; } }
+  .kpi {
+    background: var(--surface); border: 1px solid var(--ink-border);
+    border-radius: var(--radius); padding: 14px 16px; display: grid; gap: 6px;
+  }
+  .kpi-top { display: flex; align-items: center; justify-content: space-between; }
+  .kpi-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-muted); }
+  .kpi-val { font-size: 24px; font-weight: 800; letter-spacing: -.02em; display: flex; align-items: baseline; gap: 8px; }
+  .kpi-sub { font-size: 11.5px; color: var(--ink-muted); }
+
+  .badge { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; }
+  .b-green  { background: var(--green-bg); color: var(--green); }
+  .b-amber  { background: var(--amber-bg); color: var(--amber); }
+  .b-orange { background: var(--orange-bg); color: var(--orange); }
+  .b-red    { background: var(--red-bg); color: var(--red); }
+  .b-brand  { background: var(--brand-light); color: var(--brand); }
+  .b-gray   { background: var(--gray-bg); color: var(--gray); }
+
+  /* 2-Column Chart Rows */
+  .grid-2-1 { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 16px; }
+  .grid-2   { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 980px) { .grid-2-1, .grid-2 { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--ink-border);
+    border-radius: var(--radius-lg); padding: 16px 18px; display: grid; gap: 14px; align-content: start;
+  }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .card-title { font-size: 14px; font-weight: 700; color: var(--ink); }
+  .card-sub { font-size: 11.5px; color: var(--ink-muted); margin-top: 2px; }
+  .src-pill {
+    font-family: var(--mono); font-size: 10px; color: var(--ink-muted);
+    background: var(--ink-bg); border: 1px solid var(--ink-border); padding: 2px 7px; border-radius: 5px; white-space: nowrap;
+  }
+
+  /* Legend */
+  .legend { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 11.5px; color: var(--ink-muted); }
+  .leg-item { display: inline-flex; align-items: center; gap: 6px; }
+  .leg-dot { width: 9px; height: 9px; border-radius: 3px; }
+
+  /* Donut + Breakdown */
+  .mix-wrap { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 16px; align-items: center; }
+  @media (max-width: 480px) { .mix-wrap { grid-template-columns: 1fr; } }
+  .mix-list { display: grid; gap: 10px; }
+  .mix-row { display: grid; gap: 4px; }
+  .mix-top { display: flex; justify-content: space-between; font-size: 12px; }
+  .mix-bar { height: 7px; border-radius: 999px; background: var(--ink-bg); overflow: hidden; }
+  .mix-fill { height: 100%; border-radius: 999px; }
+
+  /* Epic Stacked Bars */
+  .epic-list { display: grid; gap: 12px; }
+  .epic-row { display: grid; gap: 5px; }
+  .epic-top { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; }
+  .epic-meta { font-family: var(--mono); font-size: 11px; color: var(--ink-muted); }
+  .stack-bar { height: 10px; border-radius: 999px; background: var(--ink-bg); overflow: hidden; display: flex; }
+
+  /* Agent Pipeline Table */
+  .tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .tbl th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-muted); padding: 6px 8px; border-bottom: 1px solid var(--ink-border); }
+  .tbl td { padding: 9px 8px; border-bottom: 1px solid var(--ink-border); vertical-align: middle; }
+  .tbl tr:last-child td { border-bottom: 0; }
+  .mono { font-family: var(--mono); }
+  .rate-bar { width: 72px; height: 6px; border-radius: 999px; background: var(--ink-bg); overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 6px; }
+  .rate-fill { height: 100%; border-radius: 999px; background: var(--green); }
+
+  /* File Hotspots */
+  .hot-list { display: grid; gap: 8px; }
+  .hot-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px;
+    padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--ink-border);
+  }
+  .hot-path { font-family: var(--mono); font-size: 11.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hot-warn { font-size: 10.5px; font-weight: 700; color: var(--amber); background: var(--amber-bg); padding: 1px 6px; border-radius: 999px; }
+  .add { color: var(--green); font-family: var(--mono); font-weight: 700; }
+  .del { color: var(--red); font-family: var(--mono); font-weight: 700; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand-row">
+    <div class="brand-badge">R</div>
+    <div>
+      <div class="eyebrow"><em>mycalenda.com</em> · Live Roadmap · Zero-DB Analytics</div>
+      <h1>Development Roadmap Board</h1>
+    </div>
+  </div>
+  <div class="top-actions">
+    <button class="btn" type="button">Columns</button>
+    <button class="btn" type="button">By Epic</button>
+    <button class="btn" type="button">Dependency Map</button>
+    <button class="btn" type="button">Commits</button>
+    <button class="btn active" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+      Analytics
+    </button>
+    <button class="btn" type="button"><span class="pulse"></span> Live (5s)</button>
+    <button class="btn" id="theme-btn" type="button">Dark / Light</button>
+  </div>
+</header>
+
+<div class="subbar">
+  <div class="subbar-left">
+    <strong>Roadmap Health &amp; Delivery Analytics</strong>
+    <span>· Computed live from <code>ROADMAP.md</code>, <code>history.json</code>, <code>.roadmap/runs/</code>, and <code>git log</code> (no database)</span>
+  </div>
+  <div class="seg" id="range-seg">
+    <button type="button" data-range="7d">7D</button>
+    <button type="button" class="active" data-range="14d">14D</button>
+    <button type="button" data-range="30d">30D</button>
+    <button type="button" data-range="all">All</button>
+  </div>
+</div>
+
+<main class="wrap">
+  <!-- KPI Strip -->
+  <section class="kpis" id="kpis"></section>
+
+  <!-- Row 1: Burndown & Velocity + Category Work Mix -->
+  <section class="grid-2-1">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Roadmap Burndown &amp; Shipped Velocity</div>
+          <div class="card-sub">Remaining open tickets vs. cumulative shipped (dashed = projected finish at current pace)</div>
+        </div>
+        <span class="src-pill">history.json + ROADMAP.md</span>
+      </div>
+      <div id="burndown-svg"></div>
+      <div class="legend">
+        <span class="leg-item"><span class="leg-dot" style="background:var(--brand);"></span>Remaining Open</span>
+        <span class="leg-item"><span class="leg-dot" style="background:var(--green);"></span>Cumulative Shipped</span>
+        <span class="leg-item"><span class="leg-dot" style="background:var(--amber);"></span>Projected Completion</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Work Mix by Category</div>
+          <div class="card-sub">Shipped vs. open across Bugs, Features &amp; Security</div>
+        </div>
+        <span class="src-pill">ticket tags</span>
+      </div>
+      <div class="mix-wrap" id="mix-wrap"></div>
+    </div>
+  </section>
+
+  <!-- Row 2: Epic Progress + Agent Pipeline Performance -->
+  <section class="grid-2">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Epic Progress &amp; Bottlenecks</div>
+          <div class="card-sub">Done, In Progress, Blocked, and To Do per epic</div>
+        </div>
+        <span class="src-pill">ROADMAP.md</span>
+      </div>
+      <div class="epic-list" id="epic-list"></div>
+      <div class="legend">
+        <span class="leg-item"><span class="leg-dot" style="background:var(--green);"></span>Done</span>
+        <span class="leg-item"><span class="leg-dot" style="background:var(--brand);"></span>In Progress</span>
+        <span class="leg-item"><span class="leg-dot" style="background:var(--red);"></span>Blocked</span>
+        <span class="leg-item"><span class="leg-dot" style="background:#475569;"></span>To Do</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Agent Pipeline Reliability &amp; Speed</div>
+          <div class="card-sub">Success rate, avg runtime &amp; approval pauses per stage/CLI</div>
+        </div>
+        <span class="src-pill">.roadmap/runs/*</span>
+      </div>
+      <table class="tbl" id="agent-tbl"></table>
+    </div>
+  </section>
+
+  <!-- Row 3: Daily Throughput Bars + Parallel Merge Conflict Hotspots -->
+  <section class="grid-2">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Daily Tickets Shipped</div>
+          <div class="card-sub">Throughput per day colored by category</div>
+        </div>
+        <span class="src-pill">history.json</span>
+      </div>
+      <div id="throughput-svg"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Code Churn &amp; Parallel Conflict Hotspots</div>
+          <div class="card-sub">Most frequently modified files — avoid scheduling 2 parallel tickets on the same hotspot</div>
+        </div>
+        <span class="src-pill">git log --numstat</span>
+      </div>
+      <div class="hot-list" id="hot-list"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const DATASETS = {
+  "7d": {
+    kpis: [
+      { lbl: "Shipped Velocity", val: "11", unit: "tickets", badge: "+22% vs prev", bCls: "b-green", sub: "1.6 tickets / day · ETA: 4 days" },
+      { lbl: "Avg Cycle Time", val: "16m", unit: "per ticket", badge: "-4m faster", bCls: "b-brand", sub: "Worktree start → clean merge" },
+      { lbl: "First-Pass Merge", val: "91%", unit: "10 / 11", badge: "1 conflict", bCls: "b-green", sub: "Parallel 3x worktrees active" },
+      { lbl: "Open Risk Debt", val: "4", unit: "P1 / P2", badge: "2 P1 · 2 P2", bCls: "b-red", sub: "2 Bugs · 2 Security remaining" }
+    ],
+    days: ["Dec 1", "Dec 2", "Dec 3", "Dec 4", "Dec 5", "Dec 6", "Dec 7"],
+    open: [19, 17, 15, 14, 12, 10, 8],
+    shipped: [10, 12, 14, 15, 17, 19, 21],
+    daily: [
+      { d: "Dec 1", bug: 1, feat: 1, sec: 0 },
+      { d: "Dec 2", bug: 1, feat: 0, sec: 1 },
+      { d: "Dec 3", bug: 0, feat: 2, sec: 0 },
+      { d: "Dec 4", bug: 1, feat: 0, sec: 0 },
+      { d: "Dec 5", bug: 1, feat: 1, sec: 0 },
+      { d: "Dec 6", bug: 1, feat: 0, sec: 1 },
+      { d: "Dec 7", bug: 2, feat: 0, sec: 1 }
+    ]
+  },
+  "14d": {
+    kpis: [
+      { lbl: "Shipped Velocity", val: "21", unit: "tickets", badge: "+28% vs prev", bCls: "b-green", sub: "1.5 tickets / day · ETA: 5 days" },
+      { lbl: "Avg Cycle Time", val: "18m", unit: "per ticket", badge: "3x parallel", bCls: "b-brand", sub: "Worktree start → clean merge" },
+      { lbl: "First-Pass Merge", val: "88%", unit: "18 / 21", badge: "3 retries", bCls: "b-green", sub: "Serialized via merge.lock" },
+      { lbl: "Open Risk Debt", val: "5", unit: "P1 / P2", badge: "2 P1 · 3 P2", bCls: "b-red", sub: "3 Bugs · 2 Security remaining" }
+    ],
+    days: ["Nov 24", "Nov 26", "Nov 28", "Nov 30", "Dec 2", "Dec 4", "Dec 6", "Dec 7"],
+    open: [29, 26, 23, 20, 17, 14, 10, 8],
+    shipped: [0, 3, 6, 9, 12, 15, 19, 21],
+    daily: [
+      { d: "Nov 26", bug: 1, feat: 2, sec: 0 },
+      { d: "Nov 28", bug: 1, feat: 1, sec: 1 },
+      { d: "Nov 30", bug: 2, feat: 1, sec: 0 },
+      { d: "Dec 2",  bug: 1, feat: 1, sec: 1 },
+      { d: "Dec 4",  bug: 2, feat: 1, sec: 0 },
+      { d: "Dec 6",  bug: 2, feat: 1, sec: 1 },
+      { d: "Dec 7",  bug: 1, feat: 0, sec: 1 }
+    ]
+  },
+  "30d": {
+    kpis: [
+      { lbl: "Shipped Velocity", val: "38", unit: "tickets", badge: "83% done", bCls: "b-green", sub: "1.3 tickets / day overall" },
+      { lbl: "Avg Cycle Time", val: "21m", unit: "per ticket", badge: "Trending ↓", bCls: "b-brand", sub: "Down from 29m pre-worktrees" },
+      { lbl: "First-Pass Merge", val: "86%", unit: "33 / 38", badge: "5 retries", bCls: "b-green", sub: "0 broken main commits" },
+      { lbl: "Open Risk Debt", val: "5", unit: "P1 / P2", badge: "2 P1 · 3 P2", bCls: "b-red", sub: "Audit remediation active" }
+    ],
+    days: ["W1", "W2", "W3", "W4", "Now"],
+    open: [46, 36, 25, 15, 8],
+    shipped: [0, 10, 21, 31, 38],
+    daily: [
+      { d: "W1", bug: 3, feat: 5, sec: 2 },
+      { d: "W2", bug: 4, feat: 5, sec: 2 },
+      { d: "W3", bug: 5, feat: 3, sec: 2 },
+      { d: "W4", bug: 4, feat: 2, sec: 1 }
+    ]
+  },
+  "all": {
+    kpis: [
+      { lbl: "Total Shipped", val: "44", unit: "/ 52", badge: "85% done", bCls: "b-green", sub: "8 tickets remaining in backlog" },
+      { lbl: "Avg Cycle Time", val: "20m", unit: "per ticket", badge: "3 stages", bCls: "b-brand", sub: "Planner 3m · Builder 12m · Tester 5m" },
+      { lbl: "First-Pass Merge", val: "89%", unit: "39 / 44", badge: "High trust", bCls: "b-green", sub: "All merged via worktrees" },
+      { lbl: "Open Risk Debt", val: "5", unit: "P1 / P2", badge: "2 P1 · 3 P2", bCls: "b-red", sub: "All audit findings tracked" }
+    ],
+    days: ["M1", "M2", "M3", "M4", "Now"],
+    open: [52, 40, 28, 16, 8],
+    shipped: [0, 12, 24, 36, 44],
+    daily: [
+      { d: "M1", bug: 4, feat: 6, sec: 2 },
+      { d: "M2", bug: 5, feat: 5, sec: 2 },
+      { d: "M3", bug: 4, feat: 6, sec: 2 },
+      { d: "M4", bug: 3, feat: 3, sec: 2 }
+    ]
+  }
+};
+
+const MIX = [
+  { name: "Bugs",     done: 12, open: 3, color: "#FCA5A5", dark: "#DC2626", cls: "b-red" },
+  { name: "Features", done: 18, open: 2, color: "#FB923C", dark: "#EA580C", cls: "b-orange" },
+  { name: "Security", done: 8,  open: 2, color: "#4C9AFF", dark: "#1868DB", cls: "b-brand" },
+  { name: "Ops/Misc", done: 6,  open: 1, color: "#94A3B8", dark: "#64748B", cls: "b-gray" }
+];
+
+const EPICS = [
+  { name: "Codebase Audit Remediation", done: 4, prog: 2, blk: 0, todo: 2 },
+  { name: "Marketing Site & Checkout",  done: 6, prog: 0, blk: 1, todo: 1 },
+  { name: "Fleet Operations Hardening", done: 5, prog: 1, blk: 0, todo: 2 },
+  { name: "Core Platform & Studio Hub", done: 14, prog: 0, blk: 0, todo: 0 }
+];
+
+const AGENTS = [
+  { stage: "Planner", cli: "claude", runs: 28, pass: 96, avg: "2m 40s", pauses: 3 },
+  { stage: "Builder", cli: "codex",  runs: 34, pass: 88, avg: "11m 15s", pauses: 2 },
+  { stage: "Tester",  cli: "agy",    runs: 31, pass: 94, avg: "4m 50s", pauses: 1 },
+  { stage: "Auditor", cli: "claude", runs: 6,  pass: 100, avg: "3m 10s", pauses: 0 }
+];
+
+const HOTSPOTS = [
+  { file: "plugin/mycalenda/src/Settings/Page.php", touches: 7, add: 184, del: 62, warn: "High conflict risk" },
+  { file: "plugin/mycalenda/src/Connect/ConnectOps.php", touches: 5, add: 142, del: 38, warn: "2 recent tickets" },
+  { file: "control-app/src/Directory/DirectoryStore.php", touches: 4, add: 98, del: 24, warn: "" },
+  { file: "plugin/mycalenda/src/Studio/BookingEmbed.php", touches: 3, add: 64, del: 19, warn: "" },
+  { file: "site/src/pages/pricing.astro", touches: 3, add: 51, del: 14, warn: "" }
+];
+
+let activeRange = "14d";
+
+function renderBurndown(ds) {
+  const W = 680, H = 220, padL = 36, padR = 24, padT = 16, padB = 28;
+  const maxY = Math.max(...ds.open, ...ds.shipped, 10) + 4;
+  const n = ds.days.length;
+  const x = (i) => padL + (i / (n - 1)) * (W - padL - padR);
+  const y = (v) => padT + (1 - v / maxY) * (H - padT - padB);
+
+  const openPts = ds.open.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const shipPts = ds.shipped.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const areaOpen = `${padL},${H - padB} ${openPts} ${x(n - 1).toFixed(1)},${H - padB}`;
+
+  let grid = "";
+  for (let g = 0; g <= 4; g++) {
+    const val = Math.round((maxY / 4) * g);
+    const yy = y(val);
+    grid += `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="var(--ink-border)" stroke-dasharray="3,4" />`;
+    grid += `<text x="${padL - 8}" y="${yy + 4}" text-anchor="end" fill="var(--ink-muted)" font-size="10.5" font-family="var(--mono)">${val}</text>`;
+  }
+  let xLabels = ds.days.map((d, i) => `<text x="${x(i)}" y="${H - 8}" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5">${d}</text>`).join("");
+  const dotsOpen = ds.open.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="3.5" fill="var(--brand)"><title>${ds.days[i]}: ${v} open</title></circle>`).join("");
+  const dotsShip = ds.shipped.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="3.5" fill="var(--green)"><title>${ds.days[i]}: ${v} shipped</title></circle>`).join("");
+
+  // Projected dashed line from last open point down to 0
+  const lastX = x(n - 1), lastY = y(ds.open[n - 1]);
+  const projLine = `<line x1="${lastX}" y1="${lastY}" x2="${W - 4}" y2="${y(0)}" stroke="var(--amber)" stroke-width="2" stroke-dasharray="5,4" opacity="0.85" />`;
+
+  document.getElementById("burndown-svg").innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
+      <defs>
+        <linearGradient id="gOpen" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#4C9AFF" stop-opacity="0.24"/>
+          <stop offset="100%" stop-color="#4C9AFF" stop-opacity="0.01"/>
+        </linearGradient>
+      </defs>
+      ${grid}
+      <polygon points="${areaOpen}" fill="url(#gOpen)" />
+      <polyline points="${openPts}" fill="none" stroke="var(--brand)" stroke-width="2.5" stroke-linejoin="round" />
+      <polyline points="${shipPts}" fill="none" stroke="var(--green)" stroke-width="2.5" stroke-linejoin="round" />
+      ${projLine}
+      ${dotsOpen}${dotsShip}${xLabels}
+    </svg>
+  `;
+}
+
+function renderMix() {
+  const total = MIX.reduce((a, m) => a + m.done + m.open, 0);
+  const r = 52, C = 2 * Math.PI * r;
+  let offset = 0;
+  const arcs = MIX.map((m) => {
+    const val = m.done + m.open;
+    const len = (val / total) * C;
+    const seg = `<circle cx="70" cy="70" r="${r}" fill="none" stroke="${m.color}" stroke-width="18" stroke-dasharray="${len.toFixed(1)} ${(C - len).toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 70 70)" />`;
+    offset += len;
+    return seg;
+  }).join("");
+
+  const list = MIX.map((m) => {
+    const tot = m.done + m.open;
+    const pct = Math.round((m.done / tot) * 100);
+    return `
+      <div class="mix-row">
+        <div class="mix-top">
+          <span><span class="badge ${m.cls}">${m.name}</span></span>
+          <span class="mono" style="color:var(--ink-muted);">${m.done}/${tot} done (${m.open} open)</span>
+        </div>
+        <div class="mix-bar"><div class="mix-fill" style="width:${pct}%;background:${m.color};"></div></div>
+      </div>
+    `;
+  }).join("");
+
+  document.getElementById("mix-wrap").innerHTML = `
+    <svg viewBox="0 0 140 140" style="width:136px;height:136px;margin:0 auto;display:block;">
+      ${arcs}
+      <text x="70" y="66" text-anchor="middle" fill="var(--ink)" font-size="20" font-weight="800">${total}</text>
+      <text x="70" y="82" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5">tickets</text>
+    </svg>
+    <div class="mix-list">${list}</div>
+  `;
+}
+
+function renderEpics() {
+  document.getElementById("epic-list").innerHTML = EPICS.map((e) => {
+    const tot = e.done + e.prog + e.blk + e.todo;
+    const pct = Math.round((e.done / tot) * 100);
+    return `
+      <div class="epic-row">
+        <div class="epic-top">
+          <span>${e.name}</span>
+          <span class="epic-meta">${pct}% (${e.done}/${tot})${e.blk ? ` · <span style="color:var(--red);">${e.blk} blocked</span>` : ""}</span>
+        </div>
+        <div class="stack-bar">
+          <div style="width:${(e.done / tot) * 100}%;background:var(--green);" title="Done: ${e.done}"></div>
+          <div style="width:${(e.prog / tot) * 100}%;background:var(--brand);" title="In Progress: ${e.prog}"></div>
+          <div style="width:${(e.blk / tot) * 100}%;background:var(--red);" title="Blocked: ${e.blk}"></div>
+          <div style="width:${(e.todo / tot) * 100}%;background:#475569;" title="To Do: ${e.todo}"></div>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function renderAgents() {
+  document.getElementById("agent-tbl").innerHTML = `
+    <thead><tr><th>Stage</th><th>CLI</th><th>Runs</th><th>Pass Rate</th><th>Avg Time</th><th>Pauses</th></tr></thead>
+    <tbody>
+      ${AGENTS.map((a) => `
+        <tr>
+          <td style="font-weight:700;">${a.stage}</td>
+          <td class="mono" style="color:var(--brand);">${a.cli}</td>
+          <td class="mono">${a.runs}</td>
+          <td><span class="rate-bar"><span class="rate-fill" style="width:${a.pass}%;"></span></span><span class="mono">${a.pass}%</span></td>
+          <td class="mono">${a.avg}</td>
+          <td class="mono" style="color:${a.pauses ? "var(--amber)" : "var(--ink-muted)"};">${a.pauses}</td>
+        </tr>
+      `).join("")}
+    </tbody>
+  `;
+}
+
+function renderThroughput(ds) {
+  const W = 540, H = 190, padL = 28, padR = 16, padT = 14, padB = 26;
+  const maxBar = Math.max(...ds.daily.map((x) => x.bug + x.feat + x.sec), 4);
+  const bw = Math.min(34, ((W - padL - padR) / ds.daily.length) * 0.52);
+  const step = (W - padL - padR) / ds.daily.length;
+  const scaleH = (v) => (v / maxBar) * (H - padT - padB);
+
+  const bars = ds.daily.map((row, i) => {
+    const cx = padL + i * step + step / 2;
+    let curY = H - padB;
+    const parts = [
+      { v: row.bug,  c: "#FCA5A5" },
+      { v: row.feat, c: "#FB923C" },
+      { v: row.sec,  c: "#4C9AFF" }
+    ];
+    let rects = "";
+    for (const p of parts) {
+      if (!p.v) continue;
+      const h = scaleH(p.v);
+      curY -= h;
+      rects += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${curY.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, h - 1).toFixed(1)}" rx="3" fill="${p.c}" />`;
+    }
+    const tot = row.bug + row.feat + row.sec;
+    return `${rects}<text x="${cx}" y="${curY - 5}" text-anchor="middle" fill="var(--ink-muted)" font-size="10" font-family="var(--mono)">${tot}</text><text x="${cx}" y="${H - 7}" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5">${row.d}</text>`;
+  }).join("");
+
+  document.getElementById("throughput-svg").innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
+      <line x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}" stroke="var(--ink-border)" />
+      ${bars}
+    </svg>
+  `;
+}
+
+function renderHotspots() {
+  document.getElementById("hot-list").innerHTML = HOTSPOTS.map((h) => `
+    <div class="hot-row">
+      <div style="min-width:0;display:flex;align-items:center;gap:8px;">
+        <span class="hot-path" title="${h.file}">${h.file}</span>
+        ${h.warn ? `<span class="hot-warn">${h.warn}</span>` : ""}
+      </div>
+      <span class="mono" style="font-size:11px;color:var(--ink-muted);">${h.touches} runs</span>
+      <span style="font-size:11.5px;white-space:nowrap;"><span class="add">+${h.add}</span> <span class="del">-${h.del}</span></span>
+    </div>
+  `).join("");
+}
+
+function renderAll() {
+  const ds = DATASETS[activeRange];
+  document.getElementById("kpis").innerHTML = ds.kpis.map((k) => `
+    <div class="kpi">
+      <div class="kpi-top"><span class="kpi-lbl">${k.lbl}</span><span class="badge ${k.bCls}">${k.badge}</span></div>
+      <div class="kpi-val">${k.val}<span style="font-size:12.5px;font-weight:600;color:var(--ink-muted);">${k.unit}</span></div>
+      <div class="kpi-sub">${k.sub}</div>
+    </div>
+  `).join("");
+  renderBurndown(ds);
+  renderMix();
+  renderEpics();
+  renderAgents();
+  renderThroughput(ds);
+  renderHotspots();
+}
+
+document.querySelectorAll("#range-seg button").forEach((b) => {
+  b.onclick = () => {
+    activeRange = b.dataset.range;
+    document.querySelectorAll("#range-seg button").forEach((x) => x.classList.toggle("active", x === b));
+    renderAll();
+  };
+});
+document.getElementById("theme-btn").onclick = () => {
+  const h = document.documentElement;
+  h.setAttribute("data-theme", h.getAttribute("data-theme") === "dark" ? "light" : "dark");
+};
+
+renderAll();
+</script>
+</body>
+</html>

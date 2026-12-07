@@ -126,6 +126,9 @@ install_one() {
     if [[ -f "$SRC_DIR/scripts/commits_template.html" ]]; then
       cp "$SRC_DIR/scripts/commits_template.html" "$dest/scripts/commits_template.html"
     fi
+    if [[ -f "$SRC_DIR/scripts/analytics_template.html" ]]; then
+      cp "$SRC_DIR/scripts/analytics_template.html" "$dest/scripts/analytics_template.html"
+    fi
     if [[ -d "$SRC_DIR/scripts/roadmap_pkg" ]]; then
       cp -R "$SRC_DIR/scripts/roadmap_pkg" "$dest/scripts/roadmap_pkg"
       rm -rf "$dest/scripts/roadmap_pkg/__pycache__"

@@ -506,6 +506,19 @@ class HttpServerIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("runs", json.loads(c_api))
 
+        # GET /analytics and GET /api/analytics return HTTP 200
+        status, _, a_html = self._req("GET", "/analytics")
+        self.assertEqual(status, 200)
+        a_text = a_html.decode("utf-8")
+        self.assertIn("Roadmap Analytics", a_text)
+        self.assertIn(token, a_text)
+        status, _, a_api = self._req("GET", "/api/analytics?range=7d")
+        self.assertEqual(status, 200)
+        a_data = json.loads(a_api)
+        self.assertEqual(a_data["range"], "7d")
+        for key in ("kpis", "burndown", "mix", "epics", "agents", "daily", "hotspots"):
+            self.assertIn(key, a_data)
+
         # POST /api/ticket/RM-01/status updates ticket status and rejects invalid statuses
         status, _, _ = self._req(
             "POST",

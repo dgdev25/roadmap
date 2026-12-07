@@ -65,6 +65,7 @@ from roadmap_pkg.parser import (  # noqa: E402,F401
     set_item_status,
     sort_dev_order,
 )
+from roadmap_pkg.analytics import compute_analytics  # noqa: E402,F401
 from roadmap_pkg.commits import (  # noqa: E402,F401
     get_commit_diff,
     list_run_commits,
@@ -149,6 +150,7 @@ from roadmap_pkg.server import (  # noqa: E402,F401
     _safe_json_for_html,
     build_board_state,
     open_uri,
+    render_analytics_html,
     render_board_html,
     render_commits_html,
     serve_board,
