@@ -621,7 +621,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.end_headers()
                 self.wfile.write(body)
             elif path in ("/commits", "/commits.html"):
-                body = render_commits_html(project_name, api_token=api_token).encode("utf-8")
+                body = render_commits_html(repo_root.name, api_token=session_token).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")

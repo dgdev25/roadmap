@@ -496,6 +496,16 @@ class HttpServerIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(json.loads(data)["auto_start"])
 
+        # GET /commits and GET /api/commits return HTTP 200
+        status, _, c_html = self._req("GET", "/commits")
+        self.assertEqual(status, 200)
+        c_text = c_html.decode("utf-8")
+        self.assertIn("Run Commits", c_text)
+        self.assertIn(token, c_text)
+        status, _, c_api = self._req("GET", "/api/commits")
+        self.assertEqual(status, 200)
+        self.assertIn("runs", json.loads(c_api))
+
         # POST /api/ticket/RM-01/status updates ticket status and rejects invalid statuses
         status, _, _ = self._req(
             "POST",
