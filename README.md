@@ -82,7 +82,7 @@ Zero external packages and no database — `scripts/roadmap.py` is a thin CLI en
 
 ## Quick Install
 
-Clone and run `./install.sh` — it auto-detects all installed coding CLIs on your machine (`~/.claude/skills`, `~/.codex/skills`, `~/.agents/skills`, `~/.gemini/antigravity-cli/skills`, `~/.grok/skills`):
+**Linux & macOS:** Clone and run `./install.sh` — it auto-detects all installed coding CLIs on your machine (`~/.claude/skills`, `~/.codex/skills`, `~/.agents/skills`, `~/.gemini/antigravity-cli/skills`, `~/.grok/skills`):
 
 ```bash
 git clone https://github.com/dgdev25/roadmap.git
@@ -90,10 +90,16 @@ cd roadmap
 ./install.sh
 ```
 
+**Windows (PowerShell):**
+```powershell
+git clone https://github.com/dgdev25/roadmap.git
+cd roadmap
+.\install.ps1
+```
+
 Options:
-- `./install.sh --copy` — copy files instead of symlinking
-- `./install.sh --targets ~/.claude/skills,~/.codex/skills` — install to explicit directories
-- `./install.sh --uninstall` — cleanly remove from all detected CLIs
+- Linux/macOS: `./install.sh --copy`, `./install.sh --targets DIR1,DIR2`, `./install.sh --uninstall`
+- Windows: `.\install.ps1 -Targets "DIR1,DIR2"`, `.\install.ps1 -Uninstall`
 
 ## CLI Usage
 

@@ -16,6 +16,11 @@ try:
 except ImportError:  # pragma: no cover - non-POSIX fallback
     fcntl = None  # type: ignore[assignment]
 
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX fallback
+    msvcrt = None  # type: ignore[assignment]
+
 _FILE_LOCK = threading.Lock()
 MAX_PARALLEL_LIMIT = 4
 
@@ -95,18 +100,30 @@ def clamp_max_parallel(value: object) -> int:
 
 @contextlib.contextmanager
 def roadmap_lock(roadmap_path: Path):
-    """Cross-process exclusive lock serializing git merges and ROADMAP.md mutations."""
+    """Cross-process exclusive lock serializing git merges and ROADMAP.md mutations (POSIX fcntl + Windows msvcrt)."""
     rdir = runs_dir_for(roadmap_path).parent
     rdir.mkdir(parents=True, exist_ok=True)
     lock_path = rdir / "merge.lock"
     with open(lock_path, "a+", encoding="utf-8") as fh:
+        locked_msvcrt = False
         if fcntl is not None:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        elif msvcrt is not None:
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() == 0:
+                fh.write("0")
+                fh.flush()
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+            locked_msvcrt = True
         try:
             yield
         finally:
             if fcntl is not None:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            elif locked_msvcrt and msvcrt is not None:
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def record_completion_time(roadmap_path: Path, item_id: str) -> None:

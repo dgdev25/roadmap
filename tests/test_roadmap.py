@@ -1250,6 +1250,45 @@ class PlanApprovalGateTests(unittest.TestCase):
         for needle in ("view-commits", "commits-unmerged-pill", "commit-chip", "updateCommitsNavBadge"):
             self.assertIn(needle, board_tpl)
 
+    def test_windows_msvcrt_lock_taskkill_and_install_ps1(self) -> None:
+        from roadmap_pkg import runner as runner_mod, storage as storage_mod
+
+        # Verify msvcrt lock/unlock path when fcntl is unavailable
+        calls: list[tuple[int, int]] = []
+
+        class FakeMsvcrt:
+            LK_LOCK = 1
+            LK_UNLCK = 0
+
+            @staticmethod
+            def locking(fd: int, mode: int, nbytes: int) -> None:
+                calls.append((mode, nbytes))
+
+        with mock.patch.object(storage_mod, "fcntl", None), mock.patch.object(storage_mod, "msvcrt", FakeMsvcrt):
+            with storage_mod.roadmap_lock(self.rm):
+                pass
+        self.assertEqual(calls, [(1, 1), (0, 1)])
+
+        # Verify Windows process-tree kill uses taskkill /PID <pid> /T /F
+        seen_cmds: list[list[str]] = []
+
+        def fake_run(cmd, *args, **kwargs):
+            seen_cmds.append(list(cmd))
+            res = mock.MagicMock()
+            res.returncode = 0
+            return res
+
+        with mock.patch.object(runner_mod.sys, "platform", "win32"), \
+             mock.patch.object(runner_mod, "_pid_is_alive", return_value=True), \
+             mock.patch.object(runner_mod.subprocess, "run", side_effect=fake_run):
+            self.assertTrue(runner_mod._terminate_pid(12345, group=True))
+        self.assertEqual(seen_cmds, [["taskkill", "/PID", "12345", "/T", "/F"]])
+
+        # Verify native Windows installer exists and copies roadmap_pkg + commits template
+        ps1 = (REPO_ROOT / "install.ps1").read_text(encoding="utf-8")
+        for needle in ("scripts\\roadmap.py", "scripts\\roadmap_pkg", "commits_template.html", "-Uninstall"):
+            self.assertIn(needle, ps1)
+
 
 if __name__ == "__main__":
     unittest.main()
