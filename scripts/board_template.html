@@ -518,8 +518,8 @@
     border: 1px solid var(--ink-border);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-md);
-    width: min(860px, 100%);
-    max-height: 86vh;
+    width: min(1060px, 100%);
+    max-height: 88vh;
     display: flex; flex-direction: column; overflow: hidden;
   }
   .modal-header {
@@ -566,6 +566,45 @@
   }
   .block-form input:focus { outline: none; border-color: var(--brand); }
   .block-form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+  /* Jira-style 2-column modal & comments */
+  .jira-grid { display: grid; grid-template-columns: minmax(0, 1fr) 268px; gap: 18px; align-items: start; }
+  @media (max-width: 820px) { .jira-grid { grid-template-columns: 1fr; } }
+  .jira-main { display: grid; gap: 14px; min-width: 0; }
+  .jira-side { background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: var(--radius); padding: 14px; display: grid; gap: 13px; }
+  .jira-side-sec { display: grid; gap: 7px; padding-top: 10px; border-top: 1px solid var(--ink-border); }
+  .jira-side-sec:first-child { padding-top: 0; border-top: none; }
+  .jira-kv { display: grid; grid-template-columns: 74px 1fr; gap: 6px; font-size: 12px; align-items: baseline; }
+  .jira-kv-k { color: var(--ink-muted); font-size: 11.5px; }
+  .jira-kv-v { color: var(--ink-2); word-break: break-word; }
+  .jira-kv-v code { font-family: var(--mono); font-size: 11px; background: var(--surface); padding: 1px 5px; border-radius: 4px; }
+  .jira-status-sel { width: 100%; background: var(--surface); color: var(--ink); border: 1px solid var(--ink-border); border-radius: var(--radius-sm); padding: 6px 9px; font: inherit; font-size: 12.5px; font-weight: 600; }
+  .jira-status-sel:focus { outline: none; border-color: var(--brand); }
+  .jira-stages { display: grid; gap: 5px; }
+  .jira-stage { background: var(--surface); border: 1px solid var(--ink-border); border-radius: var(--radius-sm); padding: 6px 9px; display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; gap: 6px; }
+  .jira-stage.done { border-color: rgba(134,239,172,0.35); color: var(--green); }
+  .jira-stage.running { border-color: rgba(76,154,255,0.45); color: var(--brand); }
+  .jira-stage.waiting { border-color: rgba(252,211,77,0.45); color: var(--amber); }
+  .jira-stage.skipped { opacity: 0.55; border-style: dashed; }
+  .comments-wrap { display: grid; gap: 10px; margin-top: 2px; }
+  .comments-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .fpills { display: flex; gap: 4px; }
+  .fpill { border: 1px solid var(--ink-border); background: transparent; color: var(--ink-muted); font: inherit; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; cursor: pointer; }
+  .fpill.active { background: var(--brand-light); border-color: var(--brand); color: var(--brand); }
+  .comment-composer { display: grid; grid-template-columns: 30px 1fr; gap: 9px; align-items: start; }
+  .c-avatar { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: #1D4ED8; color: #EFF6FF; flex-shrink: 0; }
+  .c-avatar.agent { background: #9A3412; color: #FFEDD5; }
+  .c-box { background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 7px; }
+  .c-box:focus-within { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand-ring); }
+  .c-box textarea { width: 100%; min-height: 50px; resize: vertical; background: transparent; border: none; color: var(--ink); font: inherit; font-size: 13px; outline: none; }
+  .c-box-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; border-top: 1px solid rgba(36,50,66,0.55); padding-top: 7px; }
+  .c-feed { display: grid; gap: 8px; }
+  .c-item { display: grid; grid-template-columns: 30px 1fr; gap: 9px; align-items: start; }
+  .c-card { background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: var(--radius); padding: 9px 12px; display: grid; gap: 4px; }
+  .c-meta { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 11.5px; color: var(--ink-muted); }
+  .c-author { font-weight: 700; color: var(--ink); }
+  .c-role { font-family: var(--mono); font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--surface); border: 1px solid var(--ink-border); }
+  .c-body { font-size: 13px; color: var(--ink-2); line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+  .c-activity { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink-muted); padding: 2px 4px 2px 39px; }
   .modal-footer {
     padding: 13px 20px; border-top: 1px solid var(--ink-border);
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -2123,12 +2162,14 @@ function openModal(id, preferredTab) {
 
     const hasPlanDiffTab = (location.protocol === "http:" || location.protocol === "https:");
     const showTabs = hasDone || hasAgentTab || hasPlanDiffTab;
+    const commentCount = Number(it.comment_count || 0);
+    const overviewLbl = commentCount > 0 ? `Overview &amp; Comments (${commentCount})` : "Overview &amp; Comments";
     const agentTabLabel = isAwaitingApproval
       ? '<span class="pulse-dot amber"></span>Approval Needed'
       : `${isRunningHere ? '<span class="pulse-dot"></span>' : ""}Live Console`;
     const tabsHtml = showTabs
       ? `<div class="modal-tabs" role="tablist">
-           <button type="button" role="tab" aria-selected="${modalTab === "overview"}" class="modal-tab ${modalTab === "overview" ? "active" : ""}" data-mtab="overview">Overview</button>
+           <button type="button" role="tab" aria-selected="${modalTab === "overview"}" class="modal-tab ${modalTab === "overview" ? "active" : ""}" data-mtab="overview">${overviewLbl}</button>
            ${hasAgentTab ? `<button type="button" role="tab" aria-selected="${modalTab === "agent"}" class="modal-tab ${modalTab === "agent" ? "active" : ""} ${isAwaitingApproval ? "tab-attention" : ""}" data-mtab="agent">${agentTabLabel}</button>` : ""}
            ${hasPlanDiffTab ? `<button type="button" role="tab" aria-selected="${modalTab === "plan"}" class="modal-tab ${modalTab === "plan" ? "active" : ""}" data-mtab="plan">Plan &amp; Diff</button>` : ""}
            ${hasDone ? `<button type="button" role="tab" aria-selected="${modalTab === "done"}" class="modal-tab ${modalTab === "done" ? "active" : ""}" data-mtab="done"><span class="modal-tab-dot"></span>Done</button>` : ""}
@@ -2214,6 +2255,20 @@ function openModal(id, preferredTab) {
         ${doneList}
       `;
     } else {
+      const ovGuide = isAwaitingApproval ? approvalGuidance(it, rs) : null;
+      const ovIsPlanGate = isAwaitingApproval && rs && String(rs.stage || "").toLowerCase() === "planner";
+      const ovApprovalBox = ovGuide
+        ? `<div class="approval-banner" role="alert" style="flex-direction:column;gap:8px;">
+            <div>
+              <div class="approval-banner-title"><span class="pulse-dot amber"></span>${esc(ovGuide.title)}</div>
+              <div class="approval-banner-body"><strong>Question:</strong> ${esc(ovGuide.question)}</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-approve" id="ov-approve-btn">${ovIsPlanGate ? "Approve &amp; Build" : "Approve &amp; Continue"}</button>
+              <button type="button" class="btn" id="ov-revise-btn">${ovIsPlanGate ? "Revise Plan" : "Send Feedback &amp; Retry"}</button>
+            </div>
+          </div>`
+        : "";
       const blockedBox = (it.status === "blocked" || it.blocked_reason || it.blocked_resolve)
         ? `<div class="modal-blocked">
             <div class="modal-blocked-hdr">Blocked</div>
@@ -2221,20 +2276,94 @@ function openModal(id, preferredTab) {
             <div><strong>To resolve:</strong> ${it.blocked_resolve ? formatInline(it.blocked_resolve) : `<span style="color:var(--ink-muted);">Not specified.</span>`}</div>
           </div>`
         : "";
+      const commentsSection = (location.protocol === "http:" || location.protocol === "https:")
+        ? `<div class="comments-wrap" id="m-comments-wrap">
+            <div class="comments-bar">
+              <div class="section-lbl" style="margin:0;">Activity &amp; Comments</div>
+              <div class="fpills">
+                <button type="button" class="fpill active" data-cfilter="all">All</button>
+                <button type="button" class="fpill" data-cfilter="comment">Comments</button>
+                <button type="button" class="fpill" data-cfilter="activity">History</button>
+              </div>
+            </div>
+            <div class="comment-composer">
+              <div class="c-avatar">YO</div>
+              <div class="c-box">
+                <textarea id="m-comment-input" placeholder="Add a comment, answer a question, or leave instructions for the agent..."></textarea>
+                <div class="c-box-foot">
+                  <span style="font-size:11px;color:var(--ink-muted);">Comments are fed to agents as instructions on the next run.</span>
+                  <button type="button" class="btn" id="m-comment-post" style="border-color:var(--brand);background:var(--brand-light);color:var(--brand);">Comment</button>
+                </div>
+              </div>
+            </div>
+            <div class="c-feed" id="m-comment-feed"><div style="font-size:12px;color:var(--ink-muted);padding-left:39px;">Loading comments...</div></div>
+          </div>`
+        : "";
       paneHtml = `
+        ${ovApprovalBox}
         ${blockedBox}
         ${deps}
         ${it.story ? `<div class="modal-box"><strong>Summary</strong><div>${formatInline(it.story)}</div></div>` : ""}
         <div class="modal-box"><strong>Details &amp; Acceptance Criteria</strong><ul>${detailsBullets}</ul></div>
+        ${commentsSection}
       `;
     }
 
+    const rolesSide = (activeRunHere && activeRunHere.roles) || (ROADMAP_META && ROADMAP_META.roles) || { planner: "claude", builder: "codex", tester: "agy" };
+    const stageOrder = ["planner", "builder", "tester"];
+    const stageLabels = { planner: "1. Planner", builder: "2. Builder", tester: "3. Tester" };
+    const curStageSide = activeRunHere && activeRunHere.stage ? activeRunHere.stage : null;
+    const curIdxSide = curStageSide ? stageOrder.indexOf(curStageSide) : -1;
+    const waitStageSide = (!isRunningHere && isAwaitingApproval && rs && rs.stage) ? String(rs.stage).toLowerCase() : null;
+    const waitIdxSide = waitStageSide ? stageOrder.indexOf(waitStageSide) : -1;
+    const sideStagesHtml = stageOrder.map((r, i) => {
+      const cli = rolesSide[r] || "none";
+      if (cli === "none") return `<div class="jira-stage skipped"><span>– ${stageLabels[r]}</span><span style="font-family:var(--mono);font-size:10.5px;">skipped</span></div>`;
+      if (waitStageSide === r) return `<div class="jira-stage waiting"><span>● ${stageLabels[r]}</span><span style="font-family:var(--mono);font-size:10.5px;">${esc(cli)} · approval</span></div>`;
+      if (curStageSide === r) return `<div class="jira-stage running"><span>● ${stageLabels[r]}</span><span style="font-family:var(--mono);font-size:10.5px;">${esc(cli)} · running</span></div>`;
+      if (curIdxSide > i || waitIdxSide > i || it.status === "done") return `<div class="jira-stage done"><span>✓ ${stageLabels[r]}</span><span style="font-family:var(--mono);font-size:10.5px;">${esc(cli)}</span></div>`;
+      return `<div class="jira-stage"><span>○ ${stageLabels[r]}</span><span style="font-family:var(--mono);font-size:10.5px;">${esc(cli)} · queued</span></div>`;
+    }).join("");
+    const sideDepsHtml = it.depends_on.length
+      ? it.depends_on.map((d) => `<button type="button" class="dep-chip" data-jump="${esc(d)}">${esc(d)}</button>`).join(" ")
+      : `<span style="color:var(--green);">None</span>`;
+    const isHttp = location.protocol === "http:" || location.protocol === "https:";
+    const sideHtml = `
+      <aside class="jira-side">
+        ${isHttp ? `
+        <div class="jira-side-sec">
+          <div class="section-lbl" style="margin:0;">Status</div>
+          <select class="jira-status-sel" id="m-side-status" aria-label="Ticket status">
+            <option value="todo" ${it.status === "todo" ? "selected" : ""}>To Do</option>
+            <option value="in_progress" ${it.status === "in_progress" ? "selected" : ""}>In Progress</option>
+            <option value="blocked" ${it.status === "blocked" ? "selected" : ""}>Blocked</option>
+            <option value="done" ${it.status === "done" ? "selected" : ""}>Done</option>
+          </select>
+        </div>` : ""}
+        <div class="jira-side-sec">
+          <div class="section-lbl" style="margin:0;">Agent Pipeline</div>
+          <div class="jira-stages">${sideStagesHtml}</div>
+        </div>
+        <div class="jira-side-sec">
+          <div class="section-lbl" style="margin:0;">Details</div>
+          <div class="jira-kv"><span class="jira-kv-k">Epic</span><span class="jira-kv-v">${esc(it.epicLabel)}</span></div>
+          <div class="jira-kv"><span class="jira-kv-k">Source</span><span class="jira-kv-v"><code>ROADMAP.md:${it.line}</code></span></div>
+          <div class="jira-kv"><span class="jira-kv-k">Branch</span><span class="jira-kv-v"><code>${esc(it.branch || ("roadmap/" + it.id.toLowerCase()))}</code></span></div>
+          <div class="jira-kv"><span class="jira-kv-k">Depends</span><span class="jira-kv-v" style="display:flex;gap:4px;flex-wrap:wrap;">${sideDepsHtml}</span></div>
+        </div>
+      </aside>
+    `;
+
     const bodyEl = document.getElementById("m-body");
     bodyEl.innerHTML = `
-      <div class="modal-title" id="m-title">${formatInline(it.title)}</div>
-      <div class="modal-meta"><span><strong>Epic:</strong> ${esc(it.epicLabel)}</span><span><strong>Source:</strong> <code>ROADMAP.md:${it.line}</code></span></div>
-      ${tabsHtml}
-      ${paneHtml}
+      <div class="jira-grid">
+        <div class="jira-main">
+          <div class="modal-title" id="m-title">${formatInline(it.title)}</div>
+          ${tabsHtml}
+          ${paneHtml}
+        </div>
+        ${sideHtml}
+      </div>
     `;
     bodyEl.querySelectorAll("[data-mtab]").forEach((b) => {
       b.onclick = () => { modalTab = b.dataset.mtab; renderModalBody(); };
@@ -2242,6 +2371,115 @@ function openModal(id, preferredTab) {
     bodyEl.querySelectorAll("[data-jump]").forEach((b) => {
       b.onclick = () => openModal(b.dataset.jump);
     });
+    const sideSel = bodyEl.querySelector("#m-side-status");
+    if (sideSel) {
+      sideSel.onchange = async () => {
+        const val = sideSel.value;
+        if (val === "blocked") {
+          sideSel.value = it.status;
+          showBlockForm();
+          return;
+        }
+        const lblMap = { todo: "To Do", in_progress: "In Progress", done: "Done" };
+        const ok = await setStatus(val, lblMap[val] || val);
+        if (!ok) sideSel.value = it.status;
+      };
+    }
+    if (modalTab === "overview" && isHttp) {
+      let cFilter = "all";
+      let cachedComments = [];
+      const feedEl = bodyEl.querySelector("#m-comment-feed");
+      const inputEl = bodyEl.querySelector("#m-comment-input");
+      const postBtn = bodyEl.querySelector("#m-comment-post");
+      const drawFeed = () => {
+        if (!feedEl) return;
+        const rows = cachedComments.filter((c) => cFilter === "all" || c.kind === cFilter);
+        if (!rows.length) {
+          feedEl.innerHTML = `<div style="font-size:12px;color:var(--ink-muted);padding-left:39px;">No ${cFilter === "activity" ? "history" : "comments"} yet.</div>`;
+          return;
+        }
+        feedEl.innerHTML = rows.slice().reverse().map((c) => {
+          const ts = (c.created_at || "").replace("T", " ").replace("Z", " UTC");
+          if (c.kind === "activity") {
+            return `<div class="c-activity"><span>•</span><span>${esc(c.body)}</span><span style="margin-left:auto;font-size:10.5px;">${esc(ts)}</span></div>`;
+          }
+          const ini = (c.author || "YO").slice(0, 2).toUpperCase();
+          const avCls = c.role && c.role !== "owner" ? "c-avatar agent" : "c-avatar";
+          return `
+            <div class="c-item">
+              <div class="${avCls}">${esc(ini)}</div>
+              <div class="c-card">
+                <div class="c-meta"><span class="c-author">${esc(c.author || "Owner")}</span><span class="c-role">${esc(c.role || "owner")}</span><span style="margin-left:auto;">${esc(ts)}</span></div>
+                <div class="c-body">${formatInline(c.body || "")}</div>
+              </div>
+            </div>`;
+        }).join("");
+      };
+      bodyEl.querySelectorAll("[data-cfilter]").forEach((btn) => {
+        btn.onclick = () => {
+          cFilter = btn.dataset.cfilter;
+          bodyEl.querySelectorAll("[data-cfilter]").forEach((x) => x.classList.toggle("active", x === btn));
+          drawFeed();
+        };
+      });
+      fetch(`/api/ticket/${encodeURIComponent(it.id)}/comments`, { cache: "no-store" })
+        .then((r) => r.json())
+        .then((d) => {
+          if (activeId !== it.id) return;
+          cachedComments = (d && Array.isArray(d.comments)) ? d.comments : [];
+          drawFeed();
+        })
+        .catch(() => { if (feedEl) feedEl.innerHTML = `<div style="font-size:12px;color:var(--ink-muted);padding-left:39px;">Could not load comments.</div>`; });
+      if (postBtn && inputEl) {
+        postBtn.onclick = async () => {
+          const text = inputEl.value.trim();
+          if (!text) { showToast("Enter a comment first."); inputEl.focus(); return; }
+          postBtn.disabled = true;
+          try {
+            const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/comments`, {
+              method: "POST",
+              headers: apiHeaders(),
+              body: JSON.stringify({ body: text }),
+            });
+            const d = await res.json().catch(() => ({}));
+            if (res.ok && d && Array.isArray(d.comments)) {
+              inputEl.value = "";
+              cachedComments = d.comments;
+              drawFeed();
+              showToast("Comment saved — will be passed to agents as instructions.");
+              pollBoardState(true);
+            } else {
+              showToast((d && d.error) || "Could not save comment.");
+            }
+          } finally {
+            postBtn.disabled = false;
+          }
+        };
+      }
+      const ovApprove = bodyEl.querySelector("#ov-approve-btn");
+      const ovRevise = bodyEl.querySelector("#ov-revise-btn");
+      const runOvResume = async (action) => {
+        const msg = (inputEl && inputEl.value || "").trim();
+        if (action === "feedback" && !msg) {
+          showToast("Type your answer or requested changes in the comment box first.");
+          if (inputEl) inputEl.focus();
+          return;
+        }
+        const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/resume`, {
+          method: "POST", headers: apiHeaders(), body: JSON.stringify({ action, message: msg }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (res.ok && d && d.ok) {
+          showToast(`${action === "approve" ? "Approved" : "Feedback sent"} — resumed ${it.id}`);
+          await pollBoardState(true);
+          if (activeId === it.id) openModal(it.id, "agent");
+        } else {
+          showToast((d && d.error) || "Could not resume ticket.");
+        }
+      };
+      if (ovApprove) ovApprove.onclick = () => runOvResume("approve");
+      if (ovRevise) ovRevise.onclick = () => runOvResume("feedback");
+    }
     if (modalTab === "agent") {
       attachLiveConsole(bodyEl);
       const planPrev = bodyEl.querySelector("#c-hitl-plan-preview");
@@ -2264,6 +2502,59 @@ function openModal(id, preferredTab) {
         .catch(() => { if (diffPre) diffPre.textContent = "Could not load diff."; });
     }
   }
+
+  const setStatus = async (st, label, extra = {}) => {
+    const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/status`, {
+      method: "POST", headers: apiHeaders(), body: JSON.stringify(Object.assign({ status: st }, extra)),
+    });
+    const d = await res.json().catch(() => ({}));
+    showToast(res.ok ? `${it.id} -> ${label}` : (d.error || "Could not update status."));
+    if (res.ok) { await pollBoardState(true); openModal(it.id); }
+    return res.ok;
+  };
+  const showBlockForm = () => {
+    const bodyEl = document.getElementById("m-body");
+    if (!bodyEl) return;
+    const target = bodyEl.querySelector(".jira-main") || bodyEl;
+    const existing = bodyEl.querySelector("#m-block-form");
+    if (existing) { existing.querySelector("#m-blk-reason").focus(); return; }
+    const form = document.createElement("form");
+    form.id = "m-block-form";
+    form.className = "block-form";
+    form.innerHTML = `
+      <div class="modal-blocked-hdr">Block ${esc(it.id)}</div>
+      <label>Why is this blocked? (simple terms)
+        <input id="m-blk-reason" type="text" required placeholder="e.g. Waiting on live Stripe API keys from owner" value="${esc(it.blocked_reason || "")}" />
+      </label>
+      <label>What will it take to resolve?
+        <input id="m-blk-resolve" type="text" required placeholder="e.g. Add live keys to .env and re-run checkout test" value="${esc(it.blocked_resolve || "")}" />
+      </label>
+      <div class="block-form-actions">
+        <button type="button" class="btn" id="m-blk-cancel">Cancel</button>
+        <button type="submit" class="btn" id="m-blk-submit" style="border-color:rgba(239,68,68,.5);color:#FCA5A5;">Confirm Block</button>
+      </div>
+    `;
+    target.appendChild(form);
+    form.querySelector("#m-blk-cancel").onclick = () => form.remove();
+    form.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const reason = form.querySelector("#m-blk-reason").value.trim();
+      const resolve = form.querySelector("#m-blk-resolve").value.trim();
+      if (!reason || !resolve) {
+        showToast("Enter both why it is blocked and what it will take to resolve.");
+        return;
+      }
+      const subBtn = form.querySelector("#m-blk-submit");
+      subBtn.disabled = true;
+      try {
+        await setStatus("blocked", "Blocked", { reason, resolve });
+      } finally {
+        if (document.body.contains(subBtn)) subBtn.disabled = false;
+      }
+    };
+    form.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    form.querySelector("#m-blk-reason").focus();
+  };
 
   renderModalBody();
   const actionsEl = document.getElementById("m-actions");
@@ -2291,57 +2582,6 @@ function openModal(id, preferredTab) {
           if (res.ok) { await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined); }
         });
       }
-      const setStatus = async (st, label, extra = {}) => {
-        const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/status`, {
-          method: "POST", headers: apiHeaders(), body: JSON.stringify(Object.assign({ status: st }, extra)),
-        });
-        const d = await res.json().catch(() => ({}));
-        showToast(res.ok ? `${it.id} -> ${label}` : (d.error || "Could not update status."));
-        if (res.ok) { await pollBoardState(true); openModal(it.id); }
-        return res.ok;
-      };
-      const showBlockForm = () => {
-        const bodyEl = document.getElementById("m-body");
-        if (!bodyEl) return;
-        const existing = bodyEl.querySelector("#m-block-form");
-        if (existing) { existing.querySelector("#m-blk-reason").focus(); return; }
-        const form = document.createElement("form");
-        form.id = "m-block-form";
-        form.className = "block-form";
-        form.innerHTML = `
-          <div class="modal-blocked-hdr">Block ${esc(it.id)}</div>
-          <label>Why is this blocked? (simple terms)
-            <input id="m-blk-reason" type="text" required placeholder="e.g. Waiting on live Stripe API keys from owner" value="${esc(it.blocked_reason || "")}" />
-          </label>
-          <label>What will it take to resolve?
-            <input id="m-blk-resolve" type="text" required placeholder="e.g. Add live keys to .env and re-run checkout test" value="${esc(it.blocked_resolve || "")}" />
-          </label>
-          <div class="block-form-actions">
-            <button type="button" class="btn" id="m-blk-cancel">Cancel</button>
-            <button type="submit" class="btn" id="m-blk-submit" style="border-color:rgba(239,68,68,.5);color:#FCA5A5;">Confirm Block</button>
-          </div>
-        `;
-        bodyEl.appendChild(form);
-        form.querySelector("#m-blk-cancel").onclick = () => form.remove();
-        form.onsubmit = async (ev) => {
-          ev.preventDefault();
-          const reason = form.querySelector("#m-blk-reason").value.trim();
-          const resolve = form.querySelector("#m-blk-resolve").value.trim();
-          if (!reason || !resolve) {
-            showToast("Enter both why it is blocked and what it will take to resolve.");
-            return;
-          }
-          const subBtn = form.querySelector("#m-blk-submit");
-          subBtn.disabled = true;
-          try {
-            await setStatus("blocked", "Blocked", { reason, resolve });
-          } finally {
-            if (document.body.contains(subBtn)) subBtn.disabled = false;
-          }
-        };
-        form.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        form.querySelector("#m-blk-reason").focus();
-      };
       if (it.status !== "in_progress") addAction("In Progress", "", () => setStatus("in_progress", "In Progress"));
       if (it.status !== "todo") addAction("To Do", "", () => setStatus("todo", "To Do"));
       if (it.status !== "blocked") addAction("Block", "", showBlockForm);

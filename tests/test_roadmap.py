@@ -532,6 +532,28 @@ class HttpServerIntegrationTests(unittest.TestCase):
         self.assertEqual(roadmap.parse_roadmap(self.rm)[0].status, "in_progress")
         self.assertNotIn("**Blocked:**", self.rm.read_text(encoding="utf-8"))
 
+        # POST /api/ticket/RM-01/comments stores comments and GET returns them
+        status, _, _ = self._req(
+            "POST",
+            "/api/ticket/RM-01/comments",
+            headers={"Content-Type": "application/json", "X-Roadmap-Token": token},
+            body=b'{"body":"   "}',
+        )
+        self.assertEqual(status, 400)
+        status, _, data = self._req(
+            "POST",
+            "/api/ticket/RM-01/comments",
+            headers={"Content-Type": "application/json", "X-Roadmap-Token": token},
+            body=b'{"body":"Use throwaway site only"}',
+        )
+        self.assertEqual(status, 200)
+        payload = json.loads(data)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["comment"]["body"], "Use throwaway site only")
+        status, _, data = self._req("GET", "/api/ticket/RM-01/comments")
+        self.assertEqual(status, 200)
+        self.assertTrue(any(c["body"] == "Use throwaway site only" for c in json.loads(data)["comments"]))
+
         # Mockup served with sandbox CSP and nosniff (including URL-encoded filenames)
         status, hdrs, _ = self._req("GET", "/api/mockup/RM-01/rm-01.html")
         self.assertEqual(status, 200)
@@ -774,6 +796,26 @@ class PlanApprovalGateTests(unittest.TestCase):
         tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn('addAction("In Progress"', tpl)
         self.assertIn('form.id = "m-block-form"', tpl)
+
+    def test_ticket_comments_are_fed_back_to_all_agent_stages(self) -> None:
+        roadmap.add_ticket_comment(self.rm, "PL-01", "Use MariaDB 10.11 only, never SQLite.", author="Lyle")
+        roadmap.add_ticket_comment(self.rm, "PL-01", "Status changed", author="System", role="system", kind="activity")
+        item = roadmap.parse_roadmap(self.rm)[0]
+        plan_file = roadmap.plan_path_for(self.rm, "PL-01")
+        prompts = roadmap._stage_prompts(item, self.rm, plan_file, True, True)
+        for stage in ("planner", "builder", "tester"):
+            self.assertIn("TICKET COMMENTS & HUMAN INSTRUCTIONS", prompts[stage])
+            self.assertIn("Use MariaDB 10.11 only, never SQLite.", prompts[stage])
+            self.assertNotIn("Status changed", prompts[stage])
+
+        rows, _, _ = roadmap.build_board_state([item], "Demo", self.rm)
+        self.assertEqual(rows[0]["comment_count"], 1)
+        self.assertEqual(rows[0]["branch"], "roadmap/pl-01")
+
+        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        self.assertIn("jira-grid", tpl)
+        self.assertIn("m-comment-input", tpl)
+        self.assertIn("m-side-status", tpl)
 
 
 if __name__ == "__main__":

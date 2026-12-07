@@ -1219,6 +1219,52 @@ def plan_path_for(roadmap_path: Path, item_id: str) -> Path:
     return user_state_dir_for(roadmap_path) / "runs" / f"{item_id}-plan.md"
 
 
+def comments_path_for(roadmap_path: Path, item_id: str) -> Path:
+    return user_state_dir_for(roadmap_path) / "runs" / f"{item_id}-comments.json"
+
+
+def load_ticket_comments(roadmap_path: Path, item_id: str) -> list[dict]:
+    cp = comments_path_for(roadmap_path, item_id)
+    if not cp.exists() or cp.is_symlink() or not _is_safe_contained_path(cp, cp.parent):
+        return []
+    try:
+        data = json.loads(cp.read_text(encoding="utf-8", errors="replace"))
+        if isinstance(data, list):
+            return [c for c in data if isinstance(c, dict) and c.get("body")]
+    except Exception:
+        pass
+    return []
+
+
+def add_ticket_comment(
+    roadmap_path: Path,
+    item_id: str,
+    body: str,
+    *,
+    author: str = "Owner",
+    role: str = "owner",
+    kind: str = "comment",
+) -> dict:
+    clean_body = body.strip()
+    if not clean_body:
+        raise ValueError("Comment body cannot be empty")
+    if len(clean_body) > 8000:
+        clean_body = clean_body[:8000]
+    comments = load_ticket_comments(roadmap_path, item_id)
+    entry = {
+        "id": f"c-{int(time.time() * 1000)}-{len(comments) + 1}",
+        "kind": "activity" if kind == "activity" else "comment",
+        "author": (author or "Owner").strip()[:64] or "Owner",
+        "role": (role or "owner").strip()[:32] or "owner",
+        "body": clean_body,
+        "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    comments.append(entry)
+    cp = comments_path_for(roadmap_path, item_id)
+    write_text_atomic(cp, json.dumps(comments, indent=2) + "\n", allowed_root=cp.parent)
+    return entry
+
+
 def find_ticket_mockups(repo_root: Path, item_id: str) -> list[str]:
     slug_variants = {
         item_id.lower(),
@@ -1311,12 +1357,25 @@ def _stage_prompts(
                 + fb_txt
                 + "\n\n"
             )
+    comments_block = ""
+    human_comments = [c for c in load_ticket_comments(roadmap_path, item.id) if c.get("kind") == "comment"]
+    if human_comments:
+        lines_c = [
+            f"- [{c.get('created_at', '')}] {c.get('author', 'Owner')}: {c.get('body', '')}"
+            for c in human_comments[-20:]
+        ]
+        comments_block = (
+            "\nTICKET COMMENTS & HUMAN INSTRUCTIONS (follow strictly — these are direct answers and instructions from the owner):\n"
+            + "\n".join(lines_c)
+            + "\n\n"
+        )
     awaiting_mockup_approval = _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id)
     header = (
         f"Roadmap ticket {item.id}: {item.title}\n"
         f"Section: {item.section}\n"
         f"Details:\n{details_txt}\n\n"
         + fb_block
+        + comments_block
     )
     finish_cmd = (
         f'python3 "{script_path}" finish '
@@ -1772,6 +1831,19 @@ def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -
     _ensure_safe_target(fb_path, fb_path.parent)
     with open(fb_path, "a", encoding="utf-8") as fh:
         fh.write(f"- [{ts}] [{tag}] {note}\n")
+    try:
+        if message.strip():
+            add_ticket_comment(roadmap_path, item.id, message.strip(), author="Owner", role="owner", kind="comment")
+        add_ticket_comment(
+            roadmap_path,
+            item.id,
+            f"{tag}: {note}",
+            author="System",
+            role="system",
+            kind="activity",
+        )
+    except Exception:
+        pass
     log_path = rdir / f"{item.id}.log"
     _ensure_safe_target(log_path, rdir)
     with open(log_path, "ab") as lf:
@@ -1892,6 +1964,8 @@ def build_board_state(
         row["completed_details"] = comp_bullets
         row["blocked_reason"] = blk_reason
         row["blocked_resolve"] = blk_resolve
+        row["branch"] = worktree_branch_for(it.id)
+        row["comment_count"] = sum(1 for c in load_ticket_comments(roadmap_path, it.id) if c.get("kind") == "comment")
         row["completed_sha"] = _extract_completed_sha(comp_sum)
         row["completed_at"] = hist.get(it.id.upper()) or _extract_completed_date(comp_sum)
         row["run_status"] = run_statuses.get(it.id.upper())
@@ -2302,6 +2376,12 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 enriched, meta, _ = build_board_state(items, repo_root.name, roadmap_path, api_token=None)
                 meta.pop("api_token", None)
                 self._send_json(200, {"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")})
+            elif path.startswith("/api/ticket/") and path.endswith("/comments"):
+                tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/comments")].strip("/"))).name
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", tid):
+                    self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
+                    return
+                self._send_json(200, {"ok": True, "id": tid, "comments": load_ticket_comments(roadmap_path, tid)})
             elif path.startswith("/api/ticket/") and path.endswith("/plan"):
                 tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/plan")].strip("/"))).name
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", tid):
@@ -2490,6 +2570,23 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "plan_approval": bool(saved.get("plan_approval", False)),
                     "installed_clis": installed,
                 })
+            elif path.startswith("/api/ticket/") and path.endswith("/comments"):
+                tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/comments")].strip("/"))).name
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", tid):
+                    self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
+                    return
+                incoming, ok = self._read_json_body(16384)
+                if not ok or not incoming:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                    return
+                body_txt = str(incoming.get("body", "")).strip()
+                author = str(incoming.get("author", "Owner")).strip() or "Owner"
+                if not body_txt:
+                    self._send_json(400, {"ok": False, "error": "Comment cannot be empty"})
+                    return
+                entry = add_ticket_comment(roadmap_path, tid, body_txt, author=author, role="owner", kind="comment")
+                regenerate()
+                self._send_json(200, {"ok": True, "id": tid, "comment": entry, "comments": load_ticket_comments(roadmap_path, tid)})
             elif path.startswith("/api/ticket/") and path.endswith("/resume"):
                 tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/resume")].strip("/"))).name
                 incoming, _ = self._read_json_body(16384, allow_empty=True)
@@ -2537,6 +2634,15 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 if not updated:
                     self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
                     return
+                try:
+                    act_msg = (
+                        f"Moved to Blocked — Why: {reason} · To resolve: {resolve}"
+                        if new_status == "blocked"
+                        else f"Moved status to {new_status.replace('_', ' ').title()}"
+                    )
+                    add_ticket_comment(roadmap_path, tid, act_msg, author="System", role="system", kind="activity")
+                except Exception:
+                    pass
                 regenerate()
                 self._send_json(200, {"ok": True, "id": tid, "status": new_status})
             elif path.startswith("/api/ticket/") and path.endswith("/start"):
