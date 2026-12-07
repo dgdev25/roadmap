@@ -162,6 +162,8 @@
   .rh-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
   .rh-id { font-family: var(--mono); font-size: 14px; font-weight: 800; color: var(--brand); }
   .rh-title { font-size: 14.5px; font-weight: 700; color: var(--ink); }
+  .rh-ticket-link { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; color: inherit; }
+  .rh-ticket-link:hover .rh-id, .rh-ticket-link:hover .rh-title { text-decoration: underline; color: var(--brand); }
   .rh-actions { display: flex; align-items: center; gap: 7px; flex-shrink: 0; flex-wrap: wrap; }
 
   .rh-row2 {
@@ -544,8 +546,10 @@ function renderAll() {
   hdrEl.innerHTML = `
     <div class="rh-row1">
       <div class="rh-title-wrap">
-        <span class="rh-id">${esc(run.id)}</span>
-        <span class="rh-title">${esc(run.title)}</span>
+        <a class="rh-ticket-link" href="/#${encodeURIComponent(run.id)}" title="Open ${esc(run.id)} on the Roadmap board">
+          <span class="rh-id">${esc(run.id)}</span>
+          <span class="rh-title">${esc(run.title)}</span>
+        </a>
         ${tagsHtml}
         <span class="badge badge-${esc(run.state_tone || "gray")}">${esc(run.state)}</span>
       </div>

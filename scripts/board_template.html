@@ -2597,7 +2597,7 @@ function openModal(id, preferredTab) {
     } else if (modalTab === "done") {
       const metaChips = [
         it.completed_at ? `<span class="badge badge-green">Completed: ${esc(it.completed_at)}</span>` : "",
-        it.completed_sha ? `<span class="badge badge-brand">Commit: ${esc(it.completed_sha)}</span>` : "",
+        it.completed_sha ? `<a class="badge badge-brand" href="/commits?ticket=${encodeURIComponent(it.id)}" style="text-decoration:none;" title="Inspect commit ${esc(it.completed_sha)} in Run Commits">Commit: ${esc(it.completed_sha)} ↗</a>` : "",
       ].filter(Boolean).join("");
       const doneList = (it.completed_details || []).length
         ? `<div class="modal-box"><strong>Deliverables &amp; Verification</strong><ul>${it.completed_details.map((d) => `<li>${formatInline(d)}</li>`).join("")}</ul></div>`
@@ -2687,6 +2687,9 @@ function openModal(id, preferredTab) {
       ? it.depends_on.map((d) => `<button type="button" class="dep-chip" data-jump="${esc(d)}">${esc(d)}</button>`).join(" ")
       : `<span style="color:var(--green);">None</span>`;
     const isHttp = location.protocol === "http:" || location.protocol === "https:";
+    const sideCommitLinkText = mCommitInfo && mCommitInfo.count > 0
+      ? `${mCommitInfo.count} unmerged commit${mCommitInfo.count === 1 ? "" : "s"} ↗`
+      : (it.completed_sha ? `Merged (${it.completed_sha}) ↗` : "View run commits ↗");
     const sideHtml = `
       <aside class="jira-side">
         ${isHttp ? `
@@ -2708,6 +2711,7 @@ function openModal(id, preferredTab) {
           <div class="jira-kv"><span class="jira-kv-k">Epic</span><span class="jira-kv-v">${esc(it.epicLabel)}</span></div>
           <div class="jira-kv"><span class="jira-kv-k">Source</span><span class="jira-kv-v"><code>ROADMAP.md:${it.line}</code></span></div>
           <div class="jira-kv"><span class="jira-kv-k">Branch</span><span class="jira-kv-v"><code>${esc(it.branch || ("roadmap/" + it.id.toLowerCase()))}</code></span></div>
+          <div class="jira-kv"><span class="jira-kv-k">Commits</span><span class="jira-kv-v"><a href="/commits?ticket=${encodeURIComponent(it.id)}" style="color:var(--brand);font-weight:600;text-decoration:none;">${esc(sideCommitLinkText)}</a></span></div>
           <div class="jira-kv"><span class="jira-kv-k">Depends</span><span class="jira-kv-v" style="display:flex;gap:4px;flex-wrap:wrap;">${sideDepsHtml}</span></div>
         </div>
       </aside>
