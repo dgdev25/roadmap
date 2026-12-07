@@ -594,8 +594,9 @@ def _stage_prompts(
             if awaiting_mockup_approval
             else ""
         )
-        + "3. Whenever anything needs human approval, state it in simple terms with 'Question: <question text>' — never a wall of text.\n"
-        + "4. Do NOT edit production code or mark the ticket done; the Builder stage runs next.\n"
+        + "3. If any domain skill is genuinely needed, consult it ONCE now and capture key rules in the plan; Builder and Tester run with skills disabled for speed.\n"
+        + "4. Whenever anything needs human approval, state it in simple terms with 'Question: <question text>' — never a wall of text.\n"
+        + "5. Do NOT edit production code or mark the ticket done; the Builder stage runs next.\n"
     )
     builder_steps = (
         f"1. Read the implementation plan at {plan_path} if it exists.\n"
@@ -620,10 +621,16 @@ def _stage_prompts(
             "3. Commit your changes.\n"
             f"4. Finish the ticket by running:\n   {finish_cmd}\n"
         )
-    builder_prompt = header + "Role: BUILDER.\n" + builder_steps + builder_tail
+    skill_fast_rule = (
+        "SKILL OVERHEAD GUARD: Do NOT invoke SkilVault lookups, skill routers, or load extra skills — "
+        + ("Planner already captured any needed skill guidance in the plan. " if has_planner else "focus directly on the target files and acceptance criteria. ")
+        + "Go straight to code, tests, commit, and finish.\n"
+    )
+    builder_prompt = header + "Role: BUILDER.\n" + skill_fast_rule + builder_steps + builder_tail
     tester_prompt = (
         header
         + "Role: TESTER (Final Verification Stage).\n"
+        + skill_fast_rule
         + "1. Review `git status` and `git diff` against the ticket acceptance criteria.\n"
         + "2. Run targeted tests, typechecks, and linters covering the ticket's changed modules/files and fix any regressions introduced by this ticket.\n"
         + "   If the broader full-repo test suite has pre-existing, unrelated failures outside this ticket's scope, do NOT stall — document them in a `--detail` bullet and proceed with committing and finishing this ticket.\n"
@@ -773,11 +780,12 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
     log_path = rdir / f"{item.id}.log"
     plan_path = plan_path_for(roadmap_path, item.id)
     plan_path.parent.mkdir(parents=True, exist_ok=True)
+    has_planner = roles["planner"] != "none"
     prompts = _stage_prompts(
         item,
         roadmap_path,
         plan_path,
-        has_planner=(roles["planner"] != "none"),
+        has_planner=has_planner,
         has_tester=(roles["tester"] != "none"),
     )
 
@@ -824,12 +832,20 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
                     lf.flush()
                     continue
                 stage_model = stage_models.get(stage_name, "")
+                disable_stage_skills = (stage_name == "tester") or (stage_name == "builder" and has_planner)
                 _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-                resolved = (
-                    _cmd_fn(cli_name, prompts[stage_name], model=stage_model)
-                    if stage_model
-                    else _cmd_fn(cli_name, prompts[stage_name])
-                )
+                if _cmd_fn is command_for_cli:
+                    resolved = (
+                        _cmd_fn(cli_name, prompts[stage_name], model=stage_model, disable_skills=disable_stage_skills)
+                        if stage_model
+                        else _cmd_fn(cli_name, prompts[stage_name], disable_skills=disable_stage_skills)
+                    )
+                else:
+                    resolved = (
+                        _cmd_fn(cli_name, prompts[stage_name], model=stage_model)
+                        if stage_model
+                        else _cmd_fn(cli_name, prompts[stage_name])
+                    )
                 if not resolved:
                     lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({cli_name}) unavailable ===\n".encode("utf-8"))
                     lf.flush()
@@ -963,11 +979,18 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
                         "Do NOT exit silently leaving uncommitted files behind.\n"
                     )
                     _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-                    guard_resolved = (
-                        _cmd_fn(guard_cli, guard_prompt, model=guard_model)
-                        if guard_model
-                        else _cmd_fn(guard_cli, guard_prompt)
-                    )
+                    if _cmd_fn is command_for_cli:
+                        guard_resolved = (
+                            _cmd_fn(guard_cli, guard_prompt, model=guard_model, disable_skills=True)
+                            if guard_model
+                            else _cmd_fn(guard_cli, guard_prompt, disable_skills=True)
+                        )
+                    else:
+                        guard_resolved = (
+                            _cmd_fn(guard_cli, guard_prompt, model=guard_model)
+                            if guard_model
+                            else _cmd_fn(guard_cli, guard_prompt)
+                        )
                     if guard_resolved:
                         _, guard_cmd = guard_resolved
                         lf.write(f"\n=== Completion Guard ({guard_stage.title()}: {guard_cli}) — {dirty_count} uncommitted file(s), nudging to finish or block ===\n".encode("utf-8"))

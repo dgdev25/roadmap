@@ -691,7 +691,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
             self.assertEqual(roadmap.run_ticket_pipeline(self.rm, "PL-01"), 0)
         self.assertEqual(stages_run, ["builder"])
-        self.assertEqual(roadmap.load_run_statuses(self.rm).get("PL-01", {}).get("state"), "completed")
+        self.assertEqual(roadmap.load_run_statuses(self.rm).get("PL-01", {}).get("state"), "needs_review")
 
     def test_ensure_auto_started_kicks_off_first_ready_ticket_autonomously(self) -> None:
         self.rm.write_text("# Roadmap\n\n## Core\n- [ ] AU-01 First task\n- [ ] AU-02 Second task [depends: AU-01]\n", encoding="utf-8")
@@ -779,7 +779,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIn("async function pollBoardState(force = false)", tpl)
         self.assertIn("if (!force && (paused || activeId || agentsOpen || auditOpen || canvasDragging)) return;", tpl)
         self.assertIn('await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined);', tpl)
-        self.assertIn("await pollBoardState(true); openModal(it.id);", tpl)
+        self.assertIn('await pollBoardState(true); openModal(it.id, st === "done" ? "done" : undefined);', tpl)
 
     def test_human_approval_uses_clear_question_format(self) -> None:
         plan_file = self.root / "PL-01-plan.md"
@@ -1434,6 +1434,17 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertTrue((repo / "new_feature.txt").exists())
         self.assertFalse((repo / ".claude-flow").exists())
         self.assertFalse(ac_wt[0].exists())
+
+        # Verify disable_skills passes --disable-slash-commands on claude & agy (and omits it when False)
+        with mock.patch.object(roadmap.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"):
+            _, c_on = roadmap.command_for_cli("claude", "hi", disable_skills=False)
+            _, c_off = roadmap.command_for_cli("claude", "hi", disable_skills=True)
+            _, a_on = roadmap.command_for_cli("agy", "hi", disable_skills=False)
+            _, a_off = roadmap.command_for_cli("agy", "hi", disable_skills=True)
+        self.assertNotIn("--disable-slash-commands", c_on)
+        self.assertIn("--disable-slash-commands", c_off)
+        self.assertNotIn("--disable-slash-commands", a_on)
+        self.assertIn("--disable-slash-commands", a_off)
 
 
 if __name__ == "__main__":

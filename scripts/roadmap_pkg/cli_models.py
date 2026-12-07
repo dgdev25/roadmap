@@ -302,7 +302,13 @@ def discover_all_models(installed_clis: list[str] | None = None, *, force_refres
     }
 
 
-def command_for_cli(cli: str, prompt: str, model: str | None = None) -> tuple[str, list[str]] | None:
+def command_for_cli(
+    cli: str,
+    prompt: str,
+    model: str | None = None,
+    *,
+    disable_skills: bool = False,
+) -> tuple[str, list[str]] | None:
     custom = os.environ.get("ROADMAP_AGENT_CMD", "").strip()
     if custom:
         import shlex
@@ -321,6 +327,8 @@ def command_for_cli(cli: str, prompt: str, model: str | None = None) -> tuple[st
             cmd.extend(["--model", base_m])
         if effort:
             cmd.extend(["--effort", effort])
+        if disable_skills:
+            cmd.append("--disable-slash-commands")
         cmd.extend(["--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose"])
         return "claude", cmd
     if name == "codex":
@@ -335,6 +343,8 @@ def command_for_cli(cli: str, prompt: str, model: str | None = None) -> tuple[st
         cmd = [exe, "-p", prompt]
         if m:
             cmd.extend(["--model", m])
+        if disable_skills:
+            cmd.append("--disable-slash-commands")
         cmd.extend(["--dangerously-skip-permissions", "--output-format", "stream-json"])
         return "agy", cmd
     if name == "grok":
