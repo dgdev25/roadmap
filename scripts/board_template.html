@@ -966,6 +966,20 @@
               <span id="ag-worktrees-lbl">ON</span>
             </label>
           </div>
+          <div class="setting-row" style="margin-top:8px;" id="ag-max-parallel-row">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:var(--ink);">Max Parallel Tickets</div>
+              <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;" id="ag-max-parallel-desc">
+                Run 1–4 independent tickets concurrently in isolated worktrees (merges are serialized via file lock). Overlapping files may still conflict at merge.
+              </div>
+            </div>
+            <div class="presets" id="ag-max-parallel-btns" role="group" aria-label="Max Parallel Tickets" style="flex-shrink:0;gap:5px;">
+              <button type="button" class="preset-btn active" data-maxp="1" style="min-width:34px;text-align:center;">1</button>
+              <button type="button" class="preset-btn" data-maxp="2" style="min-width:34px;text-align:center;">2</button>
+              <button type="button" class="preset-btn" data-maxp="3" style="min-width:34px;text-align:center;">3</button>
+              <button type="button" class="preset-btn" data-maxp="4" style="min-width:34px;text-align:center;">4</button>
+            </div>
+          </div>
           <div class="setting-row" style="margin-top:8px;">
             <div>
               <div style="font-size:13px;font-weight:700;color:var(--ink);">Auto-Commit &amp; Push on Finish</div>
@@ -2956,6 +2970,8 @@ let discoveredModels = {};
 let modelsLoaded = false;
 let currentWorktrees = (ROADMAP_META && typeof ROADMAP_META.worktrees === "boolean") ? ROADMAP_META.worktrees : true;
 let draftWorktrees = currentWorktrees;
+let currentMaxParallel = Math.min(4, Math.max(1, Number((ROADMAP_META && ROADMAP_META.max_parallel) || 1) || 1));
+let draftMaxParallel = currentMaxParallel;
 let currentPlanApproval = (ROADMAP_META && typeof ROADMAP_META.plan_approval === "boolean") ? ROADMAP_META.plan_approval : false;
 let draftPlanApproval = currentPlanApproval;
 let currentMockupFirst = (ROADMAP_META && typeof ROADMAP_META.mockup_first === "boolean") ? ROADMAP_META.mockup_first : true;
@@ -3073,8 +3089,24 @@ function renderAgentsPreview() {
   if (b !== "none") stages.push({ role: "Builder", cli: b, model: bm });
   if (t !== "none") stages.push({ role: "Tester", cli: t, model: tm });
   document.getElementById("ag-preview-pills").innerHTML = stages.length
-    ? stages.map((s, idx) => `<span class="sp ${idx === 0 ? "live" : ""}">${idx + 1}/${stages.length} ${s.role}: ${esc(s.cli)}${s.model ? ` · ${esc(s.model)}` : ""}</span>`).join("") + (draftWorktrees ? `<span class="sp">worktree: isolated</span>` : `<span class="sp">worktree: main checkout</span>`) + (draftPlanApproval && p !== "none" ? `<span class="sp">plan gate: human approval</span>` : "") + (!draftMockupFirst ? `<span class="sp">mockups: off</span>` : "") + (draftAutoPush ? `<span class="sp">auto-push: on</span>` : "")
+    ? stages.map((s, idx) => `<span class="sp ${idx === 0 ? "live" : ""}">${idx + 1}/${stages.length} ${s.role}: ${esc(s.cli)}${s.model ? ` · ${esc(s.model)}` : ""}</span>`).join("") + (draftWorktrees ? `<span class="sp">worktree: isolated</span>` : `<span class="sp">worktree: main checkout</span>`) + (draftWorktrees && draftMaxParallel > 1 ? `<span class="sp">parallel: ${draftMaxParallel}x</span>` : "") + (draftPlanApproval && p !== "none" ? `<span class="sp">plan gate: human approval</span>` : "") + (!draftMockupFirst ? `<span class="sp">mockups: off</span>` : "") + (draftAutoPush ? `<span class="sp">auto-push: on</span>` : "")
     : `<span class="sp">No coding CLI detected on PATH</span>`;
+}
+
+function syncMaxParallelUI() {
+  const effective = draftWorktrees ? draftMaxParallel : 1;
+  document.querySelectorAll("[data-maxp]").forEach((btn) => {
+    const val = Number(btn.dataset.maxp);
+    btn.classList.toggle("active", val === effective);
+    btn.disabled = !draftWorktrees;
+    btn.style.opacity = draftWorktrees ? "" : "0.45";
+  });
+  const desc = document.getElementById("ag-max-parallel-desc");
+  if (desc) {
+    desc.textContent = draftWorktrees
+      ? "Run 1–4 independent tickets concurrently in isolated worktrees (merges are serialized via file lock). Overlapping files may still conflict at merge."
+      : "Requires Git Worktree Isolation ON. Turn worktrees ON above to run up to 4 tickets in parallel.";
+  }
 }
 
 function syncWorktreesSwitch() {
@@ -3082,6 +3114,7 @@ function syncWorktreesSwitch() {
   const lbl = document.getElementById("ag-worktrees-lbl");
   if (btn) btn.setAttribute("aria-checked", draftWorktrees ? "true" : "false");
   if (lbl) lbl.textContent = draftWorktrees ? "ON" : "OFF";
+  syncMaxParallelUI();
 }
 
 function syncPlanApprovalSwitch() {
@@ -3157,6 +3190,7 @@ function openAgentsModal() {
   document.querySelectorAll("[data-ascope]").forEach((b) => b.classList.toggle("active", draftAuditScope.has(b.dataset.ascope)));
   document.querySelectorAll("[data-adepth]").forEach((b) => b.classList.toggle("active", b.dataset.adepth === draftAuditDepth));
   draftWorktrees = currentWorktrees;
+  draftMaxParallel = currentMaxParallel;
   syncWorktreesSwitch();
   draftPlanApproval = currentPlanApproval;
   syncPlanApprovalSwitch();
@@ -3189,6 +3223,14 @@ document.getElementById("ag-worktrees-btn").onclick = () => {
   syncWorktreesSwitch();
   renderAgentsPreview();
 };
+document.querySelectorAll("[data-maxp]").forEach((btn) => {
+  btn.onclick = () => {
+    if (!draftWorktrees) return;
+    draftMaxParallel = Math.min(4, Math.max(1, Number(btn.dataset.maxp) || 1));
+    syncMaxParallelUI();
+    renderAgentsPreview();
+  };
+});
 document.getElementById("ag-plan-approval-btn").onclick = () => {
   draftPlanApproval = !draftPlanApproval;
   syncPlanApprovalSwitch();
@@ -3267,6 +3309,7 @@ document.getElementById("ag-save").onclick = () => {
       depth: draftAuditDepth,
     },
     worktrees: draftWorktrees,
+    max_parallel: draftMaxParallel,
     plan_approval: draftPlanApproval,
     mockup_first: draftMockupFirst,
     auto_push: draftAutoPush,
@@ -3286,6 +3329,7 @@ document.getElementById("ag-save").onclick = () => {
       if (d && d.models) currentModels = Object.assign({ planner: "", builder: "", tester: "" }, d.models);
       if (d && d.audit) currentAuditCfg = Object.assign({}, currentAuditCfg, d.audit);
       if (d && typeof d.worktrees === "boolean") currentWorktrees = d.worktrees;
+      if (d && Number.isFinite(Number(d.max_parallel))) currentMaxParallel = Math.min(4, Math.max(1, Number(d.max_parallel)));
       if (d && typeof d.plan_approval === "boolean") currentPlanApproval = d.plan_approval;
       if (d && typeof d.mockup_first === "boolean") currentMockupFirst = d.mockup_first;
       if (d && typeof d.auto_push === "boolean") currentAutoPush = d.auto_push;
@@ -3869,6 +3913,7 @@ async function pollBoardState(force = false) {
     if (ROADMAP_META.models) currentModels = Object.assign({ planner: "", builder: "", tester: "" }, ROADMAP_META.models);
     if (ROADMAP_META.audit) currentAuditCfg = Object.assign({}, currentAuditCfg, ROADMAP_META.audit);
     if (typeof ROADMAP_META.worktrees === "boolean") currentWorktrees = ROADMAP_META.worktrees;
+    if (Number.isFinite(Number(ROADMAP_META.max_parallel))) currentMaxParallel = Math.min(4, Math.max(1, Number(ROADMAP_META.max_parallel)));
     if (typeof ROADMAP_META.plan_approval === "boolean") currentPlanApproval = ROADMAP_META.plan_approval;
     if (typeof ROADMAP_META.mockup_first === "boolean") currentMockupFirst = ROADMAP_META.mockup_first;
     if (typeof ROADMAP_META.auto_push === "boolean") currentAutoPush = ROADMAP_META.auto_push;

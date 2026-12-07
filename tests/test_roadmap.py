@@ -1133,6 +1133,55 @@ class PlanApprovalGateTests(unittest.TestCase):
         ):
             self.assertIn(needle, tpl)
 
+    def test_max_parallel_setting_lock_and_targeted_finish(self) -> None:
+        self.assertEqual(roadmap.clamp_max_parallel(0), 1)
+        self.assertEqual(roadmap.clamp_max_parallel(2), 2)
+        self.assertEqual(roadmap.clamp_max_parallel(99), 4)
+
+        rm = Path(self.tmp.name) / "ROADMAP_PAR.md"
+        rm.write_text(
+            "# Roadmap\n\n## Now\n"
+            "- [~] `PR-01` First parallel ticket\n"
+            "- [~] `PR-02` Second parallel ticket\n"
+            "- [ ] `PR-03` Third ready ticket\n"
+            "- [ ] `PR-04` Fourth ready ticket\n",
+            encoding="utf-8",
+        )
+        # Finishing PR-02 explicitly must not touch PR-01
+        done_item, _ = roadmap.finish_active(rm, "Finished PR-02", "abc1234", item_id="PR-02")
+        self.assertIsNotNone(done_item)
+        self.assertEqual(done_item.id, "PR-02")
+        self.assertTrue((roadmap.runs_dir_for(rm).parent / "merge.lock").exists())
+        by_id = {it.id: it.status for it in roadmap.parse_roadmap(rm)}
+        self.assertEqual(by_id["PR-01"], "in_progress")
+        self.assertEqual(by_id["PR-02"], "done")
+
+        # Prompt finish_cmd includes --id for parallel safety
+        items = roadmap.parse_roadmap(rm)
+        pr1 = next(it for it in items if it.id == "PR-01")
+        prompts = roadmap._stage_prompts(pr1, rm, roadmap.plan_path_for(rm, pr1.id), True, True)
+        self.assertIn('--id "PR-01"', prompts["tester"])
+
+        # ensure_auto_started fills up to max_parallel (3) slots
+        roadmap.save_config(rm, {"auto_start": True, "worktrees": True, "max_parallel": 3})
+        spawned_ids: list[str] = []
+
+        def fake_spawn(path: Path, item: roadmap.RoadmapItem, **kwargs):
+            spawned_ids.append(item.id)
+            ap = roadmap.active_run_path_for(path, item.id)
+            ap.parent.mkdir(parents=True, exist_ok=True)
+            ap.write_text(json.dumps({"id": item.id, "pid": os.getpid(), "agent": "claude", "stage": "builder"}), encoding="utf-8")
+            return {"id": item.id, "pid": os.getpid(), "agent": "claude", "stage": "builder"}
+
+        with mock.patch.object(roadmap, "spawn_agent_for_ticket", side_effect=fake_spawn):
+            roadmap.ensure_auto_started(rm)
+        self.assertEqual(spawned_ids, ["PR-01", "PR-03", "PR-04"])
+
+        # Board template exposes 1-4 max parallel selector
+        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        for needle in ("ag-max-parallel-btns", 'data-maxp="4"', "syncMaxParallelUI", "max_parallel: draftMaxParallel"):
+            self.assertIn(needle, tpl)
+
 
 if __name__ == "__main__":
     unittest.main()

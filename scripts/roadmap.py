@@ -11,7 +11,12 @@ Zero external dependencies (Python stdlib only); serves a lightweight localhost 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None  # type: ignore[assignment]
 import hashlib
 import heapq
 import hmac
@@ -798,6 +803,33 @@ def write_text_atomic(path: Path, text: str, *, allowed_root: Path | None = None
             except OSError:
                 pass
             raise
+
+
+MAX_PARALLEL_LIMIT = 4
+
+
+def clamp_max_parallel(value: object) -> int:
+    try:
+        n = int(value or 1)
+    except (TypeError, ValueError):
+        n = 1
+    return max(1, min(MAX_PARALLEL_LIMIT, n))
+
+
+@contextlib.contextmanager
+def roadmap_lock(roadmap_path: Path):
+    """Cross-process exclusive lock serializing git merges and ROADMAP.md mutations."""
+    rdir = runs_dir_for(roadmap_path).parent
+    rdir.mkdir(parents=True, exist_ok=True)
+    lock_path = rdir / "merge.lock"
+    with open(lock_path, "a+", encoding="utf-8") as fh:
+        if fcntl is not None:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 def record_completion_time(roadmap_path: Path, item_id: str) -> None:
@@ -1689,6 +1721,7 @@ def _stage_prompts(
     )
     finish_cmd = (
         f'python3 "{script_path}" finish '
+        f'--id "{item.id}" '
         f'--summary "<concise summary of what was built>" '
         f'--detail "<deliverable 1>" --detail "<verification>" '
         f'"{roadmap_path.resolve()}"'
@@ -2071,7 +2104,7 @@ def spawn_agent_for_ticket(
             if str(ex.get("id", "")).upper() == item.id.upper():
                 return ex
         cfg = load_config(roadmap_path)
-        max_parallel = max(1, int(cfg.get("max_parallel", 1) or 1)) if cfg.get("worktrees", True) else 1
+        max_parallel = clamp_max_parallel(cfg.get("max_parallel", 1)) if cfg.get("worktrees", True) else 1
         if len(running) >= max_parallel:
             return None
         roles = effective_roles(cfg)
@@ -2210,44 +2243,55 @@ def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -
 
 
 def start_next_ready(roadmap_path: Path, spawn: bool = False) -> tuple[RoadmapItem | None, dict | None]:
-    items = parse_roadmap(roadmap_path)
-    active_ids = {r.get("id", "").upper() for r in active_runs_info(roadmap_path)}
-    statuses = load_run_statuses(roadmap_path)
-    paused_states = {"awaiting_approval", "failed", "cancelled"}
-    active = next(
-        (
-            i
-            for i in items
-            if i.status == "in_progress"
-            and i.id.upper() not in active_ids
-            and (statuses.get(i.id) or {}).get("state") not in paused_states
-        ),
-        None,
-    )
-    if active is None:
-        # Don't start another ticket if an existing in_progress ticket is running or paused and we're at capacity
-        cfg = load_config(roadmap_path)
-        max_parallel = max(1, int(cfg.get("max_parallel", 1) or 1)) if cfg.get("worktrees", True) else 1
-        in_prog_count = sum(1 for i in items if i.status == "in_progress")
-        if in_prog_count >= max_parallel:
-            return None, None
-        active = next((i for i in items if i.status == "todo" and not i.waiting_on), None)
-        if not active:
-            return None, None
-        set_item_status(roadmap_path, active.id, "in_progress", None, None)
+    with roadmap_lock(roadmap_path):
+        items = parse_roadmap(roadmap_path)
+        active_ids = {r.get("id", "").upper() for r in active_runs_info(roadmap_path)}
+        statuses = load_run_statuses(roadmap_path)
+        paused_states = {"awaiting_approval", "failed", "cancelled"}
+        active = next(
+            (
+                i
+                for i in items
+                if i.status == "in_progress"
+                and i.id.upper() not in active_ids
+                and (statuses.get(i.id) or {}).get("state") not in paused_states
+            ),
+            None,
+        )
+        if active is None:
+            # Don't start another ticket if an existing in_progress ticket is running or paused and we're at capacity
+            cfg = load_config(roadmap_path)
+            max_parallel = clamp_max_parallel(cfg.get("max_parallel", 1)) if cfg.get("worktrees", True) else 1
+            in_prog_count = sum(1 for i in items if i.status == "in_progress")
+            if in_prog_count >= max_parallel:
+                return None, None
+            active = next((i for i in items if i.status == "todo" and not i.waiting_on), None)
+            if not active:
+                return None, None
+            set_item_status(roadmap_path, active.id, "in_progress", None, None)
     run_info = spawn_agent_for_ticket(roadmap_path, active) if spawn else None
     return active, run_info
 
 
 def ensure_auto_started(roadmap_path: Path) -> tuple[RoadmapItem | None, dict | None]:
-    """If auto_start is enabled and capacity is available, kick off the next ready ticket autonomously."""
+    """If auto_start is enabled and capacity is available, kick off ready tickets up to max_parallel."""
     cfg = load_config(roadmap_path)
     if not cfg.get("auto_start", False):
         return None, None
-    max_parallel = max(1, int(cfg.get("max_parallel", 1) or 1)) if cfg.get("worktrees", True) else 1
-    if len(active_runs_info(roadmap_path)) >= max_parallel:
-        return None, None
-    return start_next_ready(roadmap_path, spawn=True)
+    max_parallel = clamp_max_parallel(cfg.get("max_parallel", 1)) if cfg.get("worktrees", True) else 1
+    first_started: RoadmapItem | None = None
+    first_run: dict | None = None
+    for _ in range(max_parallel):
+        if len(active_runs_info(roadmap_path)) >= max_parallel:
+            break
+        started, run_info = start_next_ready(roadmap_path, spawn=True)
+        if not started:
+            break
+        if first_started is None:
+            first_started, first_run = started, run_info
+        if not run_info:
+            break
+    return first_started, first_run
 
 
 def audit_log_path_for(roadmap_path: Path) -> Path:
@@ -2749,41 +2793,59 @@ def finish_active(
     summary: str | None,
     sha: str | None,
     done_details: list[str] | None = None,
+    item_id: str | None = None,
 ) -> tuple[RoadmapItem | None, RoadmapItem | None]:
-    items = parse_roadmap(roadmap_path)
-    active = next((i for i in items if i.status == "in_progress"), None)
-    if not active:
-        return None, None
-    repo_root = roadmap_path.resolve().parent
-    merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, active.id)
-    if not merged_ok:
-        raise RuntimeError(merge_err)
-    resolved_sha = sha or git_short_head(repo_root)
-    set_item_status(roadmap_path, active.id, "done", resolved_sha, summary, done_details)
-    cfg = load_config(roadmap_path)
-    if cfg.get("auto_push"):
-        push_ok, push_msg = auto_commit_and_push_roadmap(roadmap_path, active.id)
-        if push_msg:
+    with roadmap_lock(roadmap_path):
+        items = parse_roadmap(roadmap_path)
+        if item_id:
+            target = item_id.strip().upper()
+            active = next((i for i in items if i.id.upper() == target and i.status == "in_progress"), None)
+            if active is None:
+                active = next((i for i in items if i.id.upper() == target and i.status != "done"), None)
+        else:
+            active = next((i for i in items if i.status == "in_progress"), None)
+        if not active:
+            return None, None
+        repo_root = roadmap_path.resolve().parent
+        merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, active.id)
+        if not merged_ok:
+            raise RuntimeError(merge_err)
+        resolved_sha = sha or git_short_head(repo_root)
+        set_item_status(roadmap_path, active.id, "done", resolved_sha, summary, done_details)
+        cfg = load_config(roadmap_path)
+        if cfg.get("auto_push"):
+            push_ok, push_msg = auto_commit_and_push_roadmap(roadmap_path, active.id)
+            if push_msg:
+                try:
+                    add_ticket_comment(
+                        roadmap_path,
+                        active.id,
+                        push_msg if push_ok else f"Warning: {push_msg}",
+                        author="System",
+                        role="system",
+                        kind="activity",
+                    )
+                except Exception:
+                    pass
+        per_ticket_ap = active_run_path_for(roadmap_path, active.id)
+        if per_ticket_ap.exists():
             try:
-                add_ticket_comment(
-                    roadmap_path,
-                    active.id,
-                    push_msg if push_ok else f"Warning: {push_msg}",
-                    author="System",
-                    role="system",
-                    kind="activity",
-                )
+                per_ticket_ap.unlink()
+            except OSError:
+                pass
+        legacy_ap = runs_dir_for(roadmap_path) / "active.json"
+        if legacy_ap.exists():
+            try:
+                ldata = json.loads(legacy_ap.read_text(encoding="utf-8", errors="replace"))
+                if not ldata.get("id") or str(ldata.get("id")).upper() == active.id.upper():
+                    legacy_ap.unlink()
+            except OSError:
+                pass
             except Exception:
                 pass
-    ap = runs_dir_for(roadmap_path) / "active.json"
-    if ap.exists():
-        try:
-            ap.unlink()
-        except OSError:
-            pass
     next_started = None
     if cfg.get("auto_start"):
-        next_started, _ = start_next_ready(roadmap_path, spawn=True)
+        next_started, _ = ensure_auto_started(roadmap_path)
     return active, next_started
 
 
@@ -2855,7 +2917,7 @@ def build_board_state(
         "plan_approval": bool(cfg.get("plan_approval", False)),
         "mockup_first": bool(cfg.get("mockup_first", True)),
         "auto_push": bool(cfg.get("auto_push", False)),
-        "max_parallel": max(1, int(cfg.get("max_parallel", 1) or 1)),
+        "max_parallel": clamp_max_parallel(cfg.get("max_parallel", 1)),
         "active_run": run_info,
         "active_runs": active_runs,
         "installed_clis": installed,
@@ -2960,6 +3022,7 @@ def main() -> int:
     p_next.add_argument("file", nargs="?", default="ROADMAP.md")
 
     p_fin = sub.add_parser("finish", help="Mark current in_progress ticket done (auto-detecting HEAD SHA) and auto-start next if enabled")
+    p_fin.add_argument("--id", dest="id", default=None, help="Explicit ticket ID to finish (recommended when running tickets in parallel)")
     p_fin.add_argument("--summary", required=True)
     p_fin.add_argument("--detail", action="append", default=[], help="Detailed bullet of what was built/verified (repeatable)")
     p_fin.add_argument("--sha", default=None)
@@ -3048,7 +3111,13 @@ def main() -> int:
             print(f"Spawned {run_info['agent']} (PID {run_info['pid']}) for {started.id}")
     elif cmd == "finish":
         try:
-            done_item, nxt = finish_active(roadmap_path, args.summary, args.sha, getattr(args, "detail", []))
+            done_item, nxt = finish_active(
+                roadmap_path,
+                args.summary,
+                args.sha,
+                getattr(args, "detail", []),
+                item_id=getattr(args, "id", None),
+            )
         except RuntimeError as exc:
             print(f"Cannot finish ticket: {exc}", file=sys.stderr)
             return 1
@@ -3061,7 +3130,7 @@ def main() -> int:
         enabled = args.state == "on"
         save_config(roadmap_path, {"auto_start": enabled})
         if enabled:
-            started, run_info = start_next_ready(roadmap_path, spawn=True)
+            started, run_info = ensure_auto_started(roadmap_path)
             if started and run_info:
                 print(f"Auto-Start ON: spawned {run_info['stage']}:{run_info['agent']} (PID {run_info['pid']}) for {started.id}")
     elif cmd == "agents":
@@ -3101,12 +3170,12 @@ def main() -> int:
         if getattr(args, "timeout", None) is not None:
             save_config(roadmap_path, {"stage_timeout_sec": max(0, int(args.timeout))})
         if getattr(args, "max_parallel", None) is not None:
-            save_config(roadmap_path, {"max_parallel": max(1, int(args.max_parallel))})
+            save_config(roadmap_path, {"max_parallel": clamp_max_parallel(args.max_parallel)})
         saved_cfg = load_config(roadmap_path)
         wt_on = saved_cfg.get("worktrees", True)
         pa_on = saved_cfg.get("plan_approval", False)
         t_sec = int(saved_cfg.get("stage_timeout_sec", 1800) or 0)
-        mp = max(1, int(saved_cfg.get("max_parallel", 1) or 1))
+        mp = clamp_max_parallel(saved_cfg.get("max_parallel", 1))
         print(f"Detected CLIs: {', '.join(installed) if installed else '(none)'}")
         print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}  plan_approval={'on' if pa_on else 'off'}  timeout={t_sec}s  max_parallel={mp}")
     elif cmd == "_run-ticket":
@@ -3551,7 +3620,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     return
                 enabled = bool(payload["enabled"])
                 save_config(roadmap_path, {"auto_start": enabled})
-                started, run_info = start_next_ready(roadmap_path, spawn=True) if enabled else (None, None)
+                started, run_info = ensure_auto_started(roadmap_path) if enabled else (None, None)
                 regenerate()
                 self._send_json(200, {
                     "auto_start": enabled,
@@ -3583,6 +3652,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     updates["mockup_first"] = bool(incoming.get("mockup_first"))
                 if "auto_push" in incoming:
                     updates["auto_push"] = bool(incoming.get("auto_push"))
+                if "max_parallel" in incoming:
+                    updates["max_parallel"] = clamp_max_parallel(incoming.get("max_parallel"))
                 if isinstance(incoming.get("audit"), dict):
                     ac = effective_audit_config(cfg, installed)
                     ain = incoming["audit"]
@@ -3598,12 +3669,15 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         ac["depth"] = str(ain["depth"]).strip().lower()
                     updates["audit"] = ac
                 saved = save_config(roadmap_path, updates)
+                if saved.get("auto_start", False):
+                    ensure_auto_started(roadmap_path)
                 regenerate()
                 self._send_json(200, {
                     "roles": roles,
                     "models": effective_models(saved),
                     "audit": effective_audit_config(saved, installed),
                     "worktrees": bool(saved.get("worktrees", True)),
+                    "max_parallel": clamp_max_parallel(saved.get("max_parallel", 1)),
                     "plan_approval": bool(saved.get("plan_approval", False)),
                     "mockup_first": bool(saved.get("mockup_first", True)),
                     "auto_push": bool(saved.get("auto_push", False)),
@@ -3695,36 +3769,37 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     return
                 merged_branch = ""
                 resolved_sha = None
-                if new_status == "done":
-                    branch_name = worktree_branch_for(match_it.id)
-                    had_branch = is_git_repo(repo_root) and (
-                        worktree_path_for(repo_root, match_it.id).exists()
-                        or subprocess.run(
-                            ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
-                            check=False,
-                        ).returncode == 0
-                    )
-                    if had_branch:
-                        merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, match_it.id)
-                        if not merged_ok:
-                            self._send_json(409, {"ok": False, "error": merge_err})
-                            return
-                        merged_branch = branch_name
-                    resolved_sha = git_short_head(repo_root) if is_git_repo(repo_root) else None
-                try:
-                    updated = set_item_status(
-                        roadmap_path,
-                        match_it.id,
-                        new_status,
-                        resolved_sha,
-                        summary,
-                        blocked_reason=reason,
-                        blocked_resolve=resolve,
-                    )
-                except RuntimeError as exc:
-                    code = 400 if new_status == "blocked" else 409
-                    self._send_json(code, {"ok": False, "error": str(exc)})
-                    return
+                with roadmap_lock(roadmap_path):
+                    if new_status == "done":
+                        branch_name = worktree_branch_for(match_it.id)
+                        had_branch = is_git_repo(repo_root) and (
+                            worktree_path_for(repo_root, match_it.id).exists()
+                            or subprocess.run(
+                                ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+                                check=False,
+                            ).returncode == 0
+                        )
+                        if had_branch:
+                            merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, match_it.id)
+                            if not merged_ok:
+                                self._send_json(409, {"ok": False, "error": merge_err})
+                                return
+                            merged_branch = branch_name
+                        resolved_sha = git_short_head(repo_root) if is_git_repo(repo_root) else None
+                    try:
+                        updated = set_item_status(
+                            roadmap_path,
+                            match_it.id,
+                            new_status,
+                            resolved_sha,
+                            summary,
+                            blocked_reason=reason,
+                            blocked_resolve=resolve,
+                        )
+                    except RuntimeError as exc:
+                        code = 400 if new_status == "blocked" else 409
+                        self._send_json(code, {"ok": False, "error": str(exc)})
+                        return
                 if not updated:
                     self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
                     return
