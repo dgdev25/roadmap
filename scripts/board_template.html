@@ -3291,6 +3291,7 @@ let auditLines = [];
 let auditAutoScroll = true;
 let auditFindings = [];
 let auditSelected = new Set();
+let auditImported = new Set();
 let auditCatFilter = "all";
 let auditSevFilter = "all";
 let auditShowDone = false;
@@ -3444,6 +3445,7 @@ function renderAuditFindings() {
   wrap.innerHTML = rows.map((f) => {
     const checked = auditSelected.has(f.num);
     const isOpen = auditExpanded.has(f.num);
+    const inRoadmap = auditImported.has(f.num) || ITEMS.some((it) => it.title && it.title.includes(f.title));
     const doneCls = f.done ? "is-done" : "";
     const selCls = checked ? "selected" : "";
     const openCls = isOpen ? "open" : "";
@@ -3456,7 +3458,7 @@ function renderAuditFindings() {
           <span class="sev-badge sev-${esc(f.sev)}">${esc(f.sev)}</span>
           <span class="audit-cat-pill">${esc(f.category)}</span>
           <div class="audit-row-txt">
-            <div class="audit-card-title">${esc(f.title)}${f.done ? `<span class="audit-done-pill">Done</span>` : ""}</div>
+            <div class="audit-card-title">${esc(f.title)}${f.done ? `<span class="audit-done-pill">Done</span>` : (inRoadmap ? `<span class="audit-done-pill">In Roadmap</span>` : "")}</div>
             ${tldr ? `<div class="audit-card-tldr">${esc(tldr)}</div>` : ""}
           </div>
           ${shortLoc ? `<span class="audit-file-pill" title="${esc(f.location)}">${esc(shortLoc)}</span>` : `<span></span>`}
@@ -3508,9 +3510,10 @@ function renderAuditFindings() {
         const d = await res.json().catch(() => ({}));
         if (res.ok && d.ok) {
           showToast(`Added finding #${n} to ROADMAP.md: ${(d.added || []).join(", ")}`);
+          auditImported.add(n);
           auditSelected.delete(n);
-          updateAuditSelectionUI();
           await pollBoardState(true);
+          renderAuditFindings();
         } else {
           showToast((d && d.error) || "Could not import finding.", "danger");
         }
@@ -3778,9 +3781,10 @@ document.getElementById("aud-import-btn").onclick = async () => {
   const d = await res.json().catch(() => ({}));
   if (res.ok && d.ok) {
     showToast(`Added ${d.count} ticket(s) to ROADMAP.md: ${d.added.join(", ")}`);
+    nums.forEach((n) => auditImported.add(n));
     auditSelected.clear();
-    updateAuditSelectionUI();
     await pollBoardState(true);
+    renderAuditFindings();
   } else {
     showToast((d && d.error) || "Could not import findings.", "danger");
   }
