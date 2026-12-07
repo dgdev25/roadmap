@@ -1201,7 +1201,17 @@ def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -
     return resolve_override("spawn_agent_for_ticket", spawn_agent_for_ticket)(roadmap_path, item, append_log=True)
 
 
-def start_next_ready(roadmap_path: Path, spawn: bool = False) -> tuple[RoadmapItem | None, dict | None]:
+def _is_owner_gated(item: RoadmapItem) -> bool:
+    return any(t.strip().lower() in ("owner-gated", "owner", "manual") for t in (item.tags or []))
+
+
+def start_next_ready(
+    roadmap_path: Path,
+    spawn: bool = False,
+    *,
+    skip_owner_gated: bool | None = None,
+) -> tuple[RoadmapItem | None, dict | None]:
+    should_skip_owner = bool(spawn) if skip_owner_gated is None else bool(skip_owner_gated)
     with roadmap_lock(roadmap_path):
         items = parse_roadmap(roadmap_path)
         active_ids = {r.get("id", "").upper() for r in active_runs_info(roadmap_path)}
@@ -1224,7 +1234,16 @@ def start_next_ready(roadmap_path: Path, spawn: bool = False) -> tuple[RoadmapIt
             in_prog_count = sum(1 for i in items if i.status == "in_progress")
             if in_prog_count >= max_parallel:
                 return None, None
-            active = next((i for i in items if i.status == "todo" and not i.waiting_on), None)
+            active = next(
+                (
+                    i
+                    for i in items
+                    if i.status == "todo"
+                    and not i.waiting_on
+                    and not (should_skip_owner and _is_owner_gated(i))
+                ),
+                None,
+            )
             if not active:
                 return None, None
             set_item_status(roadmap_path, active.id, "in_progress", None, None)

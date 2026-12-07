@@ -1399,6 +1399,30 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertTrue(ok, err)
         self.assertFalse(wt_info[0].exists())
 
+        # Verify Auto-Start skips [owner-gated] tickets and starts the next autonomous ready ticket
+        og_rm = self.root / "OG_ROADMAP.md"
+        og_rm.write_text(
+            "# Demo\n\n## Now\n"
+            "- [ ] `OG-01` Verify live production email delivery [owner-gated]\n"
+            "- [ ] `OG-02` Autonomous coding ticket\n",
+            encoding="utf-8",
+        )
+        roadmap.save_config(og_rm, {"auto_start": True, "worktrees": True, "max_parallel": 1})
+        spawned_og: list[str] = []
+
+        def fake_og_spawn(path: Path, item: roadmap.RoadmapItem, **kwargs):
+            spawned_og.append(item.id)
+            return {"id": item.id, "pid": os.getpid(), "agent": "claude", "stage": "builder"}
+
+        with mock.patch.object(roadmap, "spawn_agent_for_ticket", side_effect=fake_og_spawn):
+            started, _ = roadmap.ensure_auto_started(og_rm)
+        self.assertIsNotNone(started)
+        self.assertEqual(started.id, "OG-02")
+        self.assertEqual(spawned_og, ["OG-02"])
+        og_by_id = {i.id: i.status for i in roadmap.parse_roadmap(og_rm)}
+        self.assertEqual(og_by_id["OG-01"], "todo")
+        self.assertEqual(og_by_id["OG-02"], "in_progress")
+
 
 if __name__ == "__main__":
     unittest.main()
