@@ -610,9 +610,12 @@
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
   }
   .btn-agents { border-color: var(--brand); background: var(--brand-light); color: var(--brand); }
-  .agents-modal { width: min(900px, 100%); }
+  .agents-modal { width: min(980px, 100%); }
   .section-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-muted); margin-bottom: 8px; }
   .detected-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: var(--radius); padding: 10px 14px; }
+  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: nowrap; background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: var(--radius); padding: 11px 14px; }
+  .setting-row > div { min-width: 0; flex: 1; }
+  .setting-row .toggle-lbl { flex-shrink: 0; min-width: 72px; justify-content: flex-end; }
   .cli-chips, .presets, .stage-pills { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
   .cli-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--green-bg); color: var(--green); border: 1px solid rgba(52,211,153,0.25); }
   .cli-chip .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -872,17 +875,17 @@
       </div>
       <div>
         <div class="section-lbl">Workspace Isolation</div>
-        <div class="detected-row">
+        <div class="setting-row">
           <div>
             <div style="font-size:13px;font-weight:700;color:var(--ink);">Git Worktree Isolation</div>
             <div style="font-size:11.5px;color:var(--ink-muted);">Runs each ticket in <code>.roadmap/worktrees/&lt;ID&gt;</code> on branch <code>roadmap/&lt;id&gt;</code>, merges into current branch on finish, and keeps your main checkout clean.</div>
           </div>
-          <label class="toggle-lbl" for="ag-worktrees-btn" style="flex-shrink:0;">
+          <label class="toggle-lbl" for="ag-worktrees-btn">
             <button type="button" role="switch" aria-checked="true" id="ag-worktrees-btn" class="toggle-switch"></button>
             <span id="ag-worktrees-lbl">ON</span>
           </label>
         </div>
-        <div class="detected-row" style="margin-top:8px;">
+        <div class="setting-row" style="margin-top:8px;">
           <div>
             <div style="font-size:13px;font-weight:700;color:var(--ink);">Require Human Plan Approval</div>
             <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
@@ -890,12 +893,12 @@
               <strong>OFF:</strong> Routine tickets run end-to-end; pauses only happen for explicit gate tags (<code>[owner-gated]</code>, <code>[needs-approval]</code>, <code>[UI: HTML Mockup First]</code>), irreversible/prod/billing actions, or material unanswered ambiguity.
             </div>
           </div>
-          <label class="toggle-lbl" for="ag-plan-approval-btn" style="flex-shrink:0;">
+          <label class="toggle-lbl" for="ag-plan-approval-btn">
             <button type="button" role="switch" aria-checked="false" id="ag-plan-approval-btn" class="toggle-switch"></button>
             <span id="ag-plan-approval-lbl">OFF</span>
           </label>
         </div>
-        <div class="detected-row" style="margin-top:8px;">
+        <div class="setting-row" style="margin-top:8px;">
           <div>
             <div style="font-size:13px;font-weight:700;color:var(--ink);">Require UI Mockups First</div>
             <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
@@ -903,7 +906,7 @@
               <strong>OFF:</strong> Skips HTML mockup pauses and builds production UI directly end-to-end.
             </div>
           </div>
-          <label class="toggle-lbl" for="ag-mockup-first-btn" style="flex-shrink:0;">
+          <label class="toggle-lbl" for="ag-mockup-first-btn">
             <button type="button" role="switch" aria-checked="true" id="ag-mockup-first-btn" class="toggle-switch"></button>
             <span id="ag-mockup-first-lbl">ON</span>
           </label>
