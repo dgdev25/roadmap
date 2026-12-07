@@ -1332,6 +1332,30 @@ class PlanApprovalGateTests(unittest.TestCase):
         added = roadmap.import_audit_findings_to_roadmap(rm, [1])
         self.assertEqual(added, ["FC-01"])
 
+    def test_unfinished_pipeline_marks_needs_review_and_tester_handles_preexisting_failures(self) -> None:
+        rm = self.root / "NR_ROADMAP.md"
+        rm.write_text("# Demo\n\n## Now\n- [~] `NR-01` Studio settings update\n", encoding="utf-8")
+        roadmap.save_config(rm, {"roles": {"planner": "none", "builder": "codex", "tester": "none"}, "worktrees": False})
+
+        def fake_cmd(cli: str, prompt: str, model: str | None = None):
+            return cli, [sys.executable, "-c", "print('Done editing but did not call finish')"]
+
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            rc = roadmap.run_ticket_pipeline(rm, "NR-01")
+        self.assertEqual(rc, 0)
+        st = roadmap.load_run_statuses(rm).get("NR-01") or {}
+        self.assertEqual(st.get("state"), "needs_review")
+        self.assertIn("stopped without", st.get("message", "").lower())
+        log_txt = (roadmap.runs_dir_for(rm) / "NR-01.log").read_text(encoding="utf-8")
+        self.assertIn("needs review", log_txt.lower())
+        self.assertNotIn("Pipeline finished — NR-01 is still In Progress", log_txt)
+
+        # Verify Tester prompt explicitly instructs not to stall on unrelated pre-existing test failures
+        it = roadmap.parse_roadmap(rm)[0]
+        prompts = roadmap._stage_prompts(it, rm, roadmap.plan_path_for(rm, it.id), False, True)
+        self.assertIn("pre-existing, unrelated failures", prompts["tester"])
+        self.assertIn("NEVER exit silently with uncommitted changes", prompts["tester"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -624,9 +624,12 @@ def _stage_prompts(
         header
         + "Role: TESTER (Final Verification Stage).\n"
         + "1. Review `git status` and `git diff` against the ticket acceptance criteria.\n"
-        + "2. Run the project's test suite, typechecks, and linters; fix any issues you find.\n"
+        + "2. Run targeted tests, typechecks, and linters covering the ticket's changed modules/files and fix any regressions introduced by this ticket.\n"
+        + "   If the broader full-repo test suite has pre-existing, unrelated failures outside this ticket's scope, do NOT stall — document them in a `--detail` bullet and proceed with committing and finishing this ticket.\n"
         + "3. Commit the verified changes cleanly.\n"
         + f"4. Finish the ticket by running:\n   {finish_cmd}\n"
+        + "5. NEVER exit silently with uncommitted changes: if a real blocker prevents finishing, either end with `Question: <plain-English question>` to pause for human input, or mark the ticket blocked via:\n"
+        + f'   python3 "{script_path}" set "{item.id}" blocked --reason "<why>" --resolve "<what unblocks it>" "{roadmap_path.resolve()}"\n'
     )
     return {"planner": planner_prompt, "builder": builder_prompt, "tester": tester_prompt}
 
@@ -919,10 +922,34 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
                 lf.write(f"\n=== Pipeline finished — {item.id} is Done ===\n".encode("utf-8"))
                 lf.flush()
                 record_run_status(roadmap_path, item.id, "completed", exit_code=0)
-            else:
-                lf.write(f"\n=== Pipeline finished — {item.id} is still In Progress (review or mark Done) ===\n".encode("utf-8"))
+            elif refreshed_it and refreshed_it.status == "blocked":
+                lf.write(f"\n=== Pipeline stopped — {item.id} marked Blocked ===\n".encode("utf-8"))
                 lf.flush()
                 record_run_status(roadmap_path, item.id, "completed", exit_code=0)
+            else:
+                dirty_count = 0
+                wt_dir = worktree_path_for(repo_root, item.id)
+                check_dir = wt_dir if (wt_dir.exists() and (wt_dir / ".git").exists()) else repo_root
+                if is_git_repo(check_dir):
+                    st_res = subprocess.run(
+                        ["git", "-C", str(check_dir), "status", "--porcelain"],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,
+                        text=True,
+                        check=False,
+                    )
+                    dirty_count = sum(
+                        1 for ln in (st_res.stdout or "").splitlines()
+                        if ln.strip() and not ln[3:].strip().startswith(".roadmap/")
+                    )
+                review_msg = (
+                    f"Agent stopped without finishing ({dirty_count} uncommitted file{'s' if dirty_count != 1 else ''} in worktree) — check Live Console, commit/resume, or mark Blocked."
+                    if dirty_count > 0
+                    else "Agent stopped without calling finish — check Live Console, click Run Ticket to resume, or mark Done/Blocked."
+                )
+                lf.write(f"\n=== Pipeline stopped — {item.id} needs review: {review_msg} ===\n".encode("utf-8"))
+                lf.flush()
+                record_run_status(roadmap_path, item.id, "needs_review", exit_code=0, message=review_msg)
         return 0
     finally:
         for ap in (active_run_path_for(roadmap_path, item.id), rdir / "active.json"):
@@ -1095,7 +1122,7 @@ def start_next_ready(roadmap_path: Path, spawn: bool = False) -> tuple[RoadmapIt
         items = parse_roadmap(roadmap_path)
         active_ids = {r.get("id", "").upper() for r in active_runs_info(roadmap_path)}
         statuses = load_run_statuses(roadmap_path)
-        paused_states = {"awaiting_approval", "failed", "cancelled"}
+        paused_states = {"awaiting_approval", "needs_review", "failed", "cancelled"}
         active = next(
             (
                 i

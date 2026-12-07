@@ -1633,7 +1633,9 @@ function makeCard(it) {
         ? `<span class="badge badge-red">Failed${rs.exit_code != null ? ` (exit ${esc(rs.exit_code)})` : ""}</span>`
         : (it.status === "in_progress" && rs && rs.state === "awaiting_approval")
           ? `<span class="badge badge-amber"><span class="pulse-dot amber" style="margin-right:5px;"></span>Awaiting Approval</span>`
-          : (it.status === "in_progress" && rs && rs.state === "cancelled")
+          : (it.status === "in_progress" && rs && rs.state === "needs_review")
+            ? `<span class="badge badge-amber">Needs Review</span>`
+            : (it.status === "in_progress" && rs && rs.state === "cancelled")
             ? `<span class="badge badge-amber">Cancelled</span>`
             : it.waiting_on.length
               ? `<span class="badge badge-amber">After ${esc(it.waiting_on.join(", "))}</span>`
@@ -2142,6 +2144,7 @@ function openModal(id, preferredTab) {
   const isRunningHere = Boolean(activeRunHere);
   const rs = it.run_status || null;
   const isAwaitingApproval = it.status === "in_progress" && !isRunningHere && Boolean(rs && rs.state === "awaiting_approval");
+  const isNeedsReview = it.status === "in_progress" && !isRunningHere && Boolean(rs && rs.state === "needs_review");
   const hasAgentTab = it.status === "in_progress" || isRunningHere || hasDone;
   let modalTab = preferredTab || (isAwaitingApproval ? "agent" : "overview");
   if (modalTab === "done" && !hasDone) modalTab = "overview";
@@ -2151,7 +2154,7 @@ function openModal(id, preferredTab) {
   const mHead = document.getElementById("m-head");
   const approvalHeadBadge = isAwaitingApproval
     ? `<span class="badge badge-amber"><span class="pulse-dot amber" style="margin-right:5px;"></span>Waiting for Approval</span>`
-    : "";
+    : (isNeedsReview ? `<span class="badge badge-amber">Needs Review</span>` : "");
   const mCommitInfo = ((ROADMAP_META && ROADMAP_META.commit_summary && ROADMAP_META.commit_summary.by_id) || {})[String(it.id || "").toUpperCase()] || null;
   const mCommitLbl = mCommitInfo && mCommitInfo.count > 0 ? `Commits (${mCommitInfo.count})` : "Commits";
   mHead.innerHTML = `<span class="corder">#${it.order}</span><button type="button" class="cid-btn" id="m-copy-id" title="Click to copy ticket ID">${esc(it.id)}</button><button type="button" class="copy-btn" id="m-copy-link" title="Copy direct link to ${esc(it.id)}">${LINK_SVG}</button><span class="badge ${stCls}">${stLbl}</span>${approvalHeadBadge}<a class="btn" href="/commits?ticket=${encodeURIComponent(it.id)}" style="padding:2px 8px;font-size:11px;text-decoration:none;margin-left:4px;" title="View accumulated commits for ${esc(it.id)}">${mCommitLbl}</a>`;
@@ -2632,6 +2635,12 @@ function openModal(id, preferredTab) {
             </div>
           </div>`
         : "";
+      const needsReviewBox = isNeedsReview
+        ? `<div class="modal-approval" style="border-color:rgba(252,211,77,0.45);">
+            <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--amber);">Needs Review — Agent Stopped Without Finishing</div>
+            <div style="font-size:12.5px;color:var(--ink-2);">${esc((rs && rs.message) || "The agent exited without calling finish. Open Live Console to inspect, click Run Ticket to resume, or mark Blocked.")}</div>
+          </div>`
+        : "";
       const blockedBox = (it.status === "blocked" || it.blocked_reason || it.blocked_resolve)
         ? `<div class="modal-blocked">
             <div class="modal-blocked-hdr">Blocked</div>
@@ -2664,6 +2673,7 @@ function openModal(id, preferredTab) {
         : "";
       paneHtml = `
         ${ovApprovalBox}
+        ${needsReviewBox}
         ${blockedBox}
         ${deps}
         ${it.story ? `<div class="modal-box"><strong>Summary</strong><div>${formatInline(it.story)}</div></div>` : ""}
