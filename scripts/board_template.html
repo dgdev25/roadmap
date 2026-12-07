@@ -1131,11 +1131,15 @@
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <button type="button" class="preset-btn" id="aud-toggle-done" title="Show or hide already completed findings">Show completed</button>
             <button type="button" class="btn" id="aud-expand-all">Expand All</button>
-            <button type="button" class="btn" id="aud-sel-open">Select Open</button>
+            <button type="button" class="btn" id="aud-sel-open">Select All</button>
             <button type="button" class="btn" id="aud-sel-p01">Select P0/P1</button>
             <button type="button" class="btn" id="aud-sel-none">Clear</button>
           </div>
         </div>
+        <label style="display:flex;align-items:center;gap:10px;padding:4px 15px;font-size:11.5px;font-weight:600;color:var(--ink-muted);cursor:pointer;user-select:none;" for="aud-sel-all-cb">
+          <input type="checkbox" id="aud-sel-all-cb" style="width:15px;height:15px;accent-color:var(--brand);cursor:pointer;" />
+          <span id="aud-sel-all-lbl">Select all visible findings</span>
+        </label>
         <div class="audit-cards-wrap" id="aud-cards"></div>
       </div>
     </div>
@@ -3334,6 +3338,15 @@ function updateAuditSelectionUI() {
   const openCount = auditFindings.filter((f) => !f.done).length;
   const btn = document.getElementById("aud-import-btn");
   const sum = document.getElementById("aud-sel-summary");
+  const master = document.getElementById("aud-sel-all-cb");
+  const masterLbl = document.getElementById("aud-sel-all-lbl");
+  if (master) {
+    const vis = visibleAuditFindings();
+    const selVis = vis.filter((f) => auditSelected.has(f.num)).length;
+    master.checked = vis.length > 0 && selVis === vis.length;
+    master.indeterminate = selVis > 0 && selVis < vis.length;
+    if (masterLbl) masterLbl.textContent = `Select all visible (${selVis}/${vis.length})`;
+  }
   if (btn) { btn.textContent = `Approve & Add to Roadmap (${n})`; btn.disabled = n === 0; }
   if (sum) {
     sum.textContent = n
@@ -3709,7 +3722,13 @@ document.getElementById("aud-expand-all").onclick = () => {
   renderAuditFindings();
 };
 document.getElementById("aud-sel-open").onclick = () => {
-  auditSelected = new Set(visibleAuditFindings().filter((f) => !f.done).map((f) => f.num));
+  auditSelected = new Set(visibleAuditFindings().map((f) => f.num));
+  renderAuditFindings();
+};
+document.getElementById("aud-sel-all-cb").onchange = (e) => {
+  const vis = visibleAuditFindings();
+  if (e.target.checked) vis.forEach((f) => auditSelected.add(f.num));
+  else vis.forEach((f) => auditSelected.delete(f.num));
   renderAuditFindings();
 };
 document.getElementById("aud-sel-p01").onclick = () => {
