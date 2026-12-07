@@ -2401,9 +2401,13 @@ def parse_audit_markdown_file(md_path: Path, repo_root: Path) -> dict:
         rel_file = str(md_path.relative_to(repo_root))
     except ValueError:
         rel_file = str(md_path)
+    repo_name = repo_root.name
+    if repo_name and repo_name.lower() not in title.lower():
+        title = f"{repo_name} — {title}"
     return {
         "exists": True,
         "file": rel_file,
+        "repo_name": repo_name,
         "html_exists": html_path.exists() and not html_path.is_symlink(),
         "title": title,
         "focus": focus,
@@ -3241,19 +3245,19 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
         def _validate_post_request(self) -> bool:
             ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
             if ctype != "application/json":
-                self._send_json(415, {"ok": False, "error": "Content-Type must be application/json"})
+                self._send_json(415, {"ok": False, "code": "unsupported_media_type", "error": "Content-Type must be application/json"})
                 return False
             origin = (self.headers.get("Origin") or "").strip()
             if origin and origin not in allowed_origins:
-                self._send_json(403, {"ok": False, "error": "Forbidden origin"})
+                self._send_json(403, {"ok": False, "code": "forbidden_origin", "error": f"Forbidden origin ({origin})"})
                 return False
             sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
             if sfs and sfs not in ("same-origin", "none"):
-                self._send_json(403, {"ok": False, "error": "Forbidden cross-site request"})
+                self._send_json(403, {"ok": False, "code": "cross_site", "error": f"Forbidden cross-site request ({sfs})"})
                 return False
             token = self.headers.get("X-Roadmap-Token") or ""
             if not token or not hmac.compare_digest(token, session_token):
-                self._send_json(403, {"ok": False, "error": "Missing or invalid session token"})
+                self._send_json(403, {"ok": False, "code": "invalid_token", "error": "Session token expired (server was already restarted) — reload the page (F5)."})
                 return False
             return True
 
@@ -3278,15 +3282,34 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 latest["active"] = active_audit_info(roadmap_path)
                 self._send_json(200, latest)
             elif path == "/api/audit/html":
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                download = qs.get("download", ["0"])[0] in ("1", "true", "yes")
                 latest_md = latest_audit_md_path(roadmap_path)
                 audits_dir = repo_root / "docs" / "audits"
                 if latest_md:
                     hp = latest_md.with_suffix(".html")
+                    if not hp.exists() and not hp.is_symlink() and _is_safe_contained_path(hp, audits_dir):
+                        renderer = _audit_renderer_path()
+                        if renderer.exists():
+                            try:
+                                subprocess.run(
+                                    [sys.executable, str(renderer), str(latest_md)],
+                                    cwd=str(repo_root),
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                    timeout=20,
+                                    check=False,
+                                )
+                            except Exception:
+                                pass
                     if hp.exists() and not hp.is_symlink() and _is_safe_contained_path(hp, audits_dir):
                         body = hp.read_bytes()
                         self.send_response(200)
                         self.send_header("Content-Type", "text/html; charset=utf-8")
                         self.send_header("Content-Length", str(len(body)))
+                        if download:
+                            safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", hp.name) or "audit-report.html"
+                            self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
                         self.send_header("X-Content-Type-Options", "nosniff")
                         self.send_header("Cache-Control", "no-store")
                         self.end_headers()

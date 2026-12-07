@@ -1359,11 +1359,25 @@ document.getElementById("live-btn").onclick = () => {
         headers: apiHeaders(),
         body: JSON.stringify({}),
       });
-      if (!res.ok) throw new Error("restart failed");
-    } catch (_) {
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        const reason = (d && d.error) ? d.error : "";
+        let msg = `Restart failed (HTTP ${res.status})${reason ? ": " + reason : "."}`;
+        if (res.status === 403 && (!reason || /token/i.test(reason))) {
+          msg = `Restart rejected (HTTP 403): ${reason || "session token expired (server already restarted) — reload the page (F5)."}`;
+        } else if (res.status === 404) {
+          msg = "Restart unavailable (HTTP 404): running server predates /api/restart — restart it from the terminal.";
+        }
+        btn.disabled = false;
+        if (lbl) lbl.textContent = "Restart Server";
+        showToast(msg, "danger");
+        return;
+      }
+    } catch (err) {
       btn.disabled = false;
       if (lbl) lbl.textContent = "Restart Server";
-      showToast("Could not restart board server.");
+      const detail = err && err.message ? err.message : "connection refused";
+      showToast(`Cannot reach board server at ${location.origin} (${detail}) — server may be stopped or on a different port.`, "danger");
       return;
     }
     const deadline = Date.now() + 12000;
@@ -1381,7 +1395,7 @@ document.getElementById("live-btn").onclick = () => {
       }
       btn.disabled = false;
       if (lbl) lbl.textContent = "Restart Server";
-      showToast("Server did not respond after restart — reload manually.");
+      showToast(`Restart timeout: server did not come back on ${location.origin} within 12s (port conflict or crash) — reload or run 'roadmap.py board --open'.`, "danger");
     };
     waitReady();
   };
