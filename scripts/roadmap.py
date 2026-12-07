@@ -2673,12 +2673,35 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 summary = str(incoming.get("summary", "")).strip() or None
                 reason = str(incoming.get("reason", "")).strip() or None
                 resolve = str(incoming.get("resolve", "")).strip() or None
+                items_now = parse_roadmap(roadmap_path)
+                match_it = next((i for i in items_now if i.id.lower() == tid.lower()), None)
+                if not match_it:
+                    self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
+                    return
+                merged_branch = ""
+                resolved_sha = None
+                if new_status == "done":
+                    branch_name = worktree_branch_for(match_it.id)
+                    had_branch = is_git_repo(repo_root) and (
+                        worktree_path_for(repo_root, match_it.id).exists()
+                        or subprocess.run(
+                            ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+                            check=False,
+                        ).returncode == 0
+                    )
+                    if had_branch:
+                        merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, match_it.id)
+                        if not merged_ok:
+                            self._send_json(409, {"ok": False, "error": merge_err})
+                            return
+                        merged_branch = branch_name
+                    resolved_sha = git_short_head(repo_root) if is_git_repo(repo_root) else None
                 try:
                     updated = set_item_status(
                         roadmap_path,
-                        tid,
+                        match_it.id,
                         new_status,
-                        None,
+                        resolved_sha,
                         summary,
                         blocked_reason=reason,
                         blocked_resolve=resolve,
@@ -2691,16 +2714,17 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
                     return
                 try:
-                    act_msg = (
-                        f"Moved to Blocked — Why: {reason} · To resolve: {resolve}"
-                        if new_status == "blocked"
-                        else f"Moved status to {new_status.replace('_', ' ').title()}"
-                    )
-                    add_ticket_comment(roadmap_path, tid, act_msg, author="System", role="system", kind="activity")
+                    if new_status == "blocked":
+                        act_msg = f"Moved to Blocked — Why: {reason} · To resolve: {resolve}"
+                    elif new_status == "done" and merged_branch:
+                        act_msg = f"Merged {merged_branch} and marked Done"
+                    else:
+                        act_msg = f"Moved status to {new_status.replace('_', ' ').title()}"
+                    add_ticket_comment(roadmap_path, match_it.id, act_msg, author="System", role="system", kind="activity")
                 except Exception:
                     pass
                 regenerate()
-                self._send_json(200, {"ok": True, "id": tid, "status": new_status})
+                self._send_json(200, {"ok": True, "id": match_it.id, "status": new_status, "merged_branch": merged_branch})
             elif path.startswith("/api/ticket/") and path.endswith("/start"):
                 tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/start")].strip("/"))).name
                 incoming, _ = self._read_json_body(2048, allow_empty=True)

@@ -870,6 +870,83 @@ class PlanApprovalGateTests(unittest.TestCase):
         tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn('openModal(it.id, "done")', tpl)
 
+    def test_ui_mark_done_auto_merges_unmerged_ticket_branch(self) -> None:
+        repo = self.root / "ui_merge_repo"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+        rm = repo / "ROADMAP.md"
+        rm.write_text("# Demo\n\n## Now\n- [~] `RM-01` Build popup\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+
+        wt_info = roadmap.ensure_ticket_worktree(repo, "RM-01")
+        self.assertIsNotNone(wt_info)
+        wt, branch = wt_info
+        (wt / "popup.txt").write_text("shipped\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(wt), "add", "popup.txt"], check=True)
+        subprocess.run(["git", "-C", str(wt), "commit", "-q", "-m", "add popup"], check=True)
+
+        port = roadmap._pick_free_port(52000)
+        t = threading.Thread(target=roadmap.serve_board, args=(rm, port, False), daemon=True)
+        t.start()
+        token = ""
+        for _ in range(40):
+            try:
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+                c.request("GET", "/", headers={"Host": f"127.0.0.1:{port}"})
+                r = c.getresponse()
+                body = r.read().decode("utf-8", errors="replace")
+                c.close()
+                m = re.search(r'"api_token"\s*:\s*"([^"]+)"', body)
+                if m:
+                    token = m.group(1)
+                    break
+            except OSError:
+                time.sleep(0.05)
+        self.assertTrue(token)
+        try:
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+            c.request(
+                "POST",
+                "/api/ticket/RM-01/status",
+                body=b'{"status":"done"}',
+                headers={
+                    "Host": f"127.0.0.1:{port}",
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "Content-Type": "application/json",
+                    "X-Roadmap-Token": token,
+                },
+            )
+            r = c.getresponse()
+            data = json.loads(r.read().decode("utf-8"))
+            c.close()
+            self.assertEqual(r.status, 200)
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["merged_branch"], branch)
+            self.assertTrue((repo / "popup.txt").exists())
+            self.assertEqual(roadmap.parse_roadmap(rm)[0].status, "done")
+        finally:
+            try:
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+                c.request(
+                    "POST",
+                    "/api/shutdown",
+                    body=b"{}",
+                    headers={
+                        "Host": f"127.0.0.1:{port}",
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "Content-Type": "application/json",
+                        "X-Roadmap-Token": token,
+                    },
+                )
+                c.getresponse().read()
+                c.close()
+            except OSError:
+                pass
+            t.join(timeout=3)
+
 
 if __name__ == "__main__":
     unittest.main()

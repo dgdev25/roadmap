@@ -2511,7 +2511,7 @@ function openModal(id, preferredTab) {
       method: "POST", headers: apiHeaders(), body: JSON.stringify(Object.assign({ status: st }, extra)),
     });
     const d = await res.json().catch(() => ({}));
-    showToast(res.ok ? `${it.id} -> ${label}` : (d.error || "Could not update status."));
+    showToast(res.ok ? (d.merged_branch ? `Merged ${d.merged_branch} & marked ${it.id} Done` : `${it.id} -> ${label}`) : (d.error || "Could not update status."));
     if (res.ok) { await pollBoardState(true); openModal(it.id); }
     return res.ok;
   };
