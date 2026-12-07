@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>__PROJECT_NAME__ — Run Commits</title>
+<style>
+  :root {
+    --brand:        #1868DB;
+    --brand-hover:  #1458BA;
+    --brand-light:  #F1F6FD;
+    --ink:          #24323D;
+    --ink-2:        #3D4F5C;
+    --ink-muted:    #6B7C8D;
+    --ink-border:   #E0E4E8;
+    --ink-bg:       #F5F6F7;
+    --surface:      #FFFFFF;
+    --surface-2:    #F8FAFC;
+    --radius-sm:    6px;
+    --radius:       10px;
+    --radius-lg:    14px;
+    --shadow-md:    0 12px 32px rgba(36,50,61,.16);
+    --font:         -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --mono:         ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --green: #15803D; --green-bg: #F0FDF4;
+    --amber: #B45309; --amber-bg: #FFFBEB;
+    --orange: #C2410C; --orange-bg: #FFF7ED;
+    --red:   #DC2626; --red-bg:   #FEF2F2;
+    --gray:  #64748B; --gray-bg:  #F1F5F9;
+    --diff-add-bg: rgba(21,128,61,0.10);
+    --diff-del-bg: rgba(220,38,38,0.10);
+  }
+  [data-theme="dark"] {
+    --brand:        #4C9AFF;
+    --brand-hover:  #79B8FF;
+    --brand-light:  rgba(76,154,255,0.14);
+    --ink:          #F1F5F9;
+    --ink-2:        #CBD5E1;
+    --ink-muted:    #94A3B8;
+    --ink-border:   #243242;
+    --ink-bg:       #0C131C;
+    --surface:      #131D2A;
+    --surface-2:    #0F1722;
+    --shadow-md:    0 16px 40px rgba(0,0,0,.6);
+    --green: #86EFAC; --green-bg: rgba(21,128,61,0.22);
+    --amber: #FCD34D; --amber-bg: rgba(180,83,9,0.22);
+    --orange: #FB923C; --orange-bg: rgba(234,88,12,0.22);
+    --red:   #FCA5A5; --red-bg:   rgba(220,38,38,0.22);
+    --gray:  #CBD5E1; --gray-bg:  rgba(100,116,139,0.22);
+    --diff-add-bg: rgba(34,197,94,0.13);
+    --diff-del-bg: rgba(239,68,68,0.13);
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font);
+    background: var(--ink-bg);
+    color: var(--ink);
+    font-size: 13.5px;
+    line-height: 1.5;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; padding: 12px 24px;
+    background: var(--surface); border-bottom: 1px solid var(--ink-border);
+  }
+  .topbar-left { display: flex; align-items: center; gap: 10px; }
+  .brand-badge {
+    width: 28px; height: 28px; border-radius: 7px;
+    background: var(--brand); color: #fff; font-weight: 800; font-size: 14px;
+    display: grid; place-items: center; text-decoration: none;
+  }
+  .topbar-title { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .topbar-sub { font-size: 11.5px; color: var(--ink-muted); }
+  .topbar-actions { display: flex; align-items: center; gap: 8px; }
+  .btn {
+    border: 1px solid var(--ink-border); background: var(--surface); color: var(--ink);
+    font: inherit; font-size: 12px; font-weight: 600; padding: 6px 11px;
+    border-radius: var(--radius-sm); cursor: pointer; text-decoration: none;
+    display: inline-flex; align-items: center; gap: 6px; transition: all 140ms ease;
+  }
+  .btn:hover { border-color: var(--brand); color: var(--brand); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .btn-primary:hover { background: var(--brand-hover); color: #fff; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 999px;
+    font-size: 10.5px; font-weight: 600; white-space: nowrap;
+  }
+  .badge-brand, .badge-blue { background: var(--brand-light); color: var(--brand); }
+  .badge-green  { background: var(--green-bg); color: var(--green); }
+  .badge-amber  { background: var(--amber-bg); color: var(--amber); }
+  .badge-orange { background: var(--orange-bg); color: var(--orange); }
+  .badge-red    { background: var(--red-bg); color: var(--red); }
+  .badge-gray   { background: var(--gray-bg); color: var(--gray); }
+
+  .shell { flex: 1; display: grid; grid-template-columns: 310px minmax(0, 1fr); min-height: 0; }
+  @media (max-width: 860px) {
+    .shell { grid-template-columns: 1fr; }
+    .rail { border-right: 0; border-bottom: 1px solid var(--ink-border); max-height: 240px; }
+  }
+  .rail {
+    background: var(--surface-2); border-right: 1px solid var(--ink-border);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .rail-head {
+    padding: 12px 14px; border-bottom: 1px solid var(--ink-border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .rail-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-muted); }
+  .rail-list { overflow-y: auto; padding: 8px; display: grid; gap: 6px; align-content: start; }
+  .run-item {
+    border: 1px solid var(--ink-border); background: var(--surface); border-radius: var(--radius);
+    padding: 10px 12px; cursor: pointer; text-align: left; color: inherit; font: inherit;
+    display: grid; gap: 5px; transition: border-color 140ms ease, background 140ms ease;
+  }
+  .run-item:hover { border-color: var(--brand); }
+  .run-item.active { border-color: var(--brand); background: var(--brand-light); box-shadow: inset 3px 0 0 var(--brand); }
+  .run-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .run-id { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--brand); }
+  .run-title { font-size: 12.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .run-meta { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--ink-muted); gap: 6px; }
+  .run-branch { font-family: var(--mono); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .main { display: flex; flex-direction: column; min-width: 0; overflow-y: auto; padding: 20px 26px 36px; gap: 16px; }
+  .run-header {
+    background: var(--surface); border: 1px solid var(--ink-border);
+    border-radius: var(--radius-lg); padding: 16px 18px; display: grid; gap: 12px;
+  }
+  .rh-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .rh-title { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .rh-branch-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--ink-muted); margin-top: 6px; }
+  .branch-pill {
+    font-family: var(--mono); font-size: 11.5px; font-weight: 600;
+    padding: 2px 9px; border-radius: 6px; background: var(--ink-bg);
+    border: 1px solid var(--ink-border); color: var(--ink-2);
+  }
+  .rh-stats {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding-top: 10px; border-top: 1px solid var(--ink-border);
+    font-size: 12px; color: var(--ink-muted);
+  }
+  .stat-val { font-weight: 700; color: var(--ink); font-family: var(--mono); }
+  .stat-add { color: var(--green); font-weight: 700; font-family: var(--mono); }
+  .stat-del { color: var(--red); font-weight: 700; font-family: var(--mono); }
+
+  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    border: 1px solid var(--ink-border); background: var(--surface); color: var(--ink-muted);
+    font: inherit; font-size: 11.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  }
+  .chip.active { background: var(--brand-light); border-color: var(--brand); color: var(--brand); }
+  .search {
+    background: var(--surface); border: 1px solid var(--ink-border); color: var(--ink);
+    font: inherit; font-size: 12.5px; padding: 5px 11px; border-radius: var(--radius-sm); min-width: 240px;
+  }
+  .search:focus { outline: none; border-color: var(--brand); }
+
+  .commit-list { display: grid; gap: 8px; }
+  .commit-row {
+    background: var(--surface); border: 1px solid var(--ink-border);
+    border-radius: var(--radius); overflow: hidden; transition: border-color 140ms ease;
+  }
+  .commit-row:hover { border-color: rgba(76,154,255,0.45); }
+  .commit-row.open { border-color: var(--brand); }
+  .commit-summary {
+    display: grid; grid-template-columns: 76px minmax(0, 1fr) auto auto auto 22px;
+    align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer;
+  }
+  @media (max-width: 720px) {
+    .commit-summary { grid-template-columns: 70px minmax(0, 1fr) auto 20px; }
+    .c-stage, .c-time { display: none; }
+  }
+  .sha-btn {
+    font-family: var(--mono); font-size: 11.5px; font-weight: 700;
+    background: var(--ink-bg); border: 1px solid var(--ink-border);
+    color: var(--brand); padding: 2px 7px; border-radius: 5px; cursor: pointer; text-align: center;
+  }
+  .sha-btn:hover { border-color: var(--brand); }
+  .c-msg { font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c-time { font-size: 11.5px; color: var(--ink-muted); white-space: nowrap; }
+  .c-diffstat { font-family: var(--mono); font-size: 11.5px; white-space: nowrap; display: flex; gap: 6px; }
+  .chev { color: var(--ink-muted); font-size: 11px; transition: transform 140ms ease; text-align: center; }
+  .commit-row.open .chev { transform: rotate(90deg); color: var(--brand); }
+
+  .commit-drawer {
+    display: none; border-top: 1px solid var(--ink-border);
+    background: var(--surface-2); padding: 12px 16px 14px; gap: 12px;
+  }
+  .commit-row.open .commit-drawer { display: grid; }
+  .c-body-note { font-size: 12.5px; color: var(--ink-2); white-space: pre-wrap; }
+  .file-list { display: grid; gap: 6px; }
+  .file-item { border: 1px solid var(--ink-border); border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
+  .file-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 10px; cursor: pointer; font-size: 12px;
+  }
+  .file-head:hover { background: var(--brand-light); }
+  .file-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .f-status {
+    font-family: var(--mono); font-size: 10px; font-weight: 800;
+    width: 18px; height: 18px; border-radius: 4px; display: grid; place-items: center; flex-shrink: 0;
+  }
+  .f-M { background: var(--amber-bg); color: var(--amber); }
+  .f-A { background: var(--green-bg); color: var(--green); }
+  .f-D { background: var(--red-bg); color: var(--red); }
+  .f-R { background: var(--brand-light); color: var(--brand); }
+  .f-path { font-family: var(--mono); font-size: 11.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .diff-box {
+    display: none; border-top: 1px solid var(--ink-border); background: var(--ink-bg);
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.5; overflow-x: auto; padding: 8px 0;
+  }
+  .file-item.show-diff .diff-box { display: block; }
+  .diff-line { padding: 0 12px; white-space: pre; }
+  .diff-add { background: var(--diff-add-bg); color: var(--green); }
+  .diff-del { background: var(--diff-del-bg); color: var(--red); }
+  .diff-hunk { color: var(--brand); }
+  .diff-meta { color: var(--ink-muted); }
+
+  .empty-box {
+    text-align: center; padding: 40px 20px; color: var(--ink-muted);
+    border: 1px dashed var(--ink-border); border-radius: var(--radius);
+  }
+  .toast {
+    position: fixed; bottom: 20px; right: 20px;
+    background: var(--surface); border: 1px solid var(--brand); color: var(--ink);
+    padding: 8px 14px; border-radius: var(--radius); font-size: 12.5px; font-weight: 600;
+    box-shadow: var(--shadow-md); opacity: 0; pointer-events: none; transition: opacity 160ms ease;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand-badge" href="/" title="Back to Roadmap Board">R</a>
+      <div>
+        <div class="topbar-title">
+          Run Commits
+          <span class="badge badge-gray" id="base-pill">loading...</span>
+        </div>
+        <div class="topbar-sub">__PROJECT_NAME__ · Accumulated git commits per ticket run</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" class="btn" id="refresh-btn">Refresh</button>
+      <button type="button" class="btn" id="theme-btn">Theme</button>
+      <a class="btn" href="/">← Back to Board</a>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="rail">
+      <div class="rail-head">
+        <span class="rail-lbl">Ticket Runs</span>
+        <span class="badge badge-gray" id="run-count">0 runs</span>
+      </div>
+      <div class="rail-list" id="rail-list"></div>
+    </aside>
+
+    <main class="main">
+      <section class="run-header" id="run-header"></section>
+      <div class="toolbar">
+        <div class="chips" id="stage-chips">
+          <button type="button" class="chip active" data-stage="all">All Stages</button>
+          <button type="button" class="chip" data-stage="builder">Builder</button>
+          <button type="button" class="chip" data-stage="tester">Tester</button>
+          <button type="button" class="chip" data-stage="planner">Planner</button>
+          <button type="button" class="chip" data-stage="human">Human</button>
+        </div>
+        <input class="search" id="search-input" type="search" placeholder="Filter commits or file paths..." />
+      </div>
+      <section class="commit-list" id="commit-list"></section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+const META = __META_JSON__;
+const savedTheme = (() => { try { return localStorage.getItem("roadmap_theme"); } catch (_) { return null; } })();
+if (savedTheme === "light" || savedTheme === "dark") {
+  document.documentElement.setAttribute("data-theme", savedTheme);
+}
+
+let RUNS = [];
+let activeRunId = new URLSearchParams(location.search).get("ticket") || "";
+let activeStage = "all";
+let searchQ = "";
+let openCommits = new Set();
+const diffCache = new Map();
+
+function esc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function apiHeaders() {
+  const h = { "Content-Type": "application/json" };
+  if (META && META.api_token) h["X-Roadmap-Token"] = META.api_token;
+  return h;
+}
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(window.__tt);
+  window.__tt = setTimeout(() => el.classList.remove("show"), 2400);
+}
+
+function copyText(text, label) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast(label)).catch(() => toast(label));
+  } else {
+    toast(label);
+  }
+}
+
+function tagBadgeClass(tag) {
+  const t = String(tag || "").toLowerCase();
+  if (/\bbug(s|fix)?\b/.test(t)) return "badge-red";
+  if (/\bfeature(s)?\b/.test(t)) return "badge-orange";
+  if (/\bsecurity\b/.test(t)) return "badge-blue";
+  return "badge-brand";
+}
+
+function stageBadge(stage) {
+  if (stage === "builder") return `<span class="badge badge-brand c-stage">Builder</span>`;
+  if (stage === "tester") return `<span class="badge badge-green c-stage">Tester</span>`;
+  if (stage === "planner") return `<span class="badge badge-amber c-stage">Planner</span>`;
+  return `<span class="badge badge-gray c-stage">Human</span>`;
+}
+
+function renderRail() {
+  const el = document.getElementById("rail-list");
+  document.getElementById("run-count").textContent = `${RUNS.length} run${RUNS.length === 1 ? "" : "s"}`;
+  if (!RUNS.length) {
+    el.innerHTML = `<div class="empty-box" style="padding:20px 10px;">No ticket runs or commits found yet.</div>`;
+    return;
+  }
+  el.innerHTML = RUNS.map((r) => `
+    <button type="button" class="run-item ${r.id === activeRunId ? "active" : ""}" data-run="${esc(r.id)}">
+      <div class="run-top">
+        <span class="run-id">${esc(r.id)}</span>
+        <span class="badge badge-${esc(r.state_tone || "gray")}">${esc(r.state)}</span>
+      </div>
+      <div class="run-title">${esc(r.title)}</div>
+      <div class="run-meta">
+        <span class="run-branch">${esc(r.branch)}</span>
+        <span>${r.commit_count}c · <span class="stat-add">+${r.add}</span> <span class="stat-del">-${r.del}</span></span>
+      </div>
+    </button>
+  `).join("");
+  el.querySelectorAll("[data-run]").forEach((b) => {
+    b.onclick = () => {
+      activeRunId = b.dataset.run;
+      try {
+        const u = new URL(location.href);
+        u.searchParams.set("ticket", activeRunId);
+        history.replaceState(null, "", u.toString());
+      } catch (_) {}
+      const run = RUNS.find((x) => x.id === activeRunId);
+      openCommits = new Set(run && run.commits[0] ? [run.commits[0].full_sha] : []);
+      renderAll();
+    };
+  });
+}
+
+function renderHeader(run) {
+  const el = document.getElementById("run-header");
+  if (!run) {
+    el.innerHTML = `<div class="empty-box">Select a ticket run on the left to inspect its accumulated commits.</div>`;
+    return;
+  }
+  const tagsHtml = (run.tags || []).map((t) => `<span class="badge ${tagBadgeClass(t)}">${esc(t)}</span>`).join("");
+  el.innerHTML = `
+    <div class="rh-top">
+      <div>
+        <div class="rh-title">
+          <span style="font-family:var(--mono);color:var(--brand);">${esc(run.id)}</span>
+          <span>${esc(run.title)}</span>
+          ${tagsHtml}
+        </div>
+        <div class="rh-branch-row">
+          <span class="branch-pill">${esc(run.branch)}</span>
+          <span>base: <code>${esc(run.base)}</code></span>
+          <span class="badge badge-${esc(run.state_tone || "gray")}">${esc(run.state)}</span>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn" id="copy-branch-btn">Copy Branch</button>
+        <a class="btn" href="/#${encodeURIComponent(run.id)}">Open Ticket</a>
+        ${run.unmerged ? `<button type="button" class="btn btn-primary" id="merge-run-btn">Merge to Main</button>` : ""}
+      </div>
+    </div>
+    <div class="rh-stats">
+      <span>Commits: <span class="stat-val">${run.commit_count}</span></span>
+      <span>Files changed: <span class="stat-val">${run.file_count}</span></span>
+      <span>Diff: <span class="stat-add">+${run.add}</span> / <span class="stat-del">-${run.del}</span></span>
+    </div>
+  `;
+  const cpBtn = document.getElementById("copy-branch-btn");
+  if (cpBtn) cpBtn.onclick = () => copyText(run.branch, `Copied ${run.branch}`);
+  const mBtn = document.getElementById("merge-run-btn");
+  if (mBtn) {
+    mBtn.onclick = async () => {
+      mBtn.disabled = true;
+      mBtn.textContent = "Merging...";
+      try {
+        const resp = await fetch("/api/commits/merge", {
+          method: "POST",
+          headers: apiHeaders(),
+          body: JSON.stringify({ id: run.id }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          toast(data.error || "Merge failed");
+          mBtn.disabled = false;
+          mBtn.textContent = "Merge to Main";
+          return;
+        }
+        toast(`Merged ${run.id} into main`);
+        await fetchCommits(true);
+      } catch (err) {
+        toast("Network error while merging");
+        mBtn.disabled = false;
+        mBtn.textContent = "Merge to Main";
+      }
+    };
+  }
+}
+
+async function loadFileDiff(sha, filePath, boxEl) {
+  const key = `${sha}::${filePath}`;
+  if (diffCache.has(key)) {
+    boxEl.innerHTML = diffCache.get(key);
+    return;
+  }
+  boxEl.innerHTML = `<div class="diff-line diff-meta">Loading diff...</div>`;
+  try {
+    const u = `/api/commits/diff?sha=${encodeURIComponent(sha)}&file=${encodeURIComponent(filePath)}`;
+    const r = await fetch(u, { cache: "no-store" });
+    const d = await r.json();
+    if (!r.ok || !d.ok) {
+      boxEl.innerHTML = `<div class="diff-line diff-del">${esc(d.error || "Could not load diff")}</div>`;
+      return;
+    }
+    const html = (d.lines || []).length
+      ? d.lines.map((l) => `<div class="diff-line diff-${esc(l.t)}">${esc(l.s)}</div>`).join("") +
+        (d.truncated ? `<div class="diff-line diff-meta">... diff truncated at 60 KB ...</div>` : "")
+      : `<div class="diff-line diff-meta">(Binary file or empty diff)</div>`;
+    diffCache.set(key, html);
+    boxEl.innerHTML = html;
+  } catch (_) {
+    boxEl.innerHTML = `<div class="diff-line diff-del">Failed to fetch diff from server.</div>`;
+  }
+}
+
+function renderCommits(run) {
+  const el = document.getElementById("commit-list");
+  if (!run) {
+    el.innerHTML = "";
+    return;
+  }
+  const q = searchQ.trim().toLowerCase();
+  const list = (run.commits || []).filter((c) => {
+    if (activeStage !== "all" && c.stage !== activeStage) return false;
+    if (!q) return true;
+    const hay = `${c.sha} ${c.msg} ${c.body || ""} ${(c.files || []).map((f) => f.path).join(" ")}`.toLowerCase();
+    return hay.includes(q);
+  });
+  if (!list.length) {
+    el.innerHTML = `<div class="empty-box">${run.commits.length ? "No commits match this filter." : "No commits recorded yet for this run."}</div>`;
+    return;
+  }
+  el.innerHTML = list.map((c) => {
+    const isOpen = openCommits.has(c.full_sha);
+    return `
+      <div class="commit-row ${isOpen ? "open" : ""}" data-sha="${esc(c.full_sha)}">
+        <div class="commit-summary">
+          <button type="button" class="sha-btn" data-copy-sha="${esc(c.sha)}" title="Copy commit SHA">${esc(c.sha)}</button>
+          <div class="c-msg" title="${esc(c.msg)}">${esc(c.msg)}</div>
+          ${stageBadge(c.stage)}
+          <span class="c-time">${esc(c.time_rel)}</span>
+          <div class="c-diffstat"><span class="stat-add">+${c.add}</span><span class="stat-del">-${c.del}</span></div>
+          <span class="chev">▶</span>
+        </div>
+        <div class="commit-drawer">
+          ${c.body ? `<div class="c-body-note">${esc(c.body)}</div>` : ""}
+          <div style="font-size:11.5px;color:var(--ink-muted);">${esc(c.author)} · ${esc(c.time_iso)}</div>
+          <div class="file-list">
+            ${(c.files || []).map((f) => `
+              <div class="file-item" data-file="${esc(f.path)}">
+                <div class="file-head">
+                  <div class="file-left">
+                    <span class="f-status f-${esc(f.status)}">${esc(f.status)}</span>
+                    <span class="f-path">${esc(f.path)}</span>
+                  </div>
+                  <div class="c-diffstat">
+                    <span class="stat-add">+${f.add}</span>
+                    <span class="stat-del">-${f.del}</span>
+                  </div>
+                </div>
+                <div class="diff-box"></div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  el.querySelectorAll("[data-copy-sha]").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      copyText(btn.dataset.copySha, `Copied SHA ${btn.dataset.copySha}`);
+    };
+  });
+  el.querySelectorAll(".commit-summary").forEach((sum) => {
+    sum.onclick = () => {
+      const sha = sum.closest(".commit-row").dataset.sha;
+      if (openCommits.has(sha)) openCommits.delete(sha);
+      else openCommits.add(sha);
+      renderCommits(run);
+    };
+  });
+  el.querySelectorAll(".file-head").forEach((fh) => {
+    fh.onclick = () => {
+      const fi = fh.closest(".file-item");
+      const sha = fh.closest(".commit-row").dataset.sha;
+      const fp = fi.dataset.file;
+      fi.classList.toggle("show-diff");
+      if (fi.classList.contains("show-diff")) {
+        loadFileDiff(sha, fp, fi.querySelector(".diff-box"));
+      }
+    };
+  });
+}
+
+function renderAll() {
+  const run = RUNS.find((x) => x.id.toUpperCase() === activeRunId.toUpperCase()) || RUNS[0] || null;
+  if (run) activeRunId = run.id;
+  renderRail();
+  renderHeader(run);
+  renderCommits(run);
+}
+
+async function fetchCommits(preserveOpen) {
+  try {
+    const r = await fetch("/api/commits", { cache: "no-store" });
+    if (!r.ok) return;
+    const data = await r.json();
+    RUNS = Array.isArray(data.runs) ? data.runs : [];
+    const baseTxt = data.is_git
+      ? `${data.base_branch || "main"}${data.head_sha ? `@${data.head_sha}` : ""}`
+      : "No Git Repo";
+    document.getElementById("base-pill").textContent = baseTxt;
+    const cur = RUNS.find((x) => x.id.toUpperCase() === activeRunId.toUpperCase()) || RUNS[0];
+    if (!preserveOpen && cur && cur.commits && cur.commits[0] && openCommits.size === 0) {
+      openCommits.add(cur.commits[0].full_sha);
+    }
+    renderAll();
+  } catch (_) {}
+}
+
+document.querySelectorAll("#stage-chips .chip").forEach((ch) => {
+  ch.onclick = () => {
+    activeStage = ch.dataset.stage;
+    document.querySelectorAll("#stage-chips .chip").forEach((x) => x.classList.toggle("active", x === ch));
+    renderCommits(RUNS.find((x) => x.id === activeRunId) || null);
+  };
+});
+document.getElementById("search-input").addEventListener("input", (e) => {
+  searchQ = e.target.value;
+  renderCommits(RUNS.find((x) => x.id === activeRunId) || null);
+});
+document.getElementById("refresh-btn").onclick = () => {
+  diffCache.clear();
+  fetchCommits(true);
+  toast("Refreshed commits");
+};
+document.getElementById("theme-btn").onclick = () => {
+  const html = document.documentElement;
+  const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  html.setAttribute("data-theme", next);
+  try { localStorage.setItem("roadmap_theme", next); } catch (_) {}
+};
+
+fetchCommits(false);
+</script>
+</body>
+</html>

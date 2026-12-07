@@ -39,406 +39,64 @@ import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-CHECKBOX_RE = re.compile(r"^(\s*-\s*)\[([ xX~!/])\]\s+(.*)$")
-STORY_HEADING_RE = re.compile(r"^(#{3,4})\s+`?([A-Z][A-Z0-9]+-\d+)`?\s*[—–-]\s*(.+)$")
-ID_PREFIX_RE = re.compile(r"^`?([A-Z][A-Z0-9]+-\d+)`?[\s:—–-]+(.+)$")
-TAG_RE = re.compile(r"\[([^\]]+)\]")
-DEP_TAG_RE = re.compile(r"^(?:depends(?:-on)?|blocked(?:-by)?|requires|after)\s*:\s*(.+)$", re.IGNORECASE)
-DEP_LINE_RE = re.compile(r"(?:depends\s+on|blocked\s+by|requires)\s*:\s*(.+)$", re.IGNORECASE)
-ID_TOKEN_RE = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
 
-@dataclass
-class RoadmapItem:
-    id: str
-    title: str
-    section: str
-    status: str  # todo | in_progress | blocked | done
-    tags: list[str]
-    line: int
-    kind: str  # checkbox | story_heading
-    details: list[str] = field(default_factory=list)
-    depends_on: list[str] = field(default_factory=list)
-    missing_depends: list[str] = field(default_factory=list)
-    waiting_on: list[str] = field(default_factory=list)
-    order: int = 0
-    completed_summary: str = ""
-    completed_details: list[str] = field(default_factory=list)
-    blocked_reason: str = ""
-    blocked_resolve: str = ""
-
-
-def extract_deps(tags: list[str], details: list[str], self_id: str) -> list[str]:
-    deps: list[str] = []
-    for t in tags:
-        m = DEP_TAG_RE.match(t.strip())
-        if m:
-            deps.extend(ID_TOKEN_RE.findall(m.group(1).upper()))
-    for line in details:
-        m = DEP_LINE_RE.search(line)
-        if m:
-            deps.extend(ID_TOKEN_RE.findall(m.group(1).upper()))
-    seen: set[str] = set()
-    out: list[str] = []
-    for d in deps:
-        if d != self_id and d not in seen:
-            seen.add(d)
-            out.append(d)
-    return out
-
-
-def analyze_dependencies(items: list[RoadmapItem]) -> dict:
-    """Detect unknown dependency IDs, dependency cycles, and the longest open critical path."""
-    by_id = {it.id.upper(): it for it in items}
-    missing_deps: list[dict] = []
-    indeg: dict[str, int] = {it.id.upper(): 0 for it in items}
-    children: dict[str, list[str]] = {it.id.upper(): [] for it in items}
-    for it in items:
-        uid = it.id.upper()
-        missing = list(it.missing_depends)
-        for dep in it.depends_on:
-            du = dep.upper()
-            if du not in by_id:
-                if dep not in missing:
-                    missing.append(dep)
-            elif du != uid:
-                children[du].append(uid)
-                indeg[uid] += 1
-        if missing:
-            missing_deps.append({"id": it.id, "missing": missing})
-
-    q = [uid for uid, deg in indeg.items() if deg == 0]
-    visited = 0
-    while q:
-        u = q.pop()
-        visited += 1
-        for v in children[u]:
-            indeg[v] -= 1
-            if indeg[v] == 0:
-                q.append(v)
-    cycle_ids = [by_id[uid].id for uid, deg in indeg.items() if deg > 0]
-
-    # Longest open dependency chain (ignoring cycles)
-    open_ids = {it.id.upper() for it in items if it.status != "done" and it.id not in cycle_ids}
-    memo: dict[str, list[str]] = {}
-
-    def longest_from(uid: str) -> list[str]:
-        if uid in memo:
-            return memo[uid]
-        best: list[str] = []
-        for ch in children.get(uid, []):
-            if ch in open_ids:
-                cand = longest_from(ch)
-                if len(cand) > len(best):
-                    best = cand
-        memo[uid] = [by_id[uid].id] + best
-        return memo[uid]
-
-    critical_path: list[str] = []
-    for uid in open_ids:
-        chain = longest_from(uid)
-        if len(chain) > len(critical_path):
-            critical_path = chain
-
-    return {
-        "missing_deps": missing_deps,
-        "cycles": cycle_ids,
-        "critical_path": critical_path,
-    }
-
-
-def sort_dev_order(items: list[RoadmapItem]) -> list[RoadmapItem]:
-    """Topological sort by explicit dependencies, breaking ties by original document order."""
-    by_id = {it.id.upper(): idx for idx, it in enumerate(items)}
-    n = len(items)
-    in_deg = [0] * n
-    adj: list[list[int]] = [[] for _ in range(n)]
-
-    for idx, it in enumerate(items):
-        valid_deps: list[str] = []
-        missing: list[str] = []
-        for dep in it.depends_on:
-            dep_u = dep.upper()
-            if dep_u in by_id:
-                dep_idx = by_id[dep_u]
-                adj[dep_idx].append(idx)
-                in_deg[idx] += 1
-                valid_deps.append(items[dep_idx].id)
-            else:
-                missing.append(dep)
-        it.depends_on = valid_deps
-        it.missing_depends = missing
-
-    heap: list[int] = [i for i in range(n) if in_deg[i] == 0]
-    heapq.heapify(heap)
-    ordered_indices: list[int] = []
-    visited = [False] * n
-
-    while len(ordered_indices) < n:
-        if not heap:
-            # Break any dependency cycle deterministically by document order
-            next_unvisited = next(i for i in range(n) if not visited[i])
-            heapq.heappush(heap, next_unvisited)
-        u = heapq.heappop(heap)
-        if visited[u]:
-            continue
-        visited[u] = True
-        ordered_indices.append(u)
-        for v in adj[u]:
-            in_deg[v] -= 1
-            if in_deg[v] == 0 and not visited[v]:
-                heapq.heappush(heap, v)
-
-    done_ids = {it.id.upper() for it in items if it.status == "done"}
-    result: list[RoadmapItem] = []
-    for pos, idx in enumerate(ordered_indices, 1):
-        it = items[idx]
-        it.order = pos
-        it.waiting_on = [d for d in it.depends_on if d.upper() not in done_ids]
-        result.append(it)
-    return result
-
-
-def parse_roadmap(path: Path) -> list[RoadmapItem]:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    items: list[RoadmapItem] = []
-    current_h2 = "Roadmap"
-    current_h3 = ""
-    auto_idx = 0
-
-    i = 0
-    total_lines = len(lines)
-    while i < total_lines:
-        raw = lines[i]
-        lineno = i + 1
-        stripped = raw.strip()
-
-        if stripped.startswith("## ") and not stripped.startswith("### "):
-            current_h2 = stripped[3:].strip()
-            current_h3 = ""
-            i += 1
-            continue
-
-        sm = STORY_HEADING_RE.match(stripped)
-        if sm:
-            item_id = sm.group(2)
-            rest = sm.group(3).strip()
-            status = "todo"
-            if "✅" in rest or "[DONE]" in rest.upper():
-                status = "done"
-            elif "[IN PROGRESS]" in rest.upper() or "🔄" in rest:
-                status = "in_progress"
-            elif "[BLOCKED]" in rest.upper():
-                status = "blocked"
-            tags = [t for t in TAG_RE.findall(rest) if t.upper() not in ("DONE", "IN PROGRESS", "BLOCKED")]
-            clean_title = re.sub(r"`\s*`", "", TAG_RE.sub("", rest)).replace("✅", "").replace("🔄", "").strip()
-            section = f"{current_h2} · {current_h3}" if current_h3 else current_h2
-
-            details: list[str] = []
-            j = i + 1
-            while j < total_lines:
-                nxt = lines[j].strip()
-                if nxt.startswith("#") or nxt == "---":
-                    break
-                if nxt:
-                    details.append(lines[j].rstrip())
-                j += 1
-
-            deps = extract_deps(tags, details, item_id)
-            display_tags = [t for t in tags if not DEP_TAG_RE.match(t.strip())]
-            items.append(RoadmapItem(item_id, clean_title, section, status, display_tags, lineno, "story_heading", details, deps))
-            i = j
-            continue
-
-        if stripped.startswith("### "):
-            current_h3 = stripped[4:].strip()
-            i += 1
-            continue
-
-        cm = CHECKBOX_RE.match(raw)
-        if cm:
-            indent = len(raw) - len(raw.lstrip(" "))
-            mark = cm.group(2)
-            body = cm.group(3).strip()
-            if mark in ("x", "X"):
-                status = "done"
-            elif mark in ("~", "/"):
-                status = "in_progress"
-            elif mark == "!":
-                status = "blocked"
-            else:
-                status = "todo"
-            tags = TAG_RE.findall(body)
-            if status == "todo" and any(
-                t.lower().startswith("blocked") and not DEP_TAG_RE.match(t.strip())
-                for t in tags
-            ):
-                status = "blocked"
-            im = ID_PREFIX_RE.match(body)
-            if im:
-                item_id = im.group(1)
-                clean_title = re.sub(r"`\s*`", "", TAG_RE.sub("", im.group(2))).strip()
-            else:
-                auto_idx += 1
-                item_id = f"RM-{auto_idx:02d}"
-                clean_title = re.sub(r"`\s*`", "", TAG_RE.sub("", body)).strip()
-            section = f"{current_h2} · {current_h3}" if current_h3 else current_h2
-
-            details = []
-            j = i + 1
-            while j < total_lines:
-                nxt_raw = lines[j]
-                nxt = nxt_raw.strip()
-                if not nxt:
-                    j += 1
-                    continue
-                nxt_indent = len(nxt_raw) - len(nxt_raw.lstrip(" "))
-                if nxt.startswith("#") or nxt == "---" or nxt_indent <= indent:
-                    break
-                if CHECKBOX_RE.match(nxt_raw):
-                    break
-                details.append(nxt_raw.rstrip())
-                j += 1
-
-            deps = extract_deps(tags, details, item_id)
-            display_tags = [t for t in tags if not DEP_TAG_RE.match(t.strip())]
-            items.append(RoadmapItem(item_id, clean_title, section, status, display_tags, lineno, "checkbox", details, deps))
-            i = j
-            continue
-
-        i += 1
-
-    return sort_dev_order(items)
-
-
-def set_item_status(
-    path: Path,
-    target_id: str,
-    new_status: str,
-    sha: str | None,
-    summary: str | None = None,
-    done_details: list[str] | None = None,
-    blocked_reason: str | None = None,
-    blocked_resolve: str | None = None,
-) -> bool:
-    items = parse_roadmap(path)
-    match = next((it for it in items if it.id.lower() == target_id.lower()), None)
-    if not match:
-        return False
-
-    if new_status == "done":
-        merged_ok, merge_err = check_ticket_branch_merged(path.resolve().parent, match.id)
-        if not merged_ok:
-            raise RuntimeError(merge_err)
-    if new_status == "blocked":
-        if not (blocked_reason and blocked_reason.strip()) or not (blocked_resolve and blocked_resolve.strip()):
-            raise RuntimeError(
-                "Moving a ticket to blocked requires both a simple reason (--reason) and what it will take to resolve (--resolve)."
-            )
-
-    lines = path.read_text(encoding="utf-8").splitlines()
-    idx = match.line - 1
-    orig = lines[idx]
-    today = datetime.date.today().isoformat()
-    stamp = f" ({today}, {sha[:7]})" if sha else f" ({today})"
-
-    if match.kind == "checkbox":
-        mark_map = {"todo": " ", "in_progress": "~", "blocked": "!", "done": "x"}
-        m = CHECKBOX_RE.match(orig)
-        if not m:
-            return False
-        body = re.sub(r"\s*\(\d{4}-\d{2}-\d{2}(?:,\s*[0-9a-f]{7,40})?\)\s*$", "", m.group(3)).strip()
-        suffix = stamp if new_status == "done" else ""
-        lines[idx] = f"{m.group(1)}[{mark_map[new_status]}] {body}{suffix}"
-        child_indent = " " * (len(orig) - len(orig.lstrip(" ")) + 2)
-    else:
-        cleaned = re.sub(r"\s*(\[DONE\]|\[IN PROGRESS\]|\[BLOCKED\]|✅|🔄)\s*", " ", orig).strip()
-        badge = {"todo": "", "in_progress": " [IN PROGRESS]", "blocked": " [BLOCKED]", "done": " ✅"}[new_status]
-        lines[idx] = f"{cleaned}{badge}"
-        child_indent = ""
-
-    if new_status == "done" and summary and summary.strip():
-        clean_sum = " ".join(summary.strip().split())
-        new_block = [f"{child_indent}- **Completed:** {clean_sum}{stamp}"]
-        for d in (done_details or []):
-            ds = " ".join(d.strip().split())
-            if ds:
-                new_block.append(f"{child_indent}  - {ds}")
-        end = idx + 1
-        existing_start = None
-        existing_end = None
-        base_indent = len(orig) - len(orig.lstrip(" "))
-        while end < len(lines):
-            nxt = lines[end]
-            nxt_s = nxt.strip()
-            if nxt_s.startswith("#") or nxt_s == "---":
-                break
-            if match.kind == "checkbox" and nxt_s:
-                nxt_indent = len(nxt) - len(nxt.lstrip(" "))
-                if nxt_indent <= base_indent or CHECKBOX_RE.match(nxt):
-                    break
-            if re.match(r"^\s*-\s*\*\*Completed:\*\*", nxt, re.IGNORECASE):
-                existing_start = end
-                comp_indent = len(nxt) - len(nxt.lstrip(" "))
-                j = end + 1
-                while j < len(lines) and lines[j].strip() and (len(lines[j]) - len(lines[j].lstrip(" "))) > comp_indent:
-                    j += 1
-                existing_end = j
-            end += 1
-        if existing_start is not None and existing_end is not None:
-            lines[existing_start:existing_end] = new_block
-        else:
-            insert_at = end
-            while insert_at > idx + 1 and not lines[insert_at - 1].strip():
-                insert_at -= 1
-            lines[insert_at:insert_at] = new_block
-
-    # Manage - **Blocked:** block (write/replace when blocked, remove when unblocked)
-    base_indent = len(orig) - len(orig.lstrip(" "))
-    b_end = idx + 1
-    b_start = None
-    b_stop = None
-    while b_end < len(lines):
-        nxt = lines[b_end]
-        nxt_s = nxt.strip()
-        if nxt_s.startswith("#") or nxt_s == "---":
-            break
-        if match.kind == "checkbox" and nxt_s:
-            nxt_indent = len(nxt) - len(nxt.lstrip(" "))
-            if nxt_indent <= base_indent or CHECKBOX_RE.match(nxt):
-                break
-        if re.match(r"^\s*-\s*\*\*Blocked:\*\*", nxt, re.IGNORECASE):
-            b_start = b_end
-            blk_indent = len(nxt) - len(nxt.lstrip(" "))
-            j = b_end + 1
-            while j < len(lines) and lines[j].strip() and (len(lines[j]) - len(lines[j].lstrip(" "))) > blk_indent:
-                j += 1
-            b_stop = j
-            break
-        b_end += 1
-
-    if new_status == "blocked":
-        clean_reason = " ".join((blocked_reason or "").strip().split())
-        clean_resolve = " ".join((blocked_resolve or "").strip().split())
-        blk_lines = [
-            f"{child_indent}- **Blocked:** {clean_reason}",
-            f"{child_indent}  - **To resolve:** {clean_resolve}",
-        ]
-        if b_start is not None and b_stop is not None:
-            lines[b_start:b_stop] = blk_lines
-        else:
-            insert_at = b_end
-            while insert_at > idx + 1 and not lines[insert_at - 1].strip():
-                insert_at -= 1
-            lines[insert_at:insert_at] = blk_lines
-    elif b_start is not None and b_stop is not None:
-        del lines[b_start:b_stop]
-
-    write_text_atomic(path, "\n".join(lines) + "\n")
-    if new_status == "done":
-        record_completion_time(path, match.id)
-    return True
-
+from roadmap_pkg.storage import (  # noqa: E402
+    _FILE_LOCK,
+    MAX_PARALLEL_LIMIT,
+    _ensure_safe_target,
+    _is_safe_contained_path,
+    clamp_max_parallel,
+    config_path_for,
+    history_path_for,
+    load_config,
+    load_history,
+    record_completion_time,
+    roadmap_lock,
+    runs_dir_for,
+    save_config,
+    user_state_dir_for,
+    write_text_atomic,
+)
+from roadmap_pkg.git_ops import (  # noqa: E402
+    auto_commit_and_push_roadmap,
+    check_ticket_branch_merged,
+    ensure_roadmap_gitignored,
+    ensure_ticket_worktree,
+    git_short_head,
+    is_git_repo,
+    merge_and_cleanup_worktree,
+    worktree_branch_for,
+    worktree_path_for,
+)
+from roadmap_pkg.parser import (  # noqa: E402
+    CHECKBOX_RE,
+    DEP_LINE_RE,
+    DEP_TAG_RE,
+    ID_PREFIX_RE,
+    ID_TOKEN_RE,
+    STORY_HEADING_RE,
+    TAG_RE,
+    RoadmapItem,
+    _epic_slug_and_label,
+    _extract_blocked_block,
+    _extract_completed_block,
+    _extract_completed_sha,
+    _extract_story,
+    analyze_dependencies,
+    extract_deps,
+    parse_roadmap,
+    render_terminal,
+    set_item_status,
+    sort_dev_order,
+)
+from roadmap_pkg.commits import (  # noqa: E402
+    get_commit_diff,
+    list_run_commits,
+)
 
 def server_state_path(roadmap_path: Path) -> Path:
     return roadmap_path.resolve().parent / ".roadmap" / "server.json"
@@ -612,437 +270,6 @@ def ensure_server_running(roadmap_path: Path) -> str:
             return f"http://127.0.0.1:{port}/"
         time.sleep(0.1)
     return (roadmap_path.resolve().parent / ".roadmap" / "board.html").as_uri()
-
-
-def render_terminal(items: list[RoadmapItem], roadmap_path: Path, board_url: str) -> str:
-    use_color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
-    c_reset = "\033[0m" if use_color else ""
-    c_green = "\033[32m" if use_color else ""
-    c_yellow = "\033[33m" if use_color else ""
-    c_red = "\033[31m" if use_color else ""
-    c_dim = "\033[2m" if use_color else ""
-    c_bold = "\033[1m" if use_color else ""
-
-    total = len(items)
-    done = sum(1 for i in items if i.status == "done")
-    in_prog = sum(1 for i in items if i.status == "in_progress")
-    blocked = sum(1 for i in items if i.status == "blocked")
-    pct = int(round((done / total) * 100)) if total else 0
-    bar_w = 24
-    filled = int(round((done / total) * bar_w)) if total else 0
-    bar = "█" * filled + "░" * (bar_w - filled)
-
-    out = [
-        f"{c_bold}ROADMAP{c_reset}  [{c_green}{bar}{c_reset}] {done}/{total} ({pct}%)  "
-        f"{c_yellow}in-progress: {in_prog}{c_reset}  {c_red}blocked: {blocked}{c_reset}  (dev order)",
-        f"{c_dim}File:  file://{roadmap_path.resolve()}{c_reset}",
-        f"{c_dim}Board: {board_url}{c_reset}",
-        "",
-    ]
-
-    last_section = None
-    glyph = {
-        "done": f"{c_green}[x]{c_reset}",
-        "in_progress": f"{c_yellow}[~]{c_reset}",
-        "blocked": f"{c_red}[!]{c_reset}",
-        "todo": "[ ]",
-    }
-    for it in items:
-        if it.section != last_section:
-            out.append(f"{c_bold}{it.section}{c_reset}")
-            last_section = it.section
-        dep_str = f" {c_yellow}(after: {', '.join(it.waiting_on)}){c_reset}" if it.waiting_on else ""
-        tag_str = f" {c_dim}{' '.join('[' + t + ']' for t in it.tags)}{c_reset}" if it.tags else ""
-        out.append(f"  {glyph[it.status]} #{it.order:<2} {it.id:<10} {it.title}{dep_str}{tag_str}")
-
-    return "\n".join(out)
-
-
-def _epic_slug_and_label(section: str) -> tuple[str, str]:
-    label = section.split(" · ")[-1].strip() if " · " in section else section.strip()
-    label = re.sub(r"\s*\([^)]*\)\s*$", "", label).strip() or "Roadmap"
-    slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "roadmap"
-    return slug, label
-
-
-def _extract_blocked_block(details: list[str]) -> tuple[str, str, list[str]]:
-    """Split ticket details into (blocked_reason, blocked_resolve, remaining_details)."""
-    reason = ""
-    resolve = ""
-    overview: list[str] = []
-    i = 0
-    while i < len(details):
-        line = details[i]
-        m = re.match(r"^(\s*)-\s*\*\*Blocked:\*\*\s*(.+)$", line, re.IGNORECASE)
-        if m:
-            blk_indent = len(m.group(1))
-            reason = m.group(2).strip()
-            i += 1
-            res_parts: list[str] = []
-            while i < len(details):
-                nxt = details[i]
-                nxt_indent = len(nxt) - len(nxt.lstrip(" "))
-                if nxt_indent > blk_indent:
-                    rm = re.match(r"^\s*-\s*(?:\*\*To resolve:\*\*|To resolve:)\s*(.+)$", nxt, re.IGNORECASE)
-                    res_parts.append(rm.group(1).strip() if rm else re.sub(r"^\s*-\s*", "", nxt).strip())
-                    i += 1
-                else:
-                    break
-            resolve = " ".join(p for p in res_parts if p).strip()
-            continue
-        overview.append(line)
-        i += 1
-    return reason, resolve, overview
-
-
-def _extract_completed_block(details: list[str]) -> tuple[str, list[str], list[str]]:
-    """Split ticket details into (completed_summary, completed_sub_bullets, remaining_overview_details)."""
-    summary = ""
-    comp_bullets: list[str] = []
-    overview: list[str] = []
-    i = 0
-    while i < len(details):
-        line = details[i]
-        m = re.match(r"^(\s*)-\s*\*\*Completed:\*\*\s*(.+)$", line, re.IGNORECASE)
-        if m:
-            comp_indent = len(m.group(1))
-            summary = m.group(2).strip()
-            i += 1
-            while i < len(details):
-                nxt = details[i]
-                nxt_indent = len(nxt) - len(nxt.lstrip(" "))
-                if nxt_indent > comp_indent:
-                    comp_bullets.append(re.sub(r"^\s*-\s*", "", nxt).strip())
-                    i += 1
-                else:
-                    break
-            continue
-        overview.append(line)
-        i += 1
-    return summary, comp_bullets, overview
-
-
-def _extract_completed_sha(summary: str) -> str:
-    m = re.search(r"\(\d{4}-\d{2}-\d{2},\s*([0-9a-f]{7,40})\)", summary)
-    return m.group(1) if m else ""
-
-
-def _extract_story(details: list[str]) -> str:
-    for line in details:
-        m = re.match(r"^\s*-\s*\*\*Story:\*\*\s*(.+)$", line, re.IGNORECASE)
-        if m:
-            return m.group(1).strip()
-    for line in details:
-        if re.match(r"^\s*-\s*\*\*Completed:\*\*", line, re.IGNORECASE):
-            continue
-        s = re.sub(r"^\s*-\s*", "", line).strip()
-        if s and not s.lower().startswith("**acceptance criteria"):
-            return s
-    return ""
-
-
-def history_path_for(roadmap_path: Path) -> Path:
-    return roadmap_path.resolve().parent / ".roadmap" / "history.json"
-
-
-def load_history(roadmap_path: Path) -> dict[str, str]:
-    hp = history_path_for(roadmap_path)
-    if hp.exists():
-        try:
-            data = json.loads(hp.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return {str(k).upper(): str(v) for k, v in data.items()}
-        except Exception:
-            pass
-    return {}
-
-
-def _is_safe_contained_path(path: Path, allowed_root: Path) -> bool:
-    """Return True only if `path` (and parents inside `allowed_root`) contains no symlinks and resolves inside `allowed_root`."""
-    try:
-        root_real = allowed_root.resolve()
-        if path.is_symlink():
-            return False
-        cur = path.parent
-        while cur != cur.parent:
-            if cur.is_symlink():
-                return False
-            if cur.resolve() == root_real:
-                break
-            cur = cur.parent
-        resolved = path.resolve()
-        return resolved == root_real or resolved.is_relative_to(root_real)
-    except OSError:
-        return False
-
-
-def _ensure_safe_target(path: Path, allowed_root: Path) -> None:
-    if not _is_safe_contained_path(path, allowed_root):
-        raise ValueError(f"Refusing unsafe or symlinked path outside {allowed_root}: {path}")
-
-
-_FILE_LOCK = threading.Lock()
-
-
-def write_text_atomic(path: Path, text: str, *, allowed_root: Path | None = None) -> None:
-    """Atomically write UTF-8 text via mkstemp + os.replace, refusing symlinks."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if allowed_root is not None:
-        _ensure_safe_target(path, allowed_root)
-    elif path.is_symlink():
-        raise ValueError(f"Refusing to overwrite symlink: {path}")
-    with _FILE_LOCK:
-        fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(text)
-            os.replace(tmp_name, path)
-        except Exception:
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-            raise
-
-
-MAX_PARALLEL_LIMIT = 4
-
-
-def clamp_max_parallel(value: object) -> int:
-    try:
-        n = int(value or 1)
-    except (TypeError, ValueError):
-        n = 1
-    return max(1, min(MAX_PARALLEL_LIMIT, n))
-
-
-@contextlib.contextmanager
-def roadmap_lock(roadmap_path: Path):
-    """Cross-process exclusive lock serializing git merges and ROADMAP.md mutations."""
-    rdir = runs_dir_for(roadmap_path).parent
-    rdir.mkdir(parents=True, exist_ok=True)
-    lock_path = rdir / "merge.lock"
-    with open(lock_path, "a+", encoding="utf-8") as fh:
-        if fcntl is not None:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            if fcntl is not None:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-
-
-def record_completion_time(roadmap_path: Path, item_id: str) -> None:
-    hist = load_history(roadmap_path)
-    hist[item_id.upper()] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    hp = history_path_for(roadmap_path)
-    write_text_atomic(hp, json.dumps(hist, indent=2, sort_keys=True) + "\n", allowed_root=hp.parent)
-
-
-def user_state_dir_for(roadmap_path: Path) -> Path:
-    """Return a user-local state directory outside the git working tree for security-sensitive config & approvals."""
-    base_env = os.environ.get("ROADMAP_STATE_DIR") or os.environ.get("XDG_STATE_HOME")
-    base = Path(base_env) if base_env else (Path.home() / ".local" / "state")
-    key = hashlib.sha256(str(roadmap_path.resolve()).encode("utf-8")).hexdigest()[:16]
-    return base / "roadmap" / key
-
-
-def config_path_for(roadmap_path: Path) -> Path:
-    return user_state_dir_for(roadmap_path) / "config.json"
-
-
-def load_config(roadmap_path: Path) -> dict:
-    cp = config_path_for(roadmap_path)
-    if cp.exists():
-        try:
-            data = json.loads(cp.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                out = dict(data)
-                out["auto_start"] = bool(out.get("auto_start", False))
-                out["worktrees"] = bool(out.get("worktrees", True))
-                out["plan_approval"] = bool(out.get("plan_approval", False))
-                out["mockup_first"] = bool(out.get("mockup_first", True))
-                out["auto_push"] = bool(out.get("auto_push", False))
-                return out
-        except Exception:
-            pass
-    return {"auto_start": False, "worktrees": True, "plan_approval": False, "mockup_first": True, "auto_push": False}
-
-
-def save_config(roadmap_path: Path, updates: dict) -> dict:
-    cp = config_path_for(roadmap_path)
-    merged = load_config(roadmap_path)
-    merged.update(updates)
-    merged["auto_start"] = bool(merged.get("auto_start", False))
-    merged["worktrees"] = bool(merged.get("worktrees", True))
-    merged["plan_approval"] = bool(merged.get("plan_approval", False))
-    merged["mockup_first"] = bool(merged.get("mockup_first", True))
-    merged["auto_push"] = bool(merged.get("auto_push", False))
-    write_text_atomic(cp, json.dumps(merged, indent=2) + "\n", allowed_root=cp.parent)
-    return merged
-
-
-def is_git_repo(repo_root: Path) -> bool:
-    try:
-        out = subprocess.check_output(
-            ["git", "-C", str(repo_root), "rev-parse", "--is-inside-work-tree"],
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=5,
-        ).strip()
-        return out == "true"
-    except Exception:
-        return False
-
-
-def worktree_path_for(repo_root: Path, item_id: str) -> Path:
-    return repo_root / ".roadmap" / "worktrees" / item_id
-
-
-def worktree_branch_for(item_id: str) -> str:
-    slug = re.sub(r"[^a-z0-9._-]+", "-", item_id.lower()).strip("-") or "ticket"
-    return f"roadmap/{slug}"
-
-
-def ensure_ticket_worktree(repo_root: Path, item_id: str) -> tuple[Path, str] | None:
-    if not is_git_repo(repo_root):
-        return None
-    wt = worktree_path_for(repo_root, item_id)
-    branch = worktree_branch_for(item_id)
-    if (wt / ".git").exists():
-        return wt, branch
-    wt.parent.mkdir(parents=True, exist_ok=True)
-    branch_exists = subprocess.run(
-        ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
-        check=False,
-    ).returncode == 0
-    cmd = (
-        ["git", "-C", str(repo_root), "worktree", "add", str(wt), branch]
-        if branch_exists
-        else ["git", "-C", str(repo_root), "worktree", "add", "-b", branch, str(wt), "HEAD"]
-    )
-    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    if res.returncode != 0:
-        return None
-    return wt, branch
-
-
-def check_ticket_branch_merged(repo_root: Path, item_id: str) -> tuple[bool, str]:
-    if not is_git_repo(repo_root):
-        return True, ""
-    wt = worktree_path_for(repo_root, item_id)
-    branch = worktree_branch_for(item_id)
-    if wt.exists() and (wt / ".git").exists():
-        status_res = subprocess.run(
-            ["git", "-C", str(wt), "status", "--porcelain"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            check=False,
-        )
-        dirty_lines = [
-            ln for ln in (status_res.stdout or "").splitlines()
-            if ln.strip() and not ln[3:].strip().startswith(".roadmap/")
-        ]
-        if dirty_lines:
-            return (
-                False,
-                f"Cannot mark {item_id} done: worktree {wt} has uncommitted changes ({len(dirty_lines)} path(s)). Commit and merge branch '{branch}' first or run 'roadmap.py finish'.",
-            )
-    branch_exists = subprocess.run(
-        ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
-        check=False,
-    ).returncode == 0
-    if not branch_exists:
-        return True, ""
-    anc_res = subprocess.run(
-        ["git", "-C", str(repo_root), "merge-base", "--is-ancestor", branch, "HEAD"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    if anc_res.returncode != 0:
-        return (
-            False,
-            f"Cannot mark {item_id} done: branch '{branch}' has unmerged commits not in HEAD. Merge it first or run 'roadmap.py finish'.",
-        )
-    return True, ""
-
-
-def merge_and_cleanup_worktree(repo_root: Path, item_id: str) -> tuple[bool, str]:
-    if not is_git_repo(repo_root):
-        return True, ""
-    wt = worktree_path_for(repo_root, item_id)
-    branch = worktree_branch_for(item_id)
-    branch_exists = subprocess.run(
-        ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
-        check=False,
-    ).returncode == 0
-    if not wt.exists() and not branch_exists:
-        return True, ""
-    if wt.exists() and (wt / ".git").exists():
-        status_res = subprocess.run(
-            ["git", "-C", str(wt), "status", "--porcelain"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            check=False,
-        )
-        dirty_lines = [
-            ln for ln in (status_res.stdout or "").splitlines()
-            if ln.strip() and not ln[3:].strip().startswith(".roadmap/")
-        ]
-        if dirty_lines:
-            return False, f"Worktree {wt} has uncommitted changes ({len(dirty_lines)} path(s)); commit or stash them before finishing."
-    if branch_exists:
-        merge_res = subprocess.run(
-            ["git", "-C", str(repo_root), "merge", "--no-edit", branch],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            check=False,
-        )
-        if merge_res.returncode != 0:
-            err_msg = (merge_res.stderr or merge_res.stdout or "merge conflict").strip()
-            subprocess.run(
-                ["git", "-C", str(repo_root), "merge", "--abort"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-            return False, f"Failed to merge branch '{branch}': {err_msg}"
-    if wt.exists():
-        subprocess.run(
-            ["git", "-C", str(repo_root), "worktree", "remove", str(wt)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-    if branch_exists:
-        subprocess.run(
-            ["git", "-C", str(repo_root), "branch", "-d", branch],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-    return True, ""
-
-
-def git_short_head(repo_root: Path) -> str | None:
-    try:
-        out = subprocess.check_output(
-            ["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=5,
-        ).strip()
-        return out or None
-    except Exception:
-        return None
-
-
-def runs_dir_for(roadmap_path: Path) -> Path:
-    return roadmap_path.resolve().parent / ".roadmap" / "runs"
 
 
 def run_status_path_for(roadmap_path: Path, item_id: str) -> Path:
@@ -2733,61 +1960,6 @@ def cancel_active_audit(roadmap_path: Path) -> tuple[bool, str]:
     return True, "Cancelled active audit run."
 
 
-def auto_commit_and_push_roadmap(roadmap_path: Path, item_id: str) -> tuple[bool, str]:
-    """Commit only ROADMAP.md (never unrelated dirty files) and push current branch to origin if configured."""
-    resolved = roadmap_path.resolve()
-    repo_root = resolved.parent
-    if not is_git_repo(repo_root):
-        return False, ""
-    rel_rm = resolved.name
-    committed = False
-    subprocess.run(
-        ["git", "-C", str(repo_root), "add", "--", rel_rm],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    has_staged = subprocess.run(
-        ["git", "-C", str(repo_root), "diff", "--cached", "--quiet", "--", rel_rm],
-        check=False,
-    ).returncode != 0
-    if has_staged:
-        c_res = subprocess.run(
-            ["git", "-C", str(repo_root), "commit", "-m", f"chore(roadmap): mark {item_id} done", "--", rel_rm],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            check=False,
-        )
-        if c_res.returncode != 0:
-            err = (c_res.stderr or c_res.stdout or "git commit failed").strip()
-            return False, f"Auto-commit failed: {err}"
-        committed = True
-    has_origin = subprocess.run(
-        ["git", "-C", str(repo_root), "remote", "get-url", "origin"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    ).returncode == 0
-    if not has_origin:
-        return True, "Committed ROADMAP.md locally (no origin remote)" if committed else "No origin remote configured"
-    try:
-        p_res = subprocess.run(
-            ["git", "-C", str(repo_root), "push", "origin", "HEAD"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return False, "Auto-push timed out after 30s"
-    if p_res.returncode != 0:
-        err = (p_res.stderr or p_res.stdout or "git push failed").strip()
-        return False, f"Auto-push failed: {err}"
-    return True, "Committed ROADMAP.md and pushed to origin" if committed else "Pushed to origin"
-
-
 def finish_active(
     roadmap_path: Path,
     summary: str | None,
@@ -2972,23 +2144,19 @@ def render_board_html(
     )
 
 
-def ensure_roadmap_gitignored(repo_root: Path) -> None:
-    """Shield target repositories from accidentally staging `.roadmap/` runtime artifacts."""
-    rm_dir = repo_root / ".roadmap"
-    try:
-        rm_dir.mkdir(parents=True, exist_ok=True)
-        gi = rm_dir / ".gitignore"
-        if not gi.exists() and not gi.is_symlink():
-            write_text_atomic(gi, "# Generated by roadmap.py — do not commit runtime state\n*\n", allowed_root=rm_dir)
-        exclude = repo_root / ".git" / "info" / "exclude"
-        if exclude.exists() and exclude.is_file() and not exclude.is_symlink():
-            cur = exclude.read_text(encoding="utf-8", errors="replace")
-            if ".roadmap/" not in cur.splitlines():
-                sep = "" if (not cur or cur.endswith("\n")) else "\n"
-                with open(exclude, "a", encoding="utf-8") as fh:
-                    fh.write(f"{sep}.roadmap/\n")
-    except OSError:
-        pass
+def render_commits_html(project_name: str, api_token: str | None = None) -> str:
+    tpl_path = Path(__file__).resolve().parent / "commits_template.html"
+    tpl = tpl_path.read_text(encoding="utf-8")
+    meta_json = _safe_json_for_html({"project_name": project_name, "api_token": api_token})
+    replacements = {
+        "__PROJECT_NAME__": html.escape(project_name),
+        "__META_JSON__": meta_json,
+    }
+    return re.sub(
+        r"__(?:PROJECT_NAME|META_JSON)__",
+        lambda m: replacements[m.group(0)],
+        tpl,
+    )
 
 
 def write_board_atomic(board_path: Path, html_str: str) -> None:
@@ -3603,6 +2771,31 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(body)
+            elif path in ("/commits", "/commits.html"):
+                body = render_commits_html(project_name, api_token=api_token).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            elif path == "/api/commits":
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                tid_q = (qs.get("ticket") or [""])[0].strip() or None
+                items = parse_roadmap(roadmap_path)
+                payload = list_run_commits(
+                    roadmap_path,
+                    items,
+                    active_runs_info(roadmap_path),
+                    _extract_completed_sha,
+                    ticket_id=tid_q,
+                )
+                self._send_json(200, payload)
+            elif path == "/api/commits/diff":
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                sha_q = (qs.get("sha") or [""])[0].strip()
+                file_q = (qs.get("file") or [""])[0].strip() or None
+                res = get_commit_diff(repo_root, sha_q, file_q)
+                self._send_json(200 if res.get("ok") else 400, res)
             else:
                 self.send_response(404)
                 self.end_headers()
@@ -3628,6 +2821,19 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "agent": run_info["agent"] if run_info else None,
                     "pid": run_info["pid"] if run_info else None,
                 })
+            elif path == "/api/commits/merge":
+                payload, ok = self._read_json_body(4096)
+                tid = str((payload or {}).get("id", "")).strip()
+                if not ok or not tid or not re.match(r"^[A-Za-z0-9._-]+$", tid):
+                    self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
+                    return
+                with roadmap_lock(roadmap_path):
+                    merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, tid)
+                if not merged_ok:
+                    self._send_json(409, {"ok": False, "error": merge_err})
+                    return
+                regenerate()
+                self._send_json(200, {"ok": True, "id": tid, "head": git_short_head(repo_root)})
             elif path == "/api/agents":
                 incoming, _ = self._read_json_body(4096, allow_empty=True)
                 incoming = incoming or {}

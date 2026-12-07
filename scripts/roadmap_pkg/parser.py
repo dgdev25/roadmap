@@ -1,0 +1,543 @@
+"""Deterministic ROADMAP.md parser, dependency analyzer, and status updater (stdlib only)."""
+
+from __future__ import annotations
+
+import datetime
+import heapq
+import os
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .git_ops import check_ticket_branch_merged
+from .storage import record_completion_time, write_text_atomic
+
+CHECKBOX_RE = re.compile(r"^(\s*-\s*)\[([ xX~!/])\]\s+(.*)$")
+STORY_HEADING_RE = re.compile(r"^(#{3,4})\s+`?([A-Z][A-Z0-9]+-\d+)`?\s*[—–-]\s*(.+)$")
+ID_PREFIX_RE = re.compile(r"^`?([A-Z][A-Z0-9]+-\d+)`?[\s:—–-]+(.+)$")
+TAG_RE = re.compile(r"\[([^\]]+)\]")
+DEP_TAG_RE = re.compile(r"^(?:depends(?:-on)?|blocked(?:-by)?|requires|after)\s*:\s*(.+)$", re.IGNORECASE)
+DEP_LINE_RE = re.compile(r"(?:depends\s+on|blocked\s+by|requires)\s*:\s*(.+)$", re.IGNORECASE)
+ID_TOKEN_RE = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
+
+
+@dataclass
+class RoadmapItem:
+    id: str
+    title: str
+    section: str
+    status: str  # todo | in_progress | blocked | done
+    tags: list[str]
+    line: int
+    kind: str  # checkbox | story_heading
+    details: list[str] = field(default_factory=list)
+    depends_on: list[str] = field(default_factory=list)
+    missing_depends: list[str] = field(default_factory=list)
+    waiting_on: list[str] = field(default_factory=list)
+    order: int = 0
+    completed_summary: str = ""
+    completed_details: list[str] = field(default_factory=list)
+    blocked_reason: str = ""
+    blocked_resolve: str = ""
+
+
+def extract_deps(tags: list[str], details: list[str], self_id: str) -> list[str]:
+    deps: list[str] = []
+    for t in tags:
+        m = DEP_TAG_RE.match(t.strip())
+        if m:
+            deps.extend(ID_TOKEN_RE.findall(m.group(1).upper()))
+    for line in details:
+        m = DEP_LINE_RE.search(line)
+        if m:
+            deps.extend(ID_TOKEN_RE.findall(m.group(1).upper()))
+    seen: set[str] = set()
+    out: list[str] = []
+    for d in deps:
+        if d != self_id and d not in seen:
+            seen.add(d)
+            out.append(d)
+    return out
+
+
+def analyze_dependencies(items: list[RoadmapItem]) -> dict:
+    """Detect unknown dependency IDs, dependency cycles, and the longest open critical path."""
+    by_id = {it.id.upper(): it for it in items}
+    missing_deps: list[dict] = []
+    indeg: dict[str, int] = {it.id.upper(): 0 for it in items}
+    children: dict[str, list[str]] = {it.id.upper(): [] for it in items}
+    for it in items:
+        uid = it.id.upper()
+        missing = list(it.missing_depends)
+        for dep in it.depends_on:
+            du = dep.upper()
+            if du not in by_id:
+                if dep not in missing:
+                    missing.append(dep)
+            elif du != uid:
+                children[du].append(uid)
+                indeg[uid] += 1
+        if missing:
+            missing_deps.append({"id": it.id, "missing": missing})
+
+    q = [uid for uid, deg in indeg.items() if deg == 0]
+    visited = 0
+    while q:
+        u = q.pop()
+        visited += 1
+        for v in children[u]:
+            indeg[v] -= 1
+            if indeg[v] == 0:
+                q.append(v)
+    cycle_ids = [by_id[uid].id for uid, deg in indeg.items() if deg > 0]
+
+    # Longest open dependency chain (ignoring cycles)
+    open_ids = {it.id.upper() for it in items if it.status != "done" and it.id not in cycle_ids}
+    memo: dict[str, list[str]] = {}
+
+    def longest_from(uid: str) -> list[str]:
+        if uid in memo:
+            return memo[uid]
+        best: list[str] = []
+        for ch in children.get(uid, []):
+            if ch in open_ids:
+                cand = longest_from(ch)
+                if len(cand) > len(best):
+                    best = cand
+        memo[uid] = [by_id[uid].id] + best
+        return memo[uid]
+
+    critical_path: list[str] = []
+    for uid in open_ids:
+        chain = longest_from(uid)
+        if len(chain) > len(critical_path):
+            critical_path = chain
+
+    return {
+        "missing_deps": missing_deps,
+        "cycles": cycle_ids,
+        "critical_path": critical_path,
+    }
+
+
+def sort_dev_order(items: list[RoadmapItem]) -> list[RoadmapItem]:
+    """Topological sort by explicit dependencies, breaking ties by original document order."""
+    by_id = {it.id.upper(): idx for idx, it in enumerate(items)}
+    n = len(items)
+    in_deg = [0] * n
+    adj: list[list[int]] = [[] for _ in range(n)]
+
+    for idx, it in enumerate(items):
+        valid_deps: list[str] = []
+        missing: list[str] = []
+        for dep in it.depends_on:
+            dep_u = dep.upper()
+            if dep_u in by_id:
+                dep_idx = by_id[dep_u]
+                adj[dep_idx].append(idx)
+                in_deg[idx] += 1
+                valid_deps.append(items[dep_idx].id)
+            else:
+                missing.append(dep)
+        it.depends_on = valid_deps
+        it.missing_depends = missing
+
+    heap: list[int] = [i for i in range(n) if in_deg[i] == 0]
+    heapq.heapify(heap)
+    ordered_indices: list[int] = []
+    visited = [False] * n
+
+    while len(ordered_indices) < n:
+        if not heap:
+            # Break any dependency cycle deterministically by document order
+            next_unvisited = next(i for i in range(n) if not visited[i])
+            heapq.heappush(heap, next_unvisited)
+        u = heapq.heappop(heap)
+        if visited[u]:
+            continue
+        visited[u] = True
+        ordered_indices.append(u)
+        for v in adj[u]:
+            in_deg[v] -= 1
+            if in_deg[v] == 0 and not visited[v]:
+                heapq.heappush(heap, v)
+
+    done_ids = {it.id.upper() for it in items if it.status == "done"}
+    result: list[RoadmapItem] = []
+    for pos, idx in enumerate(ordered_indices, 1):
+        it = items[idx]
+        it.order = pos
+        it.waiting_on = [d for d in it.depends_on if d.upper() not in done_ids]
+        result.append(it)
+    return result
+
+
+def parse_roadmap(path: Path) -> list[RoadmapItem]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    items: list[RoadmapItem] = []
+    current_h2 = "Roadmap"
+    current_h3 = ""
+    auto_idx = 0
+
+    i = 0
+    total_lines = len(lines)
+    while i < total_lines:
+        raw = lines[i]
+        lineno = i + 1
+        stripped = raw.strip()
+
+        if stripped.startswith("## ") and not stripped.startswith("### "):
+            current_h2 = stripped[3:].strip()
+            current_h3 = ""
+            i += 1
+            continue
+
+        sm = STORY_HEADING_RE.match(stripped)
+        if sm:
+            item_id = sm.group(2)
+            rest = sm.group(3).strip()
+            status = "todo"
+            if "✅" in rest or "[DONE]" in rest.upper():
+                status = "done"
+            elif "[IN PROGRESS]" in rest.upper() or "🔄" in rest:
+                status = "in_progress"
+            elif "[BLOCKED]" in rest.upper():
+                status = "blocked"
+            tags = [t for t in TAG_RE.findall(rest) if t.upper() not in ("DONE", "IN PROGRESS", "BLOCKED")]
+            clean_title = re.sub(r"`\s*`", "", TAG_RE.sub("", rest)).replace("✅", "").replace("🔄", "").strip()
+            section = f"{current_h2} · {current_h3}" if current_h3 else current_h2
+
+            details: list[str] = []
+            j = i + 1
+            while j < total_lines:
+                nxt = lines[j].strip()
+                if nxt.startswith("#") or nxt == "---":
+                    break
+                if nxt:
+                    details.append(lines[j].rstrip())
+                j += 1
+
+            deps = extract_deps(tags, details, item_id)
+            display_tags = [t for t in tags if not DEP_TAG_RE.match(t.strip())]
+            items.append(RoadmapItem(item_id, clean_title, section, status, display_tags, lineno, "story_heading", details, deps))
+            i = j
+            continue
+
+        if stripped.startswith("### "):
+            current_h3 = stripped[4:].strip()
+            i += 1
+            continue
+
+        cm = CHECKBOX_RE.match(raw)
+        if cm:
+            indent = len(raw) - len(raw.lstrip(" "))
+            mark = cm.group(2)
+            body = cm.group(3).strip()
+            if mark in ("x", "X"):
+                status = "done"
+            elif mark in ("~", "/"):
+                status = "in_progress"
+            elif mark == "!":
+                status = "blocked"
+            else:
+                status = "todo"
+            tags = TAG_RE.findall(body)
+            if status == "todo" and any(
+                t.lower().startswith("blocked") and not DEP_TAG_RE.match(t.strip())
+                for t in tags
+            ):
+                status = "blocked"
+            im = ID_PREFIX_RE.match(body)
+            if im:
+                item_id = im.group(1)
+                clean_title = re.sub(r"`\s*`", "", TAG_RE.sub("", im.group(2))).strip()
+            else:
+                auto_idx += 1
+                item_id = f"RM-{auto_idx:02d}"
+                clean_title = re.sub(r"`\s*`", "", TAG_RE.sub("", body)).strip()
+            section = f"{current_h2} · {current_h3}" if current_h3 else current_h2
+
+            details = []
+            j = i + 1
+            while j < total_lines:
+                nxt_raw = lines[j]
+                nxt = nxt_raw.strip()
+                if not nxt:
+                    j += 1
+                    continue
+                nxt_indent = len(nxt_raw) - len(nxt_raw.lstrip(" "))
+                if nxt.startswith("#") or nxt == "---" or nxt_indent <= indent:
+                    break
+                if CHECKBOX_RE.match(nxt_raw):
+                    break
+                details.append(nxt_raw.rstrip())
+                j += 1
+
+            deps = extract_deps(tags, details, item_id)
+            display_tags = [t for t in tags if not DEP_TAG_RE.match(t.strip())]
+            items.append(RoadmapItem(item_id, clean_title, section, status, display_tags, lineno, "checkbox", details, deps))
+            i = j
+            continue
+
+        i += 1
+
+    return sort_dev_order(items)
+
+
+def set_item_status(
+    path: Path,
+    target_id: str,
+    new_status: str,
+    sha: str | None,
+    summary: str | None = None,
+    done_details: list[str] | None = None,
+    blocked_reason: str | None = None,
+    blocked_resolve: str | None = None,
+) -> bool:
+    items = parse_roadmap(path)
+    match = next((it for it in items if it.id.lower() == target_id.lower()), None)
+    if not match:
+        return False
+
+    if new_status == "done":
+        merged_ok, merge_err = check_ticket_branch_merged(path.resolve().parent, match.id)
+        if not merged_ok:
+            raise RuntimeError(merge_err)
+    if new_status == "blocked":
+        if not (blocked_reason and blocked_reason.strip()) or not (blocked_resolve and blocked_resolve.strip()):
+            raise RuntimeError(
+                "Moving a ticket to blocked requires both a simple reason (--reason) and what it will take to resolve (--resolve)."
+            )
+
+    lines = path.read_text(encoding="utf-8").splitlines()
+    idx = match.line - 1
+    orig = lines[idx]
+    today = datetime.date.today().isoformat()
+    stamp = f" ({today}, {sha[:7]})" if sha else f" ({today})"
+
+    if match.kind == "checkbox":
+        mark_map = {"todo": " ", "in_progress": "~", "blocked": "!", "done": "x"}
+        m = CHECKBOX_RE.match(orig)
+        if not m:
+            return False
+        body = re.sub(r"\s*\(\d{4}-\d{2}-\d{2}(?:,\s*[0-9a-f]{7,40})?\)\s*$", "", m.group(3)).strip()
+        suffix = stamp if new_status == "done" else ""
+        lines[idx] = f"{m.group(1)}[{mark_map[new_status]}] {body}{suffix}"
+        child_indent = " " * (len(orig) - len(orig.lstrip(" ")) + 2)
+    else:
+        cleaned = re.sub(r"\s*(\[DONE\]|\[IN PROGRESS\]|\[BLOCKED\]|✅|🔄)\s*", " ", orig).strip()
+        badge = {"todo": "", "in_progress": " [IN PROGRESS]", "blocked": " [BLOCKED]", "done": " ✅"}[new_status]
+        lines[idx] = f"{cleaned}{badge}"
+        child_indent = ""
+
+    if new_status == "done" and summary and summary.strip():
+        clean_sum = " ".join(summary.strip().split())
+        new_block = [f"{child_indent}- **Completed:** {clean_sum}{stamp}"]
+        for d in (done_details or []):
+            ds = " ".join(d.strip().split())
+            if ds:
+                new_block.append(f"{child_indent}  - {ds}")
+        end = idx + 1
+        existing_start = None
+        existing_end = None
+        base_indent = len(orig) - len(orig.lstrip(" "))
+        while end < len(lines):
+            nxt = lines[end]
+            nxt_s = nxt.strip()
+            if nxt_s.startswith("#") or nxt_s == "---":
+                break
+            if match.kind == "checkbox" and nxt_s:
+                nxt_indent = len(nxt) - len(nxt.lstrip(" "))
+                if nxt_indent <= base_indent or CHECKBOX_RE.match(nxt):
+                    break
+            if re.match(r"^\s*-\s*\*\*Completed:\*\*", nxt, re.IGNORECASE):
+                existing_start = end
+                comp_indent = len(nxt) - len(nxt.lstrip(" "))
+                j = end + 1
+                while j < len(lines) and lines[j].strip() and (len(lines[j]) - len(lines[j].lstrip(" "))) > comp_indent:
+                    j += 1
+                existing_end = j
+            end += 1
+        if existing_start is not None and existing_end is not None:
+            lines[existing_start:existing_end] = new_block
+        else:
+            insert_at = end
+            while insert_at > idx + 1 and not lines[insert_at - 1].strip():
+                insert_at -= 1
+            lines[insert_at:insert_at] = new_block
+
+    # Manage - **Blocked:** block (write/replace when blocked, remove when unblocked)
+    base_indent = len(orig) - len(orig.lstrip(" "))
+    b_end = idx + 1
+    b_start = None
+    b_stop = None
+    while b_end < len(lines):
+        nxt = lines[b_end]
+        nxt_s = nxt.strip()
+        if nxt_s.startswith("#") or nxt_s == "---":
+            break
+        if match.kind == "checkbox" and nxt_s:
+            nxt_indent = len(nxt) - len(nxt.lstrip(" "))
+            if nxt_indent <= base_indent or CHECKBOX_RE.match(nxt):
+                break
+        if re.match(r"^\s*-\s*\*\*Blocked:\*\*", nxt, re.IGNORECASE):
+            b_start = b_end
+            blk_indent = len(nxt) - len(nxt.lstrip(" "))
+            j = b_end + 1
+            while j < len(lines) and lines[j].strip() and (len(lines[j]) - len(lines[j].lstrip(" "))) > blk_indent:
+                j += 1
+            b_stop = j
+            break
+        b_end += 1
+
+    if new_status == "blocked":
+        clean_reason = " ".join((blocked_reason or "").strip().split())
+        clean_resolve = " ".join((blocked_resolve or "").strip().split())
+        blk_lines = [
+            f"{child_indent}- **Blocked:** {clean_reason}",
+            f"{child_indent}  - **To resolve:** {clean_resolve}",
+        ]
+        if b_start is not None and b_stop is not None:
+            lines[b_start:b_stop] = blk_lines
+        else:
+            insert_at = b_end
+            while insert_at > idx + 1 and not lines[insert_at - 1].strip():
+                insert_at -= 1
+            lines[insert_at:insert_at] = blk_lines
+    elif b_start is not None and b_stop is not None:
+        del lines[b_start:b_stop]
+
+    write_text_atomic(path, "\n".join(lines) + "\n")
+    if new_status == "done":
+        record_completion_time(path, match.id)
+    return True
+
+
+
+def render_terminal(items: list[RoadmapItem], roadmap_path: Path, board_url: str) -> str:
+    use_color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+    c_reset = "\033[0m" if use_color else ""
+    c_green = "\033[32m" if use_color else ""
+    c_yellow = "\033[33m" if use_color else ""
+    c_red = "\033[31m" if use_color else ""
+    c_dim = "\033[2m" if use_color else ""
+    c_bold = "\033[1m" if use_color else ""
+
+    total = len(items)
+    done = sum(1 for i in items if i.status == "done")
+    in_prog = sum(1 for i in items if i.status == "in_progress")
+    blocked = sum(1 for i in items if i.status == "blocked")
+    pct = int(round((done / total) * 100)) if total else 0
+    bar_w = 24
+    filled = int(round((done / total) * bar_w)) if total else 0
+    bar = "█" * filled + "░" * (bar_w - filled)
+
+    out = [
+        f"{c_bold}ROADMAP{c_reset}  [{c_green}{bar}{c_reset}] {done}/{total} ({pct}%)  "
+        f"{c_yellow}in-progress: {in_prog}{c_reset}  {c_red}blocked: {blocked}{c_reset}  (dev order)",
+        f"{c_dim}File:  file://{roadmap_path.resolve()}{c_reset}",
+        f"{c_dim}Board: {board_url}{c_reset}",
+        "",
+    ]
+
+    last_section = None
+    glyph = {
+        "done": f"{c_green}[x]{c_reset}",
+        "in_progress": f"{c_yellow}[~]{c_reset}",
+        "blocked": f"{c_red}[!]{c_reset}",
+        "todo": "[ ]",
+    }
+    for it in items:
+        if it.section != last_section:
+            out.append(f"{c_bold}{it.section}{c_reset}")
+            last_section = it.section
+        dep_str = f" {c_yellow}(after: {', '.join(it.waiting_on)}){c_reset}" if it.waiting_on else ""
+        tag_str = f" {c_dim}{' '.join('[' + t + ']' for t in it.tags)}{c_reset}" if it.tags else ""
+        out.append(f"  {glyph[it.status]} #{it.order:<2} {it.id:<10} {it.title}{dep_str}{tag_str}")
+
+    return "\n".join(out)
+
+
+def _epic_slug_and_label(section: str) -> tuple[str, str]:
+    label = section.split(" · ")[-1].strip() if " · " in section else section.strip()
+    label = re.sub(r"\s*\([^)]*\)\s*$", "", label).strip() or "Roadmap"
+    slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "roadmap"
+    return slug, label
+
+
+def _extract_blocked_block(details: list[str]) -> tuple[str, str, list[str]]:
+    """Split ticket details into (blocked_reason, blocked_resolve, remaining_details)."""
+    reason = ""
+    resolve = ""
+    overview: list[str] = []
+    i = 0
+    while i < len(details):
+        line = details[i]
+        m = re.match(r"^(\s*)-\s*\*\*Blocked:\*\*\s*(.+)$", line, re.IGNORECASE)
+        if m:
+            blk_indent = len(m.group(1))
+            reason = m.group(2).strip()
+            i += 1
+            res_parts: list[str] = []
+            while i < len(details):
+                nxt = details[i]
+                nxt_indent = len(nxt) - len(nxt.lstrip(" "))
+                if nxt_indent > blk_indent:
+                    rm = re.match(r"^\s*-\s*(?:\*\*To resolve:\*\*|To resolve:)\s*(.+)$", nxt, re.IGNORECASE)
+                    res_parts.append(rm.group(1).strip() if rm else re.sub(r"^\s*-\s*", "", nxt).strip())
+                    i += 1
+                else:
+                    break
+            resolve = " ".join(p for p in res_parts if p).strip()
+            continue
+        overview.append(line)
+        i += 1
+    return reason, resolve, overview
+
+
+def _extract_completed_block(details: list[str]) -> tuple[str, list[str], list[str]]:
+    """Split ticket details into (completed_summary, completed_sub_bullets, remaining_overview_details)."""
+    summary = ""
+    comp_bullets: list[str] = []
+    overview: list[str] = []
+    i = 0
+    while i < len(details):
+        line = details[i]
+        m = re.match(r"^(\s*)-\s*\*\*Completed:\*\*\s*(.+)$", line, re.IGNORECASE)
+        if m:
+            comp_indent = len(m.group(1))
+            summary = m.group(2).strip()
+            i += 1
+            while i < len(details):
+                nxt = details[i]
+                nxt_indent = len(nxt) - len(nxt.lstrip(" "))
+                if nxt_indent > comp_indent:
+                    comp_bullets.append(re.sub(r"^\s*-\s*", "", nxt).strip())
+                    i += 1
+                else:
+                    break
+            continue
+        overview.append(line)
+        i += 1
+    return summary, comp_bullets, overview
+
+
+def _extract_completed_sha(summary: str) -> str:
+    m = re.search(r"\(\d{4}-\d{2}-\d{2},\s*([0-9a-f]{7,40})\)", summary)
+    return m.group(1) if m else ""
+
+
+def _extract_story(details: list[str]) -> str:
+    for line in details:
+        m = re.match(r"^\s*-\s*\*\*Story:\*\*\s*(.+)$", line, re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
+    for line in details:
+        if re.match(r"^\s*-\s*\*\*Completed:\*\*", line, re.IGNORECASE):
+            continue
+        s = re.sub(r"^\s*-\s*", "", line).strip()
+        if s and not s.lower().startswith("**acceptance criteria"):
+            return s
+    return ""
+

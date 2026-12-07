@@ -827,6 +827,10 @@
   <span class="v-sep" aria-hidden="true"></span>
   <div class="seg" id="quick-seg" role="tablist" aria-label="Ticket filters"></div>
   <div class="toolbar-right">
+    <a class="btn" id="commits-btn" href="/commits" style="text-decoration:none;" title="Inspect accumulated git commits and diffs per ticket run">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><line x1="3" y1="12" x2="9" y2="12"/><line x1="15" y1="12" x2="21" y2="12"/></svg>
+      <span>Commits</span>
+    </a>
     <button type="button" class="btn btn-audit-entry" id="audit-btn" title="Run a standalone read-only codebase audit and import findings into ROADMAP.md">
       <span id="audit-btn-lbl">Audit Repo</span>
     </button>
@@ -2124,7 +2128,7 @@ function openModal(id, preferredTab) {
   const approvalHeadBadge = isAwaitingApproval
     ? `<span class="badge badge-amber"><span class="pulse-dot amber" style="margin-right:5px;"></span>Waiting for Approval</span>`
     : "";
-  mHead.innerHTML = `<span class="corder">#${it.order}</span><button type="button" class="cid-btn" id="m-copy-id" title="Click to copy ticket ID">${esc(it.id)}</button><button type="button" class="copy-btn" id="m-copy-link" title="Copy direct link to ${esc(it.id)}">${LINK_SVG}</button><span class="badge ${stCls}">${stLbl}</span>${approvalHeadBadge}`;
+  mHead.innerHTML = `<span class="corder">#${it.order}</span><button type="button" class="cid-btn" id="m-copy-id" title="Click to copy ticket ID">${esc(it.id)}</button><button type="button" class="copy-btn" id="m-copy-link" title="Copy direct link to ${esc(it.id)}">${LINK_SVG}</button><span class="badge ${stCls}">${stLbl}</span>${approvalHeadBadge}<a class="btn" href="/commits?ticket=${encodeURIComponent(it.id)}" style="padding:2px 8px;font-size:11px;text-decoration:none;margin-left:4px;" title="View accumulated commits for ${esc(it.id)}">Commits</a>`;
   mHead.querySelector("#m-copy-id").onclick = () => copyText(it.id, `Copied ID: ${it.id}`);
   mHead.querySelector("#m-copy-link").onclick = () => copyText(ticketUrl(it.id), `Copied link: ${ticketUrl(it.id)}`);
   try { history.replaceState(null, "", "#" + encodeURIComponent(it.id)); } catch (_) {}

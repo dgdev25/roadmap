@@ -123,6 +123,16 @@ install_one() {
     cp "$SRC_DIR/WORKFLOW.md" "$dest/WORKFLOW.md"
     cp "$SRC_DIR/scripts/roadmap.py" "$dest/scripts/roadmap.py"
     cp "$SRC_DIR/scripts/board_template.html" "$dest/scripts/board_template.html"
+    if [[ -f "$SRC_DIR/scripts/commits_template.html" ]]; then
+      cp "$SRC_DIR/scripts/commits_template.html" "$dest/scripts/commits_template.html"
+    fi
+    if [[ -d "$SRC_DIR/scripts/roadmap_pkg" ]]; then
+      cp -R "$SRC_DIR/scripts/roadmap_pkg" "$dest/scripts/roadmap_pkg"
+      rm -rf "$dest/scripts/roadmap_pkg/__pycache__"
+    fi
+    if [[ -d "$SRC_DIR/audit" ]]; then
+      cp -R "$SRC_DIR/audit" "$dest/audit"
+    fi
     chmod +x "$dest/scripts/roadmap.py"
     echo "  [copied]  $dest"
   else

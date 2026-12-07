@@ -1182,6 +1182,54 @@ class PlanApprovalGateTests(unittest.TestCase):
         for needle in ("ag-max-parallel-btns", 'data-maxp="4"', "syncMaxParallelUI", "max_parallel: draftMaxParallel"):
             self.assertIn(needle, tpl)
 
+    def test_run_commits_listing_diff_and_template(self) -> None:
+        repo = Path(self.tmp.name) / "commits_repo"
+        repo.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+        rm = repo / "ROADMAP.md"
+        rm.write_text("# Roadmap\n\n## Now\n- [~] `CM-01` [P1 Bug] Fix widget\n", encoding="utf-8")
+        (repo / "app.txt").write_text("v1\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "initial"], check=True)
+
+        wt_info = roadmap.ensure_ticket_worktree(repo, "CM-01")
+        self.assertIsNotNone(wt_info)
+        wt_path, _branch = wt_info
+        (wt_path / "app.txt").write_text("v1\nv2\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(wt_path), "add", "app.txt"], check=True)
+        subprocess.run(["git", "-C", str(wt_path), "commit", "-q", "-m", "Add v2 line"], check=True)
+        (wt_path / "test_app.txt").write_text("assert ok\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(wt_path), "add", "test_app.txt"], check=True)
+        subprocess.run(["git", "-C", str(wt_path), "commit", "-q", "-m", "Verify test suite passes"], check=True)
+
+        items = roadmap.parse_roadmap(rm)
+        data = roadmap.list_run_commits(rm, items, [], roadmap._extract_completed_sha)
+        self.assertTrue(data["is_git"])
+        self.assertEqual(len(data["runs"]), 1)
+        run = data["runs"][0]
+        self.assertEqual(run["id"], "CM-01")
+        self.assertTrue(run["unmerged"])
+        self.assertEqual(run["commit_count"], 2)
+        self.assertEqual(run["file_count"], 2)
+        self.assertGreaterEqual(run["add"], 2)
+        self.assertEqual(run["commits"][0]["stage"], "tester")
+        self.assertEqual(run["commits"][1]["stage"], "builder")
+
+        diff_ok = roadmap.get_commit_diff(repo, run["commits"][1]["full_sha"], "app.txt")
+        self.assertTrue(diff_ok["ok"])
+        self.assertTrue(any(l["t"] == "add" and "v2" in l["s"] for l in diff_ok["lines"]))
+
+        diff_bad = roadmap.get_commit_diff(repo, "--exec=evil", "app.txt")
+        self.assertFalse(diff_bad["ok"])
+
+        html_out = roadmap.render_commits_html("TestApp", api_token="tok123")
+        self.assertIn("TestApp", html_out)
+        self.assertIn("tok123", html_out)
+        self.assertNotIn("__PROJECT_NAME__", html_out)
+        self.assertNotIn("__META_JSON__", html_out)
+
 
 if __name__ == "__main__":
     unittest.main()
