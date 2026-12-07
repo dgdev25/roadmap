@@ -1018,12 +1018,23 @@ document.getElementById("epic-select").onchange = (e) => {
   sessionStorage.setItem("roadmap_epic", activeEpic);
   render();
 };
-function showToast(msg) {
+function showToast(msg, variant = "") {
   const el = document.getElementById("toast");
   el.textContent = msg;
+  if (variant === "danger") {
+    el.style.borderColor = "#EF4444";
+    el.style.background = "rgba(127, 29, 29, 0.96)";
+    el.style.color = "#FCA5A5";
+    el.style.fontWeight = "700";
+  } else {
+    el.style.borderColor = "var(--brand)";
+    el.style.background = "var(--surface)";
+    el.style.color = "var(--ink)";
+    el.style.fontWeight = "500";
+  }
   el.style.display = "block";
   clearTimeout(el._t);
-  el._t = setTimeout(() => { el.style.display = "none"; }, 4500);
+  el._t = setTimeout(() => { el.style.display = "none"; }, variant === "danger" ? 6500 : 4500);
 }
 
 function apiHeaders() {
@@ -1107,7 +1118,30 @@ document.getElementById("live-btn").onclick = () => {
     btn.style.display = "none";
     return;
   }
+  let confirmUntil = 0;
+  let confirmTimer = null;
   btn.onclick = async () => {
+    const activeRuns = Array.isArray(ROADMAP_META && ROADMAP_META.active_runs) ? ROADMAP_META.active_runs : [];
+    const busyIds = [...new Set([
+      ...activeRuns.map((r) => r && r.id).filter(Boolean),
+      ...ITEMS.filter((i) => i.status === "in_progress").map((i) => i.id),
+    ])];
+    if (busyIds.length && Date.now() > confirmUntil) {
+      confirmUntil = Date.now() + 6500;
+      if (lbl) lbl.textContent = "Confirm Restart";
+      clearTimeout(confirmTimer);
+      confirmTimer = setTimeout(() => {
+        confirmUntil = 0;
+        if (!btn.disabled && lbl) lbl.textContent = "Restart Server";
+      }, 6500);
+      showToast(
+        `Warning: ${busyIds.join(", ")} ${busyIds.length === 1 ? "is" : "are"} still In Progress! Wait for completion or click Restart Server again within 6s to force restart.`,
+        "danger"
+      );
+      return;
+    }
+    confirmUntil = 0;
+    clearTimeout(confirmTimer);
     btn.disabled = true;
     if (lbl) lbl.textContent = "Restarting...";
     showToast("Restarting Kanban board server...");
