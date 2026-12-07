@@ -18,3 +18,4 @@ Standalone skill for turning any greenfield or brownfield repository's `ROADMAP.
    - Finish active ticket with verbose deliverables: `python3 "<skill-dir>/scripts/roadmap.py" finish --summary "<what was built>" --detail "<deliverable>" --detail "<verification>" ROADMAP.md`
 3. When executing a ticket, respect any `[UI: HTML Mockup First]` tags and run project checks before calling `finish`.
 4. **Human approval rule:** ANY question or gate requiring human approval (plan review, mockup review, blocked decision, or trade-off) MUST be shown in simple plain English with a clear `Question: <question text>` line — never a wall of verbose text.
+5. **Blocked ticket rule:** Moving a ticket to `blocked` requires both `--reason "<simple reason>"` and `--resolve "<what it takes to resolve>"`. Move it back to `in_progress` with `set <ID> in_progress` (or the **In Progress** button in the modal) once unblocked.

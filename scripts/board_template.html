@@ -539,6 +539,33 @@
     border-radius: 999px; padding: 2px 9px; font-family: var(--mono); font-size: 11px; font-weight: 700; cursor: pointer;
   }
   .dep-chip:hover { background: var(--brand); color: #fff; }
+  .modal-blocked {
+    background: rgba(239, 68, 68, 0.09);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    display: grid;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .modal-blocked-hdr { color: #FCA5A5; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+  .block-form {
+    background: var(--ink-bg);
+    border: 1px solid rgba(239, 68, 68, 0.4);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    display: grid;
+    gap: 8px;
+    margin-top: 4px;
+  }
+  .block-form label { font-size: 11.5px; font-weight: 600; color: var(--ink-muted); display: grid; gap: 4px; }
+  .block-form input {
+    background: var(--surface); color: var(--ink);
+    border: 1px solid var(--ink-border); border-radius: var(--radius-sm);
+    padding: 7px 10px; font: inherit; font-size: 13px;
+  }
+  .block-form input:focus { outline: none; border-color: var(--brand); }
+  .block-form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
   .modal-footer {
     padding: 13px 20px; border-top: 1px solid var(--ink-border);
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -2189,7 +2216,15 @@ function openModal(id, preferredTab) {
         ${doneList}
       `;
     } else {
+      const blockedBox = (it.status === "blocked" || it.blocked_reason || it.blocked_resolve)
+        ? `<div class="modal-blocked">
+            <div class="modal-blocked-hdr">Blocked</div>
+            <div><strong>Why:</strong> ${it.blocked_reason ? formatInline(it.blocked_reason) : `<span style="color:var(--ink-muted);">No reason recorded.</span>`}</div>
+            <div><strong>To resolve:</strong> ${it.blocked_resolve ? formatInline(it.blocked_resolve) : `<span style="color:var(--ink-muted);">Not specified.</span>`}</div>
+          </div>`
+        : "";
       paneHtml = `
+        ${blockedBox}
         ${deps}
         ${it.story ? `<div class="modal-box"><strong>Summary</strong><div>${formatInline(it.story)}</div></div>` : ""}
         <div class="modal-box"><strong>Details &amp; Acceptance Criteria</strong><ul>${detailsBullets}</ul></div>
@@ -2258,16 +2293,60 @@ function openModal(id, preferredTab) {
           if (res.ok) { await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined); }
         });
       }
-      const setStatus = async (st, label) => {
+      const setStatus = async (st, label, extra = {}) => {
         const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/status`, {
-          method: "POST", headers: apiHeaders(), body: JSON.stringify({ status: st }),
+          method: "POST", headers: apiHeaders(), body: JSON.stringify(Object.assign({ status: st }, extra)),
         });
         const d = await res.json().catch(() => ({}));
         showToast(res.ok ? `${it.id} -> ${label}` : (d.error || "Could not update status."));
         if (res.ok) { await pollBoardState(true); openModal(it.id); }
+        return res.ok;
       };
+      const showBlockForm = () => {
+        const bodyEl = document.getElementById("m-body");
+        if (!bodyEl) return;
+        const existing = bodyEl.querySelector("#m-block-form");
+        if (existing) { existing.querySelector("#m-blk-reason").focus(); return; }
+        const form = document.createElement("form");
+        form.id = "m-block-form";
+        form.className = "block-form";
+        form.innerHTML = `
+          <div class="modal-blocked-hdr">Block ${esc(it.id)}</div>
+          <label>Why is this blocked? (simple terms)
+            <input id="m-blk-reason" type="text" required placeholder="e.g. Waiting on live Stripe API keys from owner" value="${esc(it.blocked_reason || "")}" />
+          </label>
+          <label>What will it take to resolve?
+            <input id="m-blk-resolve" type="text" required placeholder="e.g. Add live keys to .env and re-run checkout test" value="${esc(it.blocked_resolve || "")}" />
+          </label>
+          <div class="block-form-actions">
+            <button type="button" class="btn" id="m-blk-cancel">Cancel</button>
+            <button type="submit" class="btn" id="m-blk-submit" style="border-color:rgba(239,68,68,.5);color:#FCA5A5;">Confirm Block</button>
+          </div>
+        `;
+        bodyEl.appendChild(form);
+        form.querySelector("#m-blk-cancel").onclick = () => form.remove();
+        form.onsubmit = async (ev) => {
+          ev.preventDefault();
+          const reason = form.querySelector("#m-blk-reason").value.trim();
+          const resolve = form.querySelector("#m-blk-resolve").value.trim();
+          if (!reason || !resolve) {
+            showToast("Enter both why it is blocked and what it will take to resolve.");
+            return;
+          }
+          const subBtn = form.querySelector("#m-blk-submit");
+          subBtn.disabled = true;
+          try {
+            await setStatus("blocked", "Blocked", { reason, resolve });
+          } finally {
+            if (document.body.contains(subBtn)) subBtn.disabled = false;
+          }
+        };
+        form.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        form.querySelector("#m-blk-reason").focus();
+      };
+      if (it.status !== "in_progress") addAction("In Progress", "", () => setStatus("in_progress", "In Progress"));
       if (it.status !== "todo") addAction("To Do", "", () => setStatus("todo", "To Do"));
-      if (it.status !== "blocked") addAction("Block", "", () => setStatus("blocked", "Blocked"));
+      if (it.status !== "blocked") addAction("Block", "", showBlockForm);
       if (it.status !== "done") addAction("Mark Done", "", () => setStatus("done", "Done"));
     }
   }

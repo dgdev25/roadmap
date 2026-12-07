@@ -334,7 +334,11 @@ class WorktreeSafetyTests(unittest.TestCase):
         self.assertEqual(roadmap.parse_roadmap(rm)[0].status, "in_progress")
 
         # Non-done transitions remain allowed while branch is unmerged
-        self.assertTrue(roadmap.set_item_status(rm, "RM-01", "blocked", None))
+        self.assertTrue(
+            roadmap.set_item_status(
+                rm, "RM-01", "blocked", None, blocked_reason="Waiting on review", blocked_resolve="Approve PR and merge"
+            )
+        )
         self.assertEqual(roadmap.parse_roadmap(rm)[0].status, "blocked")
 
         # Once merged into HEAD, marking done succeeds
@@ -500,15 +504,33 @@ class HttpServerIntegrationTests(unittest.TestCase):
             body=b'{"status":"bogus"}',
         )
         self.assertEqual(status, 400)
-        status, _, data = self._req(
+        # Blocking without reason/resolve is rejected
+        status, _, _ = self._req(
             "POST",
             "/api/ticket/RM-01/status",
             headers={"Content-Type": "application/json", "X-Roadmap-Token": token},
             body=b'{"status":"blocked"}',
         )
+        self.assertEqual(status, 400)
+        status, _, data = self._req(
+            "POST",
+            "/api/ticket/RM-01/status",
+            headers={"Content-Type": "application/json", "X-Roadmap-Token": token},
+            body=b'{"status":"blocked","reason":"Waiting on API key","resolve":"Add API key to .env"}',
+        )
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(data)["status"], "blocked")
         self.assertEqual(roadmap.parse_roadmap(self.rm)[0].status, "blocked")
+        # Moving blocked ticket back to in_progress succeeds and clears blocked block
+        status, _, data = self._req(
+            "POST",
+            "/api/ticket/RM-01/status",
+            headers={"Content-Type": "application/json", "X-Roadmap-Token": token},
+            body=b'{"status":"in_progress"}',
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(roadmap.parse_roadmap(self.rm)[0].status, "in_progress")
+        self.assertNotIn("**Blocked:**", self.rm.read_text(encoding="utf-8"))
 
         # Mockup served with sandbox CSP and nosniff (including URL-encoded filenames)
         status, hdrs, _ = self._req("GET", "/api/mockup/RM-01/rm-01.html")
@@ -719,6 +741,38 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIn("Question:", prompts["planner"])
         tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn("<strong>Question:</strong> ${esc(guide.question)}", tpl)
+
+    def test_blocked_requires_reason_and_resolve_and_can_return_to_in_progress(self) -> None:
+        with self.assertRaises(RuntimeError):
+            roadmap.set_item_status(self.rm, "PL-01", "blocked", None)
+        with self.assertRaises(RuntimeError):
+            roadmap.set_item_status(self.rm, "PL-01", "blocked", None, blocked_reason="Need keys")
+        self.assertTrue(
+            roadmap.set_item_status(
+                self.rm,
+                "PL-01",
+                "blocked",
+                None,
+                blocked_reason="Waiting on Stripe keys",
+                blocked_resolve="Add live Stripe keys to .env",
+            )
+        )
+        items = roadmap.parse_roadmap(self.rm)
+        rows, _, _ = roadmap.build_board_state(items, "Demo", self.rm)
+        self.assertEqual(rows[0]["status"], "blocked")
+        self.assertEqual(rows[0]["blocked_reason"], "Waiting on Stripe keys")
+        self.assertEqual(rows[0]["blocked_resolve"], "Add live Stripe keys to .env")
+
+        self.assertTrue(roadmap.set_item_status(self.rm, "PL-01", "in_progress", None))
+        items_after = roadmap.parse_roadmap(self.rm)
+        rows_after, _, _ = roadmap.build_board_state(items_after, "Demo", self.rm)
+        self.assertEqual(rows_after[0]["status"], "in_progress")
+        self.assertEqual(rows_after[0]["blocked_reason"], "")
+        self.assertEqual(rows_after[0]["blocked_resolve"], "")
+
+        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        self.assertIn('addAction("In Progress"', tpl)
+        self.assertIn('form.id = "m-block-form"', tpl)
 
 
 if __name__ == "__main__":

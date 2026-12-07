@@ -29,7 +29,7 @@ Run the bundled script located right beside this `WORKFLOW.md` (`scripts/roadmap
 - **`/roadmap run [ID]`**:
   - Execute the next ready `Now` item (or the named `ID`) directly in this session (Step 6) or via the configured 3-stage agent pipeline (`scripts/roadmap.py agents`). **Let `scripts/roadmap.py` drive all state transitions automatically**:
     - Auto-start next ready ticket: `python3 scripts/roadmap.py next ROADMAP.md` (or `set <ID> in_progress` for a specific ID)
-    - If blocked on user decision: `python3 scripts/roadmap.py set <ID> blocked ROADMAP.md`
+    - If blocked on user decision: `python3 scripts/roadmap.py set <ID> blocked --reason "<simple reason>" --resolve "<what it takes to resolve>" ROADMAP.md` (and `set <ID> in_progress` once unblocked)
     - After tests pass & commit lands: `python3 scripts/roadmap.py finish --summary "<what was built>" --detail "<key deliverable 1>" --detail "<key deliverable 2>" --detail "<verification checks passed>" ROADMAP.md` (auto-detects active ticket + HEAD SHA, writes structured completion details into the ticket's **Done** tab, and if **Auto-Start** is enabled, immediately promotes the next ready ticket into `In Progress`!)
     - Toggle Auto-Start via CLI (`python3 scripts/roadmap.py auto-start on|off ROADMAP.md`) or interactively in the UI via `python3 scripts/roadmap.py serve --open ROADMAP.md`.
 
@@ -211,7 +211,7 @@ When invoked with `/roadmap run [ID]` (or when the user explicitly asks to start
    ```bash
    python3 scripts/roadmap.py finish --summary "<1-2 sentence summary of what was built & verified>" --detail "<key deliverable>" --detail "<verification checks>" ROADMAP.md
    ```
-4. If an item needs a user decision, mark it `blocked` (`roadmap.py set <ID> blocked ROADMAP.md`), ask in simple terms on a clear `Question: <question text>` line (never a wall of text), and continue with the next independent item.
+4. If an item needs a user decision, mark it `blocked` with a simple reason and resolution path (`roadmap.py set <ID> blocked --reason "<simple reason>" --resolve "<what it takes to resolve>" ROADMAP.md`), ask in simple terms on a clear `Question: <question text>` line (never a wall of text), and continue with the next independent item. Once unblocked, move it back to `in_progress` (`roadmap.py set <ID> in_progress ROADMAP.md` or **In Progress** in the modal).
 
 When invoked as plain `/roadmap`, `/roadmap add`, or `/roadmap sync`, **stop after printing the terminal checklist and board link** — do not start editing project code unprompted.
 

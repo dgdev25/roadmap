@@ -59,6 +59,8 @@ class RoadmapItem:
     order: int = 0
     completed_summary: str = ""
     completed_details: list[str] = field(default_factory=list)
+    blocked_reason: str = ""
+    blocked_resolve: str = ""
 
 
 def extract_deps(tags: list[str], details: list[str], self_id: str) -> list[str]:
@@ -311,6 +313,8 @@ def set_item_status(
     sha: str | None,
     summary: str | None = None,
     done_details: list[str] | None = None,
+    blocked_reason: str | None = None,
+    blocked_resolve: str | None = None,
 ) -> bool:
     items = parse_roadmap(path)
     match = next((it for it in items if it.id.lower() == target_id.lower()), None)
@@ -321,6 +325,11 @@ def set_item_status(
         merged_ok, merge_err = check_ticket_branch_merged(path.resolve().parent, match.id)
         if not merged_ok:
             raise RuntimeError(merge_err)
+    if new_status == "blocked":
+        if not (blocked_reason and blocked_reason.strip()) or not (blocked_resolve and blocked_resolve.strip()):
+            raise RuntimeError(
+                "Moving a ticket to blocked requires both a simple reason (--reason) and what it will take to resolve (--resolve)."
+            )
 
     lines = path.read_text(encoding="utf-8").splitlines()
     idx = match.line - 1
@@ -378,6 +387,47 @@ def set_item_status(
             while insert_at > idx + 1 and not lines[insert_at - 1].strip():
                 insert_at -= 1
             lines[insert_at:insert_at] = new_block
+
+    # Manage - **Blocked:** block (write/replace when blocked, remove when unblocked)
+    base_indent = len(orig) - len(orig.lstrip(" "))
+    b_end = idx + 1
+    b_start = None
+    b_stop = None
+    while b_end < len(lines):
+        nxt = lines[b_end]
+        nxt_s = nxt.strip()
+        if nxt_s.startswith("#") or nxt_s == "---":
+            break
+        if match.kind == "checkbox" and nxt_s:
+            nxt_indent = len(nxt) - len(nxt.lstrip(" "))
+            if nxt_indent <= base_indent or CHECKBOX_RE.match(nxt):
+                break
+        if re.match(r"^\s*-\s*\*\*Blocked:\*\*", nxt, re.IGNORECASE):
+            b_start = b_end
+            blk_indent = len(nxt) - len(nxt.lstrip(" "))
+            j = b_end + 1
+            while j < len(lines) and lines[j].strip() and (len(lines[j]) - len(lines[j].lstrip(" "))) > blk_indent:
+                j += 1
+            b_stop = j
+            break
+        b_end += 1
+
+    if new_status == "blocked":
+        clean_reason = " ".join((blocked_reason or "").strip().split())
+        clean_resolve = " ".join((blocked_resolve or "").strip().split())
+        blk_lines = [
+            f"{child_indent}- **Blocked:** {clean_reason}",
+            f"{child_indent}  - **To resolve:** {clean_resolve}",
+        ]
+        if b_start is not None and b_stop is not None:
+            lines[b_start:b_stop] = blk_lines
+        else:
+            insert_at = b_end
+            while insert_at > idx + 1 and not lines[insert_at - 1].strip():
+                insert_at -= 1
+            lines[insert_at:insert_at] = blk_lines
+    elif b_start is not None and b_stop is not None:
+        del lines[b_start:b_stop]
 
     write_text_atomic(path, "\n".join(lines) + "\n")
     if new_status == "done":
@@ -608,6 +658,36 @@ def _epic_slug_and_label(section: str) -> tuple[str, str]:
     label = re.sub(r"\s*\([^)]*\)\s*$", "", label).strip() or "Roadmap"
     slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "roadmap"
     return slug, label
+
+
+def _extract_blocked_block(details: list[str]) -> tuple[str, str, list[str]]:
+    """Split ticket details into (blocked_reason, blocked_resolve, remaining_details)."""
+    reason = ""
+    resolve = ""
+    overview: list[str] = []
+    i = 0
+    while i < len(details):
+        line = details[i]
+        m = re.match(r"^(\s*)-\s*\*\*Blocked:\*\*\s*(.+)$", line, re.IGNORECASE)
+        if m:
+            blk_indent = len(m.group(1))
+            reason = m.group(2).strip()
+            i += 1
+            res_parts: list[str] = []
+            while i < len(details):
+                nxt = details[i]
+                nxt_indent = len(nxt) - len(nxt.lstrip(" "))
+                if nxt_indent > blk_indent:
+                    rm = re.match(r"^\s*-\s*(?:\*\*To resolve:\*\*|To resolve:)\s*(.+)$", nxt, re.IGNORECASE)
+                    res_parts.append(rm.group(1).strip() if rm else re.sub(r"^\s*-\s*", "", nxt).strip())
+                    i += 1
+                else:
+                    break
+            resolve = " ".join(p for p in res_parts if p).strip()
+            continue
+        overview.append(line)
+        i += 1
+    return reason, resolve, overview
 
 
 def _extract_completed_block(details: list[str]) -> tuple[str, list[str], list[str]]:
@@ -1802,6 +1882,7 @@ def build_board_state(
     for it in items:
         epic_id, epic_label = _epic_slug_and_label(it.section)
         comp_sum, comp_bullets, overview_details = _extract_completed_block(it.details)
+        blk_reason, blk_resolve, overview_details = _extract_blocked_block(overview_details)
         row = asdict(it)
         row["epic"] = epic_id
         row["epicLabel"] = epic_label
@@ -1809,6 +1890,8 @@ def build_board_state(
         row["story"] = _extract_story(overview_details)
         row["completed_summary"] = comp_sum
         row["completed_details"] = comp_bullets
+        row["blocked_reason"] = blk_reason
+        row["blocked_resolve"] = blk_resolve
         row["completed_sha"] = _extract_completed_sha(comp_sum)
         row["completed_at"] = hist.get(it.id.upper()) or _extract_completed_date(comp_sum)
         row["run_status"] = run_statuses.get(it.id.upper())
@@ -1931,6 +2014,8 @@ def main() -> int:
     p_set.add_argument("--sha", default=None)
     p_set.add_argument("--summary", default=None, help="Short summary of what was built and verified (saved under the ticket when done)")
     p_set.add_argument("--detail", action="append", default=[], help="Detailed bullet of what was built/verified (repeatable)")
+    p_set.add_argument("--reason", default=None, help="Plain-English reason why the ticket is blocked (required when status is blocked)")
+    p_set.add_argument("--resolve", default=None, help="What it will take to unblock/resolve the ticket (required when status is blocked)")
     p_set.add_argument("file", nargs="?", default="ROADMAP.md")
 
     p_next = sub.add_parser("next", help="Auto-promote the next ready unblocked ticket in dev order to in_progress")
@@ -1985,7 +2070,16 @@ def main() -> int:
 
     if cmd == "set":
         try:
-            updated = set_item_status(roadmap_path, args.id, args.status, args.sha, getattr(args, "summary", None), getattr(args, "detail", []))
+            updated = set_item_status(
+                roadmap_path,
+                args.id,
+                args.status,
+                args.sha,
+                getattr(args, "summary", None),
+                getattr(args, "detail", []),
+                blocked_reason=getattr(args, "reason", None),
+                blocked_resolve=getattr(args, "resolve", None),
+            )
         except RuntimeError as exc:
             print(f"Cannot update ticket: {exc}", file=sys.stderr)
             return 1
@@ -2424,10 +2518,21 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     self._send_json(400, {"ok": False, "error": "Invalid status"})
                     return
                 summary = str(incoming.get("summary", "")).strip() or None
+                reason = str(incoming.get("reason", "")).strip() or None
+                resolve = str(incoming.get("resolve", "")).strip() or None
                 try:
-                    updated = set_item_status(roadmap_path, tid, new_status, None, summary)
+                    updated = set_item_status(
+                        roadmap_path,
+                        tid,
+                        new_status,
+                        None,
+                        summary,
+                        blocked_reason=reason,
+                        blocked_resolve=resolve,
+                    )
                 except RuntimeError as exc:
-                    self._send_json(409, {"ok": False, "error": str(exc)})
+                    code = 400 if new_status == "blocked" else 409
+                    self._send_json(code, {"ok": False, "error": str(exc)})
                     return
                 if not updated:
                     self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
