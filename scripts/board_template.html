@@ -900,7 +900,6 @@
         <div class="section-lbl">Pipeline Preview</div>
         <div class="modal-box">
           <div class="stage-pills" id="ag-preview-pills"></div>
-          <div class="cmd-preview" id="ag-cmd-preview"></div>
         </div>
       </div>
     </div>
@@ -2754,12 +2753,6 @@ function renderAgentsPreview() {
   document.getElementById("ag-preview-pills").innerHTML = stages.length
     ? stages.map((s, idx) => `<span class="sp ${idx === 0 ? "live" : ""}">${idx + 1}/${stages.length} ${s.role}: ${esc(s.cli)}${s.model ? ` · ${esc(s.model)}` : ""}</span>`).join("") + (draftWorktrees ? `<span class="sp">worktree: isolated</span>` : `<span class="sp">worktree: main checkout</span>`) + (draftPlanApproval && p !== "none" ? `<span class="sp">plan gate: human approval</span>` : "")
     : `<span class="sp">No coding CLI detected on PATH</span>`;
-  const mFlags = [
-    pm ? `--planner-model ${pm}` : "",
-    bm ? `--builder-model ${bm}` : "",
-    tm ? `--tester-model ${tm}` : "",
-  ].filter(Boolean).join(" ");
-  document.getElementById("ag-cmd-preview").textContent = `roadmap.py agents --planner ${p} --builder ${b} --tester ${t}${mFlags ? " " + mFlags : ""} --worktrees ${draftWorktrees ? "on" : "off"} --plan-approval ${draftPlanApproval ? "on" : "off"}`;
 }
 
 function syncWorktreesSwitch() {
@@ -2885,7 +2878,7 @@ document.getElementById("ag-save").onclick = () => {
     plan_approval: draftPlanApproval,
   };
   if (location.protocol !== "http:" && location.protocol !== "https:") {
-    showToast(`Static view: run "${document.getElementById("ag-cmd-preview").textContent}" to save.`);
+    showToast("Static view: start the local board server (roadmap.py serve) to save agent roles.");
     return;
   }
   fetch("/api/agents", {
