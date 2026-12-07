@@ -17,7 +17,7 @@ from .cli_models import (
     command_for_cli,
     effective_audit_config,
 )
-from .parser import parse_roadmap
+from .parser import derive_project_prefix, parse_roadmap
 from .runner import (
     _detached_popen_kwargs,
     _format_stream_line,
@@ -235,7 +235,8 @@ def import_audit_findings_to_roadmap(roadmap_path: Path, finding_nums: list[int]
     if not selected:
         return []
     items = parse_roadmap(roadmap_path)
-    # Detect the repo's dominant ID prefix (default RM) and highest numeric suffix for that prefix
+    # Detect the repo's dominant ID prefix (falling back to project-derived initials like FC, MC) and highest numeric suffix
+    default_prefix = derive_project_prefix(roadmap_path.resolve().parent.name)
     prefix_counts: dict[str, int] = {}
     prefix_max: dict[str, int] = {}
     for it in items:
@@ -245,7 +246,7 @@ def import_audit_findings_to_roadmap(roadmap_path: Path, finding_nums: list[int]
             num_val = int(m.group(2))
             prefix_counts[p_key] = prefix_counts.get(p_key, 0) + 1
             prefix_max[p_key] = max(prefix_max.get(p_key, 0), num_val)
-    prefix = max(prefix_counts, key=lambda k: (prefix_counts[k], k == "RM")) if prefix_counts else "RM"
+    prefix = max(prefix_counts, key=lambda k: (prefix_counts[k], k == default_prefix)) if prefix_counts else default_prefix
     max_num = prefix_max.get(prefix, 0)
     pad = 2 if max_num < 100 else 3
     new_ids: list[str] = []

@@ -59,6 +59,7 @@ from roadmap_pkg.parser import (  # noqa: E402,F401
     _extract_completed_sha,
     _extract_story,
     analyze_dependencies,
+    derive_project_prefix,
     extract_deps,
     parse_roadmap,
     render_terminal,

@@ -23,7 +23,7 @@ Run the bundled script located right beside this `WORKFLOW.md` (`scripts/roadmap
   - If `ROADMAP.md` exists: run `python3 scripts/roadmap.py board ROADMAP.md --open` — this automatically starts (or reuses) the lightweight local board server on a free `127.0.0.1` port (no extra flags needed!), prints the terminal checklist, and opens the live interactive Kanban + Dependency Map in the browser with the **Auto-Start** toggle ready to click. Do **not** start coding unless the user asked to run.
   - If `ROADMAP.md` does **not** exist: run Steps 0–5 to create `ROADMAP.md`, then run `python3 scripts/roadmap.py board ROADMAP.md --open`.
 - **`/roadmap add <item>`**:
-  - Append/merge the new item into `ROADMAP.md` **preserving the repo's existing format** (whether `Now / Next / Later` checkboxes or `Release / Epic / STORY-ID` headings), assign a short stable ID (`RM-NN` or the repo's prefix), then run `roadmap.py status ROADMAP.md`.
+  - Append/merge the new item into `ROADMAP.md` **preserving the repo's existing format** (whether `Now / Next / Later` checkboxes or `Release / Epic / STORY-ID` headings), assign a short stable ID using the repo's existing dominant prefix — or, for a brand-new roadmap, 2–4 uppercase initials derived from the project name (e.g., `ForgeCMS` → `FC-01`, `mycalenda.com` → `MC-01`, `acme-app` → `AA-01`) — then run `roadmap.py status ROADMAP.md`.
 - **`/roadmap sync`**:
   - Run Steps 0–5 to cross-check open items against `git log`, `docs/adr/`, and code; tick already-shipped items with date + commit SHA via `roadmap.py set <ID> done --sha <sha>`, reconcile summary totals, and print the refreshed checklist + Kanban link.
 - **`/roadmap run [ID]`**:
@@ -180,8 +180,8 @@ just by size.
 ## Now
 ### [Epic] <name>
 *Why now:* <evidence-grounded one-liner> · **Size:** S/M/L · *Source:* <ADR 0031 / issue #42 / audit item 7 / ...>
-- [ ] RM-01 <concrete sub-task>
-- [ ] RM-02 <concrete sub-task> [depends: RM-01]
+- [ ] <PREFIX>-01 <concrete sub-task>
+- [ ] <PREFIX>-02 <concrete sub-task> [depends: <PREFIX>-01]
 
 ## Next
 ### [Epic] <name>
@@ -200,7 +200,7 @@ just by size.
 ```
 
 When every sub-task under an epic is checked, move the whole epic to **Shipped** with its completion
-date rather than leaving a fully-ticked epic cluttering Now/Next/Later. Always assign explicit stable IDs (e.g., `RM-01`, `APP-101`) to every ticket so moving items never shifts IDs or breaks `[depends:]` links, history, or run logs.
+date rather than leaving a fully-ticked epic cluttering Now/Next/Later. Always assign explicit stable IDs using 2–4 uppercase initials from the project name (e.g., `ForgeCMS` → `FC-01`, `mycalenda.com` → `MC-01`, `acme-app` → `AA-01`; or preserve the repo's existing dominant prefix if `ROADMAP.md` already has tickets) so moving items never shifts IDs or breaks `[depends:]` links, history, or run logs.
 
 ## Step 6: Execute Now items only in `/roadmap run` mode (and drive the Kanban automatically)
 

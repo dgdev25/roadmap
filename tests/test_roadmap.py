@@ -1302,6 +1302,29 @@ class PlanApprovalGateTests(unittest.TestCase):
         for needle in ("scripts\\roadmap.py", "scripts\\roadmap_pkg", "commits_template.html", "-Uninstall"):
             self.assertIn(needle, ps1)
 
+    def test_derive_project_prefix_and_empty_audit_import(self) -> None:
+        self.assertEqual(roadmap.derive_project_prefix("ForgeCMS"), "FC")
+        self.assertEqual(roadmap.derive_project_prefix("forgecms"), "FC")
+        self.assertEqual(roadmap.derive_project_prefix("mycalenda.com"), "MC")
+        self.assertEqual(roadmap.derive_project_prefix("acme-billing-app"), "ABA")
+        self.assertEqual(roadmap.derive_project_prefix("roadmap"), "RM")
+        self.assertEqual(roadmap.derive_project_prefix("atlas"), "AT")
+
+        proj = Path(self.tmp.name) / "ForgeCMS"
+        (proj / "docs" / "audits").mkdir(parents=True, exist_ok=True)
+        rm = proj / "ROADMAP.md"
+        rm.write_text("# Roadmap\n\n## Now\n\n## Next\n", encoding="utf-8")
+        (proj / "docs" / "audits" / "audit-2026-12-07.md").write_text(
+            "# Codebase Audit\n\n## Bugs\n\n"
+            "- [ ] **[1] [P1] Security** — Missing CSRF check\n"
+            "      Handler skips token check.\n"
+            "      Forged POST requests succeed.\n"
+            "      📍 src/auth.rs:10\n",
+            encoding="utf-8",
+        )
+        added = roadmap.import_audit_findings_to_roadmap(rm, [1])
+        self.assertEqual(added, ["FC-01"])
+
 
 if __name__ == "__main__":
     unittest.main()

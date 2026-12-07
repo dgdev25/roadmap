@@ -21,6 +21,50 @@ DEP_TAG_RE = re.compile(r"^(?:depends(?:-on)?|blocked(?:-by)?|requires|after)\s*
 DEP_LINE_RE = re.compile(r"(?:depends\s+on|blocked\s+by|requires)\s*:\s*(.+)$", re.IGNORECASE)
 ID_TOKEN_RE = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
 
+_TLD_RE = re.compile(r"\.(?:com|io|dev|app|org|net|co|ai|uk|gg|xyz|sh|tech|cloud)$", re.IGNORECASE)
+_COMPOUND_PREFIXES = (
+    "my", "get", "go", "pro", "open", "auto", "super", "meta",
+    "dev", "web", "app", "cloud", "smart", "fast", "quick", "easy",
+)
+_COMPOUND_SUFFIXES = (
+    "cms", "app", "hub", "kit", "lab", "ops", "cli", "api", "pro", "bot",
+    "pay", "sync", "flow", "desk", "base", "grid", "core", "map", "studio",
+    "cloud", "forge", "stack", "shop", "mail", "docs", "board",
+)
+
+
+def derive_project_prefix(project_name: str) -> str:
+    """Derive a crisp 2-4 letter uppercase ticket prefix from a repo/project name (e.g. ForgeCMS -> FC, mycalenda.com -> MC)."""
+    cleaned = _TLD_RE.sub("", (project_name or "").strip())
+    # Split on separators and camelCase / acronym boundaries
+    raw_tokens = [t for t in re.split(r"[^A-Za-z0-9]+", cleaned) if t]
+    words: list[str] = []
+    for tok in raw_tokens:
+        parts = re.findall(r"[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[0-9]+", tok)
+        words.extend(p for p in parts if p and p[0].isalpha())
+    if len(words) == 1:
+        w = words[0].lower()
+        split_done = False
+        for pref in _COMPOUND_PREFIXES:
+            if w.startswith(pref) and len(w) - len(pref) >= 3:
+                words = [pref, w[len(pref):]]
+                split_done = True
+                break
+        if not split_done:
+            for suf in _COMPOUND_SUFFIXES:
+                if w.endswith(suf) and len(w) - len(suf) >= 3:
+                    words = [w[:-len(suf)], suf]
+                    break
+    if len(words) >= 2:
+        return "".join(w[0].upper() for w in words[:4])
+    if len(words) == 1:
+        letters = re.sub(r"[^A-Za-z]", "", words[0]).upper()
+        if len(letters) >= 2:
+            return letters[:2]
+        if len(letters) == 1:
+            return letters + "X"
+    return "PR"
+
 
 @dataclass
 class RoadmapItem:
