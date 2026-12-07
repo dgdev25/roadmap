@@ -11,7 +11,7 @@ Standalone skill for turning any greenfield or brownfield repository's `ROADMAP.
 
 1. Read `WORKFLOW.md` in this skill's directory for the full operating workflow (greenfield creation, brownfield adoption, ticket execution, and completion reporting).
 2. Always drive ticket state transitions and board rendering through `scripts/roadmap.py` located alongside this `SKILL.md` (never hand-edit checkbox states when a script command exists):
-   - Show status & launch live board server: `python3 "<skill-dir>/scripts/roadmap.py" board --open ROADMAP.md`
+   - Show status & launch live board server: `python3 "<skill-dir>/scripts/roadmap.py" board --open ROADMAP.md` (if `board --open` ever fails to spawn the background server, fall back to running `python3 "<skill-dir>/scripts/roadmap.py" serve --open ROADMAP.md` as a background daemon — never hand back a static `file://` HTML path)
    - Configure agent roles & worktree isolation: `python3 "<skill-dir>/scripts/roadmap.py" agents --planner claude --builder codex --tester agy --worktrees on ROADMAP.md`
    - Toggle Auto-Start: `python3 "<skill-dir>/scripts/roadmap.py" auto-start on ROADMAP.md`
    - Promote next ready ticket: `python3 "<skill-dir>/scripts/roadmap.py" next ROADMAP.md`
