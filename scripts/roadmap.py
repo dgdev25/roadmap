@@ -1320,7 +1320,7 @@ def _extract_tail_question(tail_lines: list[str]) -> str:
         m = re.match(r"^(?:\*\*|__)?Question(?:\*\*|__)?\s*:\s*(.+)$", line, re.IGNORECASE)
         if m:
             q = re.sub(r"[*_`]+", "", m.group(1)).strip()
-            if q:
+            if q and q.lower() not in ("none", "n/a", "none."):
                 return q
     approval_cue = re.compile(
         r"\b(approv\w*|confirm\w*|proceed|cannot be closed|await\w*\s+approval|should i|do you want|would you like)\b",
@@ -1392,12 +1392,21 @@ def _stage_prompts(
             + "\n\n"
         )
     awaiting_mockup_approval = _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id)
+    autonomy_policy = (
+        "AUTONOMY & APPROVAL POLICY:\n"
+        "- Only pause for human approval on: (1) explicit gate tags ([owner-gated], [needs-approval], [UI: HTML Mockup First]), "
+        "(2) irreversible/external/financial/production actions (live deploys, billing/Stripe, DNS/SSL cut-overs, destructive DB deletes, missing owner secrets), "
+        "or (3) material architectural/scope ambiguity not answered in the ticket or comments.\n"
+        "- Routine features, UI screens, refactors, bugfixes, docs, and tests MUST run end-to-end without pausing for approval.\n"
+        "- Whenever human approval IS genuinely required, end with one plain-English line: Question: <simple question> (never a wall of text).\n\n"
+    )
     header = (
         f"Roadmap ticket {item.id}: {item.title}\n"
         f"Section: {item.section}\n"
         f"Details:\n{details_txt}\n\n"
         + fb_block
         + comments_block
+        + autonomy_policy
     )
     finish_cmd = (
         f'python3 "{script_path}" finish '

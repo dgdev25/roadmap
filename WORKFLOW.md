@@ -37,7 +37,11 @@ Run the bundled script located right beside this `WORKFLOW.md` (`scripts/roadmap
 - If `ROADMAP.md` already exists in a custom format (e.g., Release / Epic / Jira IDs), preserve that structure when appending or ticking items. Only use the default `Now / Next / Later` template below when creating a fresh `ROADMAP.md`.
 - Always order tasks in **development order** (foundation before features that build on it) and declare explicit dependencies using `[depends: ID1, ID2]` (or `Depends on: ID1` in the task body). `scripts/roadmap.py` topologically sorts all tasks so every dependency precedes its dependents, shows `#1..#N` dev-order badges, flags unmet dependencies (`After ID`), and renders clickable ticket modals in the Atlassian Williams Racing Kanban board (`.roadmap/board.html`).
 - In `/roadmap run`, never start a task whose dependencies are not yet `done` unless the user explicitly overrides.
-- **Human approval rule:** Whenever a step or ticket needs human approval (plan approval, `[UI: HTML Mockup First]` review, or a blocked decision), present it in simple plain English with a single clear `Question: <question text>` line — never dump a wall of verbose text.
+- **Human approval policy:** Only pause for human approval when:
+  1. The ticket has an explicit gate tag (`[owner-gated]`, `[needs-approval]`, or `[UI: HTML Mockup First]`) or **Require Human Plan Approval** is toggled ON.
+  2. The task involves an irreversible, external, financial, or production action (live deploys, billing/Stripe changes, DNS/SSL cut-overs, destructive DB migrations/deletes, or missing owner secrets).
+  3. There is material architectural/scope ambiguity not answered in the ticket or its comments.
+  Routine features, UI screens, refactors, bugfixes, docs, and tests MUST run autonomously end-to-end without pausing. Whenever a pause IS required, present it in simple plain English with a single clear `Question: <question text>` line — never dump a wall of verbose text.
 
 ## Why this is not just another audit
 

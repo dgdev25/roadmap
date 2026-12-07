@@ -761,6 +761,10 @@ class PlanApprovalGateTests(unittest.TestCase):
         item = roadmap.parse_roadmap(self.rm)[0]
         prompts = roadmap._stage_prompts(item, self.rm, plan_file, True, False)
         self.assertIn("Question:", prompts["planner"])
+        self.assertIn("AUTONOMY & APPROVAL POLICY", prompts["planner"])
+        self.assertIn("AUTONOMY & APPROVAL POLICY", prompts["builder"])
+        self.assertIn("AUTONOMY & APPROVAL POLICY", prompts["tester"])
+        self.assertEqual(roadmap._extract_tail_question(["Question: None"]), "")
         tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn("<strong>Question:</strong> ${esc(guide.question)}", tpl)
         self.assertIn("const hitlBlock = isAwaitingApproval ? `", tpl)
