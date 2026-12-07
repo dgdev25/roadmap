@@ -898,6 +898,7 @@
       <button class="btn" id="m-close" type="button">Close</button>
     </div>
     <div class="modal-body" id="m-body"></div>
+    <div id="m-inline-err" role="alert" style="display:none;margin:0 20px 10px;padding:10px 13px;border-radius:var(--radius-sm);background:var(--red-bg);border:1px solid rgba(239,68,68,0.45);color:var(--red);font-size:12px;line-height:1.45;white-space:pre-wrap;font-family:var(--mono);"></div>
     <div class="modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
       <div style="display:flex;gap:6px;flex-wrap:wrap;" id="m-actions"></div>
       <div style="display:flex;gap:8px;">
@@ -2152,6 +2153,13 @@ function openModal(id, preferredTab) {
 
   const [stLbl, stCls] = STATUS_BADGE[it.status] || ["To Do", "badge-gray"];
   const mHead = document.getElementById("m-head");
+  const mErrEl = document.getElementById("m-inline-err");
+  const showModalErr = (msg) => {
+    if (!mErrEl) return;
+    mErrEl.textContent = String(msg || "");
+    mErrEl.style.display = msg ? "block" : "none";
+  };
+  showModalErr("");
   const approvalHeadBadge = isAwaitingApproval
     ? `<span class="badge badge-amber"><span class="pulse-dot amber" style="margin-right:5px;"></span>Waiting for Approval</span>`
     : (isNeedsReview ? `<span class="badge badge-amber">Needs Review</span>` : "");
@@ -2881,6 +2889,7 @@ function openModal(id, preferredTab) {
   }
 
   const setStatus = async (st, label, extra = {}) => {
+    showModalErr("");
     const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/status`, {
       method: "POST", headers: apiHeaders(), body: JSON.stringify(Object.assign({ status: st }, extra)),
     });
@@ -2888,7 +2897,9 @@ function openModal(id, preferredTab) {
     const okMsg = d.merged_branch
       ? `Merged ${d.merged_branch} & marked ${it.id} Done${d.push_message ? " · " + d.push_message : ""}`
       : `${it.id} -> ${label}${d.push_message ? " · " + d.push_message : ""}`;
-    showToast(res.ok ? okMsg : (d.error || "Could not update status."));
+    const errMsg = d.error || `Could not update status (HTTP ${res.status}).`;
+    showToast(res.ok ? okMsg : errMsg);
+    if (!res.ok) showModalErr(errMsg);
     if (res.ok) { await pollBoardState(true); openModal(it.id, st === "done" ? "done" : undefined); }
     return res.ok;
   };
@@ -2960,11 +2971,14 @@ function openModal(id, preferredTab) {
         : {};
       if (it.status !== "done" && !isRunningHere) {
         addAction("Run Ticket", "btn-approve", async () => {
+          showModalErr("");
           const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/start`, {
             method: "POST", headers: apiHeaders(), body: JSON.stringify({}),
           });
           const d = await res.json().catch(() => ({}));
-          showToast(res.ok ? (d.started ? `Started ${it.id} (${d.stage}: ${d.agent})` : `Marked ${it.id} In Progress`) : (d.error || "Could not start ticket."));
+          const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
+          showToast(res.ok ? (d.started ? `Started ${it.id} (${d.stage}: ${d.agent})` : `Marked ${it.id} In Progress`) : errMsg);
+          if (!res.ok) showModalErr(errMsg);
           if (res.ok) { await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined); }
         });
       }
