@@ -445,6 +445,32 @@
   .badge-orange { background: var(--orange-bg); color: var(--orange); }
   .badge-red    { background: var(--red-bg); color: var(--red); }
   .badge-gray   { background: var(--gray-bg); color: var(--gray); }
+  @keyframes approvalFlash {
+    0%, 100% {
+      background: rgba(245, 158, 11, 0.28);
+      box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.72), 0 0 10px rgba(245, 158, 11, 0.35);
+      border-color: rgba(251, 191, 36, 0.9);
+      transform: scale(1);
+    }
+    50% {
+      background: rgba(245, 158, 11, 0.48);
+      box-shadow: 0 0 0 6px rgba(245, 158, 11, 0), 0 0 16px rgba(251, 191, 36, 0.65);
+      border-color: #FDE68A;
+      transform: scale(1.03);
+    }
+  }
+  .badge-approval-pulse {
+    border: 1px solid rgba(251, 191, 36, 0.85);
+    animation: approvalFlash 1.25s ease-in-out infinite;
+    font-weight: 700;
+  }
+  .card.awaiting-approval {
+    border-color: rgba(251, 191, 36, 0.75);
+    box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.28);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .badge-approval-pulse { animation: none; }
+  }
   .btn-pill { font-family: var(--mono); font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 999px; background: var(--amber-bg); color: var(--amber); }
   .commit-chip { font-family: var(--mono); font-size: 10.5px; font-weight: 600; color: var(--ink-2); background: var(--ink-bg); border: 1px solid var(--ink-border); padding: 1px 6px; border-radius: 5px; text-decoration: none; display: inline-flex; align-items: center; gap: 3px; }
   .commit-chip:hover { border-color: var(--brand); color: var(--brand); }
@@ -1626,6 +1652,9 @@ function makeCard(it) {
     ? (activeRun.stage ? `Stage ${activeRun.stage_index || 1}/${activeRun.stage_total || 1} · ${activeRun.stage}: ${activeRun.agent}` : `Agent: ${activeRun.agent} (running)`)
     : "";
   const rs = it.run_status || null;
+  if (it.status === "in_progress" && !activeRun && rs && rs.state === "awaiting_approval") {
+    card.classList.add("awaiting-approval");
+  }
   const depBadge = it.status === "done"
     ? `<span class="badge badge-green">Done</span>`
     : activeRun
@@ -1633,7 +1662,7 @@ function makeCard(it) {
       : (it.status === "in_progress" && rs && rs.state === "failed")
         ? `<span class="badge badge-red">Failed${rs.exit_code != null ? ` (exit ${esc(rs.exit_code)})` : ""}</span>`
         : (it.status === "in_progress" && rs && rs.state === "awaiting_approval")
-          ? `<span class="badge badge-amber"><span class="pulse-dot amber" style="margin-right:5px;"></span>Awaiting Approval</span>`
+          ? `<span class="badge badge-amber badge-approval-pulse"><span class="pulse-dot amber" style="margin-right:5px;"></span>Awaiting Approval</span>`
           : (it.status === "in_progress" && rs && rs.state === "needs_review")
             ? `<span class="badge badge-amber">Needs Review</span>`
             : (it.status === "in_progress" && rs && rs.state === "cancelled")
@@ -2147,7 +2176,7 @@ function openModal(id, preferredTab) {
   const isAwaitingApproval = it.status === "in_progress" && !isRunningHere && Boolean(rs && rs.state === "awaiting_approval");
   const isNeedsReview = it.status === "in_progress" && !isRunningHere && Boolean(rs && rs.state === "needs_review");
   const hasAgentTab = it.status === "in_progress" || isRunningHere || hasDone;
-  let modalTab = preferredTab || (isAwaitingApproval ? "agent" : "overview");
+  let modalTab = preferredTab || ((isRunningHere || isAwaitingApproval || it.status === "in_progress") ? "agent" : "overview");
   if (modalTab === "done" && !hasDone) modalTab = "overview";
   if (modalTab === "agent" && !hasAgentTab) modalTab = "overview";
 
@@ -2161,7 +2190,7 @@ function openModal(id, preferredTab) {
   };
   showModalErr("");
   const approvalHeadBadge = isAwaitingApproval
-    ? `<span class="badge badge-amber"><span class="pulse-dot amber" style="margin-right:5px;"></span>Waiting for Approval</span>`
+    ? `<span class="badge badge-amber badge-approval-pulse"><span class="pulse-dot amber" style="margin-right:5px;"></span>Waiting for Approval</span>`
     : (isNeedsReview ? `<span class="badge badge-amber">Needs Review</span>` : "");
   const mCommitInfo = ((ROADMAP_META && ROADMAP_META.commit_summary && ROADMAP_META.commit_summary.by_id) || {})[String(it.id || "").toUpperCase()] || null;
   const mCommitLbl = mCommitInfo && mCommitInfo.count > 0 ? `Commits (${mCommitInfo.count})` : "Commits";
