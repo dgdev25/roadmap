@@ -895,6 +895,19 @@
             <span id="ag-plan-approval-lbl">OFF</span>
           </label>
         </div>
+        <div class="detected-row" style="margin-top:8px;">
+          <div>
+            <div style="font-size:13px;font-weight:700;color:var(--ink);">Require UI Mockups First</div>
+            <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
+              <strong>ON:</strong> Tickets tagged <code>[UI: HTML Mockup First]</code> build a standalone HTML mockup and pause for your approval before implementing production UI.<br />
+              <strong>OFF:</strong> Skips HTML mockup pauses and builds production UI directly end-to-end.
+            </div>
+          </div>
+          <label class="toggle-lbl" for="ag-mockup-first-btn" style="flex-shrink:0;">
+            <button type="button" role="switch" aria-checked="true" id="ag-mockup-first-btn" class="toggle-switch"></button>
+            <span id="ag-mockup-first-lbl">ON</span>
+          </label>
+        </div>
       </div>
       <div>
         <div class="section-lbl">Pipeline Preview</div>
@@ -2647,6 +2660,8 @@ let currentWorktrees = (ROADMAP_META && typeof ROADMAP_META.worktrees === "boole
 let draftWorktrees = currentWorktrees;
 let currentPlanApproval = (ROADMAP_META && typeof ROADMAP_META.plan_approval === "boolean") ? ROADMAP_META.plan_approval : false;
 let draftPlanApproval = currentPlanApproval;
+let currentMockupFirst = (ROADMAP_META && typeof ROADMAP_META.mockup_first === "boolean") ? ROADMAP_META.mockup_first : true;
+let draftMockupFirst = currentMockupFirst;
 
 function populateModelSelect(role, cli, selectedVal) {
   const sel = document.getElementById(`ag-model-${role}`);
@@ -2751,7 +2766,7 @@ function renderAgentsPreview() {
   if (b !== "none") stages.push({ role: "Builder", cli: b, model: bm });
   if (t !== "none") stages.push({ role: "Tester", cli: t, model: tm });
   document.getElementById("ag-preview-pills").innerHTML = stages.length
-    ? stages.map((s, idx) => `<span class="sp ${idx === 0 ? "live" : ""}">${idx + 1}/${stages.length} ${s.role}: ${esc(s.cli)}${s.model ? ` · ${esc(s.model)}` : ""}</span>`).join("") + (draftWorktrees ? `<span class="sp">worktree: isolated</span>` : `<span class="sp">worktree: main checkout</span>`) + (draftPlanApproval && p !== "none" ? `<span class="sp">plan gate: human approval</span>` : "")
+    ? stages.map((s, idx) => `<span class="sp ${idx === 0 ? "live" : ""}">${idx + 1}/${stages.length} ${s.role}: ${esc(s.cli)}${s.model ? ` · ${esc(s.model)}` : ""}</span>`).join("") + (draftWorktrees ? `<span class="sp">worktree: isolated</span>` : `<span class="sp">worktree: main checkout</span>`) + (draftPlanApproval && p !== "none" ? `<span class="sp">plan gate: human approval</span>` : "") + (!draftMockupFirst ? `<span class="sp">mockups: off</span>` : "")
     : `<span class="sp">No coding CLI detected on PATH</span>`;
 }
 
@@ -2767,6 +2782,13 @@ function syncPlanApprovalSwitch() {
   const lbl = document.getElementById("ag-plan-approval-lbl");
   if (btn) btn.setAttribute("aria-checked", draftPlanApproval ? "true" : "false");
   if (lbl) lbl.textContent = draftPlanApproval ? "ON" : "OFF";
+}
+
+function syncMockupFirstSwitch() {
+  const btn = document.getElementById("ag-mockup-first-btn");
+  const lbl = document.getElementById("ag-mockup-first-lbl");
+  if (btn) btn.setAttribute("aria-checked", draftMockupFirst ? "true" : "false");
+  if (lbl) lbl.textContent = draftMockupFirst ? "ON" : "OFF";
 }
 
 function openAgentsModal() {
@@ -2818,6 +2840,8 @@ function openAgentsModal() {
   syncWorktreesSwitch();
   draftPlanApproval = currentPlanApproval;
   syncPlanApprovalSwitch();
+  draftMockupFirst = currentMockupFirst;
+  syncMockupFirstSwitch();
   renderAgentsPreview();
   if (!modelsLoaded) fetchDiscoveredModels(false);
   lastAgentsTrigger = document.activeElement;
@@ -2848,6 +2872,11 @@ document.getElementById("ag-plan-approval-btn").onclick = () => {
   syncPlanApprovalSwitch();
   renderAgentsPreview();
 };
+document.getElementById("ag-mockup-first-btn").onclick = () => {
+  draftMockupFirst = !draftMockupFirst;
+  syncMockupFirstSwitch();
+  renderAgentsPreview();
+};
 document.getElementById("ag-refresh-models").onclick = () => fetchDiscoveredModels(true);
 ["planner", "builder", "tester"].forEach((role) => {
   document.getElementById(`ag-sel-${role}`).addEventListener("change", () => {
@@ -2876,6 +2905,7 @@ document.getElementById("ag-save").onclick = () => {
     },
     worktrees: draftWorktrees,
     plan_approval: draftPlanApproval,
+    mockup_first: draftMockupFirst,
   };
   if (location.protocol !== "http:" && location.protocol !== "https:") {
     showToast("Static view: start the local board server (roadmap.py serve) to save agent roles.");
@@ -2892,6 +2922,7 @@ document.getElementById("ag-save").onclick = () => {
       if (d && d.models) currentModels = Object.assign({ planner: "", builder: "", tester: "" }, d.models);
       if (d && typeof d.worktrees === "boolean") currentWorktrees = d.worktrees;
       if (d && typeof d.plan_approval === "boolean") currentPlanApproval = d.plan_approval;
+      if (d && typeof d.mockup_first === "boolean") currentMockupFirst = d.mockup_first;
       updateAgentsBtnLabel();
       closeAgentsModal();
       const fmtRole = (r) => currentModels[r] ? `${currentRoles[r]} (${currentModels[r]})` : currentRoles[r];
@@ -2966,6 +2997,7 @@ async function pollBoardState(force = false) {
     if (ROADMAP_META.models) currentModels = Object.assign({ planner: "", builder: "", tester: "" }, ROADMAP_META.models);
     if (typeof ROADMAP_META.worktrees === "boolean") currentWorktrees = ROADMAP_META.worktrees;
     if (typeof ROADMAP_META.plan_approval === "boolean") currentPlanApproval = ROADMAP_META.plan_approval;
+    if (typeof ROADMAP_META.mockup_first === "boolean") currentMockupFirst = ROADMAP_META.mockup_first;
     updateAgentsBtnLabel();
     render();
   } catch (_) {}

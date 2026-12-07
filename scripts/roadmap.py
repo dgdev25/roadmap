@@ -829,10 +829,11 @@ def load_config(roadmap_path: Path) -> dict:
                 out["auto_start"] = bool(out.get("auto_start", False))
                 out["worktrees"] = bool(out.get("worktrees", True))
                 out["plan_approval"] = bool(out.get("plan_approval", False))
+                out["mockup_first"] = bool(out.get("mockup_first", True))
                 return out
         except Exception:
             pass
-    return {"auto_start": False, "worktrees": True, "plan_approval": False}
+    return {"auto_start": False, "worktrees": True, "plan_approval": False, "mockup_first": True}
 
 
 def save_config(roadmap_path: Path, updates: dict) -> dict:
@@ -842,6 +843,7 @@ def save_config(roadmap_path: Path, updates: dict) -> dict:
     merged["auto_start"] = bool(merged.get("auto_start", False))
     merged["worktrees"] = bool(merged.get("worktrees", True))
     merged["plan_approval"] = bool(merged.get("plan_approval", False))
+    merged["mockup_first"] = bool(merged.get("mockup_first", True))
     write_text_atomic(cp, json.dumps(merged, indent=2) + "\n", allowed_root=cp.parent)
     return merged
 
@@ -1483,7 +1485,9 @@ def resolve_ticket_mockup(repo_root: Path, item_id: str, filename: str) -> Path 
     return None
 
 
-def _requires_mockup_first(item: RoadmapItem) -> bool:
+def _requires_mockup_first(item: RoadmapItem, cfg: dict | None = None) -> bool:
+    if cfg is not None and not cfg.get("mockup_first", True):
+        return False
     return any("mockup" in t.lower() for t in (item.tags or []))
 
 
@@ -1575,10 +1579,17 @@ def _stage_prompts(
             + "\n".join(lines_c)
             + "\n\n"
         )
-    awaiting_mockup_approval = _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id)
+    cfg_prompt = load_config(roadmap_path)
+    mockup_enabled = bool(cfg_prompt.get("mockup_first", True))
+    awaiting_mockup_approval = _requires_mockup_first(item, cfg_prompt) and not _has_human_approval(roadmap_path, item.id)
+    gate_tags_txt = (
+        "[owner-gated], [needs-approval], [UI: HTML Mockup First]"
+        if mockup_enabled
+        else "[owner-gated], [needs-approval] (HTML mockup gates are DISABLED for this repo — build production UI directly without pausing for mockups)"
+    )
     autonomy_policy = (
         "AUTONOMY & APPROVAL POLICY:\n"
-        "- Only pause for human approval on: (1) explicit gate tags ([owner-gated], [needs-approval], [UI: HTML Mockup First]), "
+        f"- Only pause for human approval on: (1) explicit gate tags ({gate_tags_txt}), "
         "(2) irreversible/external/financial/production actions (live deploys, billing/Stripe, DNS/SSL cut-overs, destructive DB deletes, missing owner secrets), "
         "or (3) material architectural/scope ambiguity not answered in the ticket or comments.\n"
         "- Routine features, UI screens, refactors, bugfixes, docs, and tests MUST run end-to-end without pausing for approval.\n"
@@ -1834,7 +1845,7 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
                     lf.flush()
                     record_run_status(roadmap_path, item.id, "awaiting_approval", stage="planner", exit_code=0, message="Awaiting human plan approval", question=plan_q)
                     return 0
-                if stage_name == "tester" and _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id):
+                if stage_name == "tester" and _requires_mockup_first(item, cfg) and not _has_human_approval(roadmap_path, item.id):
                     mockup_q = f"Approve the HTML mockup for {item.id} to build the production UI?"
                     lf.write(f"\n=== Paused before Tester: awaiting human mockup approval for {item.id} ===\nQuestion: {mockup_q}\n".encode("utf-8"))
                     lf.flush()
@@ -1930,7 +1941,7 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
                 lf.write(f"\n=== Paused: awaiting human plan approval for {item.id} ===\nQuestion: {plan_q}\n".encode("utf-8"))
                 lf.flush()
                 record_run_status(roadmap_path, item.id, "awaiting_approval", stage="planner", exit_code=0, message="Awaiting human plan approval", question=plan_q)
-            elif _requires_mockup_first(item) and not _has_human_approval(roadmap_path, item.id):
+            elif _requires_mockup_first(item, cfg) and not _has_human_approval(roadmap_path, item.id):
                 mockup_q = f"Approve the HTML mockup for {item.id} to build the production UI?"
                 lf.write(f"\n=== Paused: awaiting human mockup approval for {item.id} ===\nQuestion: {mockup_q}\n".encode("utf-8"))
                 lf.flush()
@@ -2249,6 +2260,7 @@ def build_board_state(
         "auto_start": bool(cfg.get("auto_start", False)),
         "worktrees": bool(cfg.get("worktrees", True)),
         "plan_approval": bool(cfg.get("plan_approval", False)),
+        "mockup_first": bool(cfg.get("mockup_first", True)),
         "max_parallel": max(1, int(cfg.get("max_parallel", 1) or 1)),
         "active_run": run_info,
         "active_runs": active_runs,
@@ -2370,6 +2382,7 @@ def main() -> int:
     p_agents.add_argument("--tester-model", dest="tester_model", default=None, help="Model ID for Tester stage (or 'default')")
     p_agents.add_argument("--worktrees", choices=["on", "off"], default=None, help="Isolate each ticket in its own git worktree (default: on)")
     p_agents.add_argument("--plan-approval", dest="plan_approval", choices=["on", "off"], default=None, help="Require human approval of the Planner output before Builder starts (default: off)")
+    p_agents.add_argument("--mockup-first", dest="mockup_first", choices=["on", "off"], default=None, help="Pause [UI: HTML Mockup First] tickets for mockup approval before building production UI (default: on)")
     p_agents.add_argument("--timeout", type=int, default=None, help="Per-stage timeout in seconds (0 disables, default: 1800)")
     p_agents.add_argument("--max-parallel", type=int, default=None, help="Max concurrent ticket worktree pipelines (default: 1)")
     p_agents.add_argument("file", nargs="?", default="ROADMAP.md")
@@ -2476,6 +2489,8 @@ def main() -> int:
             save_config(roadmap_path, {"worktrees": args.worktrees == "on"})
         if getattr(args, "plan_approval", None) is not None:
             save_config(roadmap_path, {"plan_approval": args.plan_approval == "on"})
+        if getattr(args, "mockup_first", None) is not None:
+            save_config(roadmap_path, {"mockup_first": args.mockup_first == "on"})
         if getattr(args, "timeout", None) is not None:
             save_config(roadmap_path, {"stage_timeout_sec": max(0, int(args.timeout))})
         if getattr(args, "max_parallel", None) is not None:
@@ -2840,6 +2855,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     updates["worktrees"] = bool(incoming.get("worktrees"))
                 if "plan_approval" in incoming:
                     updates["plan_approval"] = bool(incoming.get("plan_approval"))
+                if "mockup_first" in incoming:
+                    updates["mockup_first"] = bool(incoming.get("mockup_first"))
                 saved = save_config(roadmap_path, updates)
                 regenerate()
                 self._send_json(200, {
@@ -2847,6 +2864,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "models": effective_models(saved),
                     "worktrees": bool(saved.get("worktrees", True)),
                     "plan_approval": bool(saved.get("plan_approval", False)),
+                    "mockup_first": bool(saved.get("mockup_first", True)),
                     "installed_clis": installed,
                 })
             elif path.startswith("/api/ticket/") and path.endswith("/comments"):

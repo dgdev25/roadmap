@@ -982,8 +982,26 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(eff, {"planner": "opus", "builder": "gpt-6.2-sol", "tester": "gemini-4-neon-medium"})
 
         tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
-        for needle in ("ag-model-planner", "ag-model-builder", "ag-model-tester", "ag-refresh-models", "/api/models"):
+        for needle in ("ag-model-planner", "ag-model-builder", "ag-model-tester", "ag-refresh-models", "/api/models", "ag-mockup-first-btn"):
             self.assertIn(needle, tpl)
+
+    def test_mockup_first_toggle_off_disables_mockup_gate(self) -> None:
+        rm = self.root / "MOCK_ROADMAP.md"
+        rm.write_text("# Demo\n\n## Now\n- [ ] `UI-01` Build popup [UI: HTML Mockup First]\n", encoding="utf-8")
+        item = roadmap.parse_roadmap(rm)[0]
+        plan_file = roadmap.plan_path_for(rm, "UI-01")
+
+        # Default (mockup_first=True) gates builder on HTML mockup
+        self.assertTrue(roadmap._requires_mockup_first(item, roadmap.load_config(rm)))
+        prompts_on = roadmap._stage_prompts(item, rm, plan_file, False, False)
+        self.assertIn("Build ONLY a standalone HTML mockup", prompts_on["builder"])
+
+        # Toggling mockup_first=False disables the mockup gate
+        roadmap.save_config(rm, {"mockup_first": False})
+        self.assertFalse(roadmap._requires_mockup_first(item, roadmap.load_config(rm)))
+        prompts_off = roadmap._stage_prompts(item, rm, plan_file, False, False)
+        self.assertNotIn("Build ONLY a standalone HTML mockup", prompts_off["builder"])
+        self.assertIn("HTML mockup gates are DISABLED", prompts_off["builder"])
 
 
 if __name__ == "__main__":
