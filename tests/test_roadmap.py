@@ -1567,8 +1567,12 @@ class PlanApprovalGateTests(unittest.TestCase):
 
         # Verify disable_skills passes --disable-slash-commands on claude & agy (and omits it when False)
         with mock.patch.object(roadmap.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"):
-            _, c_on = roadmap.command_for_cli("claude", "hi", disable_skills=False)
+            _, c_on = roadmap.command_for_cli("claude", "hi", disable_skills=False, extra_dirs=[Path("/tmp/rm-plans")])
             _, c_off = roadmap.command_for_cli("claude", "hi", disable_skills=True)
+            self.assertIn("--permission-mode", c_on)
+            self.assertIn("auto", c_on)
+            self.assertIn("--add-dir", c_on)
+            self.assertIn("/tmp/rm-plans", c_on)
             _, a_on = roadmap.command_for_cli("agy", "hi", disable_skills=False)
             _, a_off = roadmap.command_for_cli("agy", "hi", disable_skills=True)
         self.assertNotIn("--disable-slash-commands", c_on)

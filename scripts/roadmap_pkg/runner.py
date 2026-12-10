@@ -836,9 +836,9 @@ def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool 
                 _cmd_fn = resolve_override("command_for_cli", command_for_cli)
                 if _cmd_fn is command_for_cli:
                     resolved = (
-                        _cmd_fn(cli_name, prompts[stage_name], model=stage_model, disable_skills=disable_stage_skills)
+                        _cmd_fn(cli_name, prompts[stage_name], model=stage_model, disable_skills=disable_stage_skills, extra_dirs=[plan_path.parent])
                         if stage_model
-                        else _cmd_fn(cli_name, prompts[stage_name], disable_skills=disable_stage_skills)
+                        else _cmd_fn(cli_name, prompts[stage_name], disable_skills=disable_stage_skills, extra_dirs=[plan_path.parent])
                     )
                 else:
                     resolved = (

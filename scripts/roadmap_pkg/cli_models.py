@@ -308,6 +308,7 @@ def command_for_cli(
     model: str | None = None,
     *,
     disable_skills: bool = False,
+    extra_dirs: list[Path] | tuple[Path, ...] | None = None,
 ) -> tuple[str, list[str]] | None:
     custom = os.environ.get("ROADMAP_AGENT_CMD", "").strip()
     if custom:
@@ -329,7 +330,9 @@ def command_for_cli(
             cmd.extend(["--effort", effort])
         if disable_skills:
             cmd.append("--disable-slash-commands")
-        cmd.extend(["--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose"])
+        for d in (extra_dirs or ()):
+            cmd.extend(["--add-dir", str(d)])
+        cmd.extend(["--permission-mode", "auto", "--output-format", "stream-json", "--verbose"])
         return "claude", cmd
     if name == "codex":
         cmd = [exe, "exec"]
