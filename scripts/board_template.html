@@ -3691,6 +3691,26 @@ function renderAuditFindings() {
   updateAuditSelectionUI();
 }
 
+function syncAuditDeleteButtons(isRunning) {
+  const reports = (auditMeta && Array.isArray(auditMeta.reports)) ? auditMeta.reports : [];
+  const delBtn = document.getElementById("aud-delete-btn");
+  const delAllBtn = document.getElementById("aud-delete-all-btn");
+  const busyTip = "Cannot delete reports while an audit is running — cancel or wait for it to finish.";
+  if (delBtn) {
+    const canDelOne = reports.length > 0;
+    delBtn.style.display = canDelOne ? "inline-flex" : "none";
+    delBtn.disabled = isRunning || !canDelOne;
+    delBtn.title = isRunning ? busyTip : "Delete selected audit report and its related .md/.html files";
+  }
+  if (delAllBtn) {
+    const canDelAll = reports.length > 1;
+    delAllBtn.style.display = canDelAll ? "inline-flex" : "none";
+    delAllBtn.disabled = isRunning || !canDelAll;
+    if (canDelAll) delAllBtn.textContent = `Delete All (${reports.length})`;
+    delAllBtn.title = isRunning ? busyTip : "Delete all previous audit reports and related .md/.html files in docs/audits/";
+  }
+}
+
 function applyAuditPayload(d, autoSwitch = false) {
   auditMeta = d || {};
   auditFindings = Array.isArray(auditMeta.findings) ? auditMeta.findings : [];
@@ -3700,8 +3720,6 @@ function applyAuditPayload(d, autoSwitch = false) {
   document.getElementById("aud-tab-findings").textContent = `Audit Results (${openCount}/${cnt.total})`;
   const sel = document.getElementById("aud-report-sel");
   const fileMeta = document.getElementById("aud-file-meta");
-  const delBtn = document.getElementById("aud-delete-btn");
-  const delAllBtn = document.getElementById("aud-delete-all-btn");
   const isRunning = Boolean(auditMeta.active);
   if (sel) {
     if (reports.length > 0) {
@@ -3724,17 +3742,7 @@ function applyAuditPayload(d, autoSwitch = false) {
   } else if (fileMeta) {
     fileMeta.textContent = auditMeta.exists ? auditMeta.file : "No audit report yet";
   }
-  if (delBtn) {
-    const canDelOne = reports.length > 0;
-    delBtn.style.display = canDelOne ? "inline-flex" : "none";
-    delBtn.disabled = isRunning || !canDelOne;
-  }
-  if (delAllBtn) {
-    const canDelAll = reports.length > 1;
-    delAllBtn.style.display = canDelAll ? "inline-flex" : "none";
-    delAllBtn.disabled = isRunning || !canDelAll;
-    if (canDelAll) delAllBtn.textContent = `Delete All (${reports.length})`;
-  }
+  syncAuditDeleteButtons(isRunning);
   const fileQs = auditMeta.file ? `file=${encodeURIComponent(auditMeta.file)}` : "";
   const htmlLink = document.getElementById("aud-html-link");
   const exportLink = document.getElementById("aud-export-link");
@@ -3786,14 +3794,11 @@ function connectAuditStream() {
     try {
       const d = JSON.parse(ev.data);
       const live = Boolean(d && d.running);
-      const delBtn = document.getElementById("aud-delete-btn");
-      const delAllBtn = document.getElementById("aud-delete-all-btn");
+      syncAuditDeleteButtons(live);
       if (live) {
         pill.className = "live-pill";
         pill.innerHTML = '<span class="pulse-dot"></span>SSE STREAMING';
         runBtn.disabled = true;
-        if (delBtn) delBtn.disabled = true;
-        if (delAllBtn) delAllBtn.disabled = true;
         cancelBtn.style.display = "inline-flex";
         if (auditPhase < 0) auditPhase = 0;
         if (!auditTimer) {
@@ -3806,8 +3811,6 @@ function connectAuditStream() {
         pill.className = "live-pill idle";
         pill.textContent = auditLines.length ? "✓ STREAM COMPLETE" : "IDLE";
         runBtn.disabled = false;
-        if (delBtn) delBtn.disabled = false;
-        if (delAllBtn) delAllBtn.disabled = false;
         cancelBtn.style.display = "none";
       }
       renderAuditStepper();
