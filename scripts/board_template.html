@@ -316,6 +316,8 @@
     padding: 12px;
     display: grid;
     gap: 10px;
+    min-width: 0;
+    overflow: hidden;
     box-shadow: var(--shadow);
   }
   .col-head {
@@ -354,7 +356,7 @@
     gap: 12px;
     padding: 14px;
   }
-  .lane-col { display: grid; gap: 8px; align-content: start; }
+  .lane-col { display: grid; gap: 8px; align-content: start; min-width: 0; overflow: hidden; }
   .lane-col-lbl { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-muted); padding-bottom: 4px; border-bottom: 1px dashed var(--ink-border); }
 
   /* Ticket Cards */
@@ -366,10 +368,15 @@
     padding: 12px 13px;
     display: grid;
     gap: 7px;
+    min-width: 0;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    word-break: break-word;
     cursor: pointer;
     text-align: left;
     transition: all var(--t);
   }
+  .card .ctitle, .card .cstory { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
   @keyframes inProgressPulse {
     0%, 100% {
       border-color: rgba(34, 197, 94, 0.55);
@@ -384,6 +391,11 @@
     border: 1px solid #22C55E;
     background: var(--surface);
     animation: inProgressPulse 2s ease-in-out infinite;
+  }
+  .card[data-status="in_progress"].run-stopped {
+    border-color: var(--amber);
+    animation: none;
+    box-shadow: none;
   }
   @media (prefers-reduced-motion: reduce) {
     .card[data-status="in_progress"],
@@ -604,6 +616,8 @@
   .jira-grid { display: grid; grid-template-columns: minmax(0, 1fr) 268px; gap: 18px; align-items: start; }
   @media (max-width: 820px) { .jira-grid { grid-template-columns: 1fr; } }
   .jira-main { display: grid; gap: 14px; min-width: 0; }
+  .jira-main > * { min-width: 0; }
+  .console-shell { min-width: 0; max-width: 100%; }
   .jira-side { background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: var(--radius); padding: 14px; display: grid; gap: 13px; }
   .jira-side-sec { display: grid; gap: 7px; padding-top: 10px; border-top: 1px solid var(--ink-border); }
   .jira-side-sec:first-child { padding-top: 0; border-top: none; }
@@ -1425,9 +1439,14 @@ document.getElementById("live-btn").onclick = () => {
   let confirmTimer = null;
   btn.onclick = async () => {
     const activeRuns = Array.isArray(ROADMAP_META && ROADMAP_META.active_runs) ? ROADMAP_META.active_runs : [];
+    const pausedStates = new Set(["cancelled", "failed", "needs_review", "awaiting_approval", "completed"]);
     const busyIds = [...new Set([
       ...activeRuns.map((r) => r && r.id).filter(Boolean),
-      ...ITEMS.filter((i) => i.status === "in_progress").map((i) => i.id),
+      ...ITEMS.filter((i) => {
+        if (i.status !== "in_progress") return false;
+        const st = (i.run_status && i.run_status.state || "").toLowerCase();
+        return !pausedStates.has(st);
+      }).map((i) => i.id),
     ])];
     if (busyIds.length && Date.now() > confirmUntil) {
       confirmUntil = Date.now() + 6500;
@@ -1687,6 +1706,8 @@ function makeCard(it) {
   const rs = it.run_status || null;
   if (it.status === "in_progress" && !activeRun && rs && rs.state === "awaiting_approval") {
     card.classList.add("awaiting-approval");
+  } else if (it.status === "in_progress" && !activeRun && rs && ["cancelled", "failed", "needs_review"].includes(rs.state)) {
+    card.classList.add("run-stopped");
   }
   const depBadge = it.status === "done"
     ? `<span class="badge badge-green">Done</span>`
