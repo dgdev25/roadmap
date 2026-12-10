@@ -376,10 +376,14 @@ def import_audit_findings_to_roadmap(
     if not latest.get("exists"):
         return []
     wanted = {int(n) for n in finding_nums}
-    selected = [f for f in latest["findings"] if int(f["num"]) in wanted]
+    items = parse_roadmap(roadmap_path)
+    existing_titles = [it.title for it in items if it.title]
+    selected = [
+        f for f in latest["findings"]
+        if int(f["num"]) in wanted and not any(f["title"] in t for t in existing_titles)
+    ]
     if not selected:
         return []
-    items = parse_roadmap(roadmap_path)
     # Detect the repo's dominant ID prefix (falling back to project-derived initials like FC, MC) and highest numeric suffix
     default_prefix = derive_project_prefix(roadmap_path.resolve().parent.name)
     prefix_counts: dict[str, int] = {}

@@ -1112,6 +1112,8 @@ class PlanApprovalGateTests(unittest.TestCase):
 
         added = roadmap.import_audit_findings_to_roadmap(rm, [1])
         self.assertEqual(added, ["RM-03"])
+        # Re-importing the same finding must be skipped so duplicates are never added
+        self.assertEqual(roadmap.import_audit_findings_to_roadmap(rm, [1]), [])
         rm_txt = rm.read_text(encoding="utf-8")
         self.assertIn("`RM-03` [P0 Security] Empty webhook secret bypass", rm_txt)
 

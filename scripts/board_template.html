@@ -779,6 +779,9 @@
   .audit-card.sev-border-P3 { border-left-color: #94A3B8; }
   .audit-card.selected { border-color: var(--brand); background: rgba(76, 154, 255, .07); }
   .audit-card.is-done { opacity: .62; }
+  .audit-card.is-imported { opacity: .55; background: var(--surface); }
+  .audit-card.is-imported:hover { border-color: var(--ink-border); }
+  .audit-card.is-imported .audit-row-summary input[type="checkbox"] { cursor: not-allowed; }
   .audit-row-summary { display: grid; grid-template-columns: 22px 44px 86px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer; user-select: none; }
   @media (max-width: 780px) { .audit-row-summary { grid-template-columns: 22px 44px minmax(0, 1fr) auto; } .audit-cat-pill, .audit-file-pill { display: none; } }
   .audit-row-summary input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--brand); cursor: pointer; }
@@ -3519,19 +3522,27 @@ function switchAuditTab(tab) {
   document.getElementById("aud-pane-findings").style.display = tab === "findings" ? "grid" : "none";
 }
 
+function isFindingInRoadmap(f) {
+  return auditImported.has(f.num) || ITEMS.some((it) => it.title && it.title.includes(f.title));
+}
+
 function updateAuditSelectionUI() {
+  for (const f of auditFindings) {
+    if (isFindingInRoadmap(f)) auditSelected.delete(f.num);
+  }
   const n = auditSelected.size;
-  const openCount = auditFindings.filter((f) => !f.done).length;
+  const openCount = auditFindings.filter((f) => !f.done && !isFindingInRoadmap(f)).length;
   const btn = document.getElementById("aud-import-btn");
   const sum = document.getElementById("aud-sel-summary");
   const master = document.getElementById("aud-sel-all-cb");
   const masterLbl = document.getElementById("aud-sel-all-lbl");
   if (master) {
-    const vis = visibleAuditFindings();
-    const selVis = vis.filter((f) => auditSelected.has(f.num)).length;
-    master.checked = vis.length > 0 && selVis === vis.length;
-    master.indeterminate = selVis > 0 && selVis < vis.length;
-    if (masterLbl) masterLbl.textContent = `Select all visible (${selVis}/${vis.length})`;
+    const selectableVis = visibleAuditFindings().filter((f) => !isFindingInRoadmap(f));
+    const selVis = selectableVis.filter((f) => auditSelected.has(f.num)).length;
+    master.disabled = selectableVis.length === 0;
+    master.checked = selectableVis.length > 0 && selVis === selectableVis.length;
+    master.indeterminate = selVis > 0 && selVis < selectableVis.length;
+    if (masterLbl) masterLbl.textContent = `Select all visible (${selVis}/${selectableVis.length})`;
   }
   if (btn) { btn.textContent = `Approve & Add to Roadmap (${n})`; btn.disabled = n === 0; }
   if (sum) {
@@ -3628,18 +3639,20 @@ function renderAuditFindings() {
     return;
   }
   wrap.innerHTML = rows.map((f) => {
-    const checked = auditSelected.has(f.num);
+    const inRoadmap = isFindingInRoadmap(f);
+    if (inRoadmap) auditSelected.delete(f.num);
+    const checked = !inRoadmap && auditSelected.has(f.num);
     const isOpen = auditExpanded.has(f.num);
-    const inRoadmap = auditImported.has(f.num) || ITEMS.some((it) => it.title && it.title.includes(f.title));
     const doneCls = f.done ? "is-done" : "";
+    const impCls = inRoadmap ? "is-imported" : "";
     const selCls = checked ? "selected" : "";
     const openCls = isOpen ? "open" : "";
     const shortLoc = shortAuditLocation(f.location);
     const tldr = plainAuditTldr(f);
     return `
-      <div class="audit-card sev-border-${esc(f.sev)} ${selCls} ${doneCls} ${openCls}" data-acard="${f.num}">
+      <div class="audit-card sev-border-${esc(f.sev)} ${selCls} ${doneCls} ${impCls} ${openCls}" data-acard="${f.num}">
         <div class="audit-row-summary" data-atoggle="${f.num}">
-          <input type="checkbox" data-afid="${f.num}" aria-label="Approve finding #${f.num}: ${esc(f.title)}" ${checked ? "checked" : ""} />
+          <input type="checkbox" data-afid="${f.num}" aria-label="Approve finding #${f.num}: ${esc(f.title)}" ${checked ? "checked" : ""} ${inRoadmap ? 'disabled title="Already added to Roadmap"' : ""} />
           <span class="sev-badge sev-${esc(f.sev)}">${esc(f.sev)}</span>
           <span class="audit-cat-pill cat-${esc(String(f.category || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "other")}">${esc(f.category)}</span>
           <div class="audit-row-txt">
@@ -3657,7 +3670,9 @@ function renderAuditFindings() {
           </div>
           <div class="audit-drawer-foot">
             <span style="font-size:11px;color:var(--ink-muted);">Finding #${f.num} · ${esc(f.sev)} ${esc(f.category)}</span>
-            <button type="button" class="btn" data-aimport-one="${f.num}">+ Add This to Roadmap</button>
+            ${inRoadmap
+              ? `<button type="button" class="btn" disabled title="Already added to Roadmap">✓ Already in Roadmap</button>`
+              : `<button type="button" class="btn" data-aimport-one="${f.num}">+ Add This to Roadmap</button>`}
           </div>
         </div>
       </div>
@@ -3975,17 +3990,17 @@ document.getElementById("aud-expand-all").onclick = () => {
   renderAuditFindings();
 };
 document.getElementById("aud-sel-open").onclick = () => {
-  auditSelected = new Set(visibleAuditFindings().map((f) => f.num));
+  auditSelected = new Set(visibleAuditFindings().filter((f) => !isFindingInRoadmap(f)).map((f) => f.num));
   renderAuditFindings();
 };
 document.getElementById("aud-sel-all-cb").onchange = (e) => {
-  const vis = visibleAuditFindings();
+  const vis = visibleAuditFindings().filter((f) => !isFindingInRoadmap(f));
   if (e.target.checked) vis.forEach((f) => auditSelected.add(f.num));
   else vis.forEach((f) => auditSelected.delete(f.num));
   renderAuditFindings();
 };
 document.getElementById("aud-sel-p01").onclick = () => {
-  auditSelected = new Set(auditFindings.filter((f) => !f.done && (f.sev === "P0" || f.sev === "P1")).map((f) => f.num));
+  auditSelected = new Set(auditFindings.filter((f) => !f.done && !isFindingInRoadmap(f) && (f.sev === "P0" || f.sev === "P1")).map((f) => f.num));
   renderAuditFindings();
 };
 document.getElementById("aud-sel-none").onclick = () => { auditSelected.clear(); renderAuditFindings(); };
