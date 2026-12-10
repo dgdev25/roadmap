@@ -399,13 +399,15 @@ def import_audit_findings_to_roadmap(
     max_num = prefix_max.get(prefix, 0)
     pad = 2 if max_num < 100 else 3
     new_ids: list[str] = []
+    m_date = re.search(r"audit-(\d{4}-\d{2}-\d{2}(?:-\d+)?)\.md$", str(latest.get("file", "")), re.IGNORECASE)
+    audit_date_tag = f" [Audit {m_date.group(1)}]" if m_date else f" [Audit {datetime.date.today().isoformat()}]"
     block_lines: list[str] = [f"\n### [Epic] Codebase Audit Remediation ({latest['file']})"]
     for f in selected:
         max_num += 1
         nid = f"{prefix}-{max_num:0{pad}d}"
         new_ids.append(nid)
         loc = f" (`{f['location']}`)" if f.get("location") else ""
-        block_lines.append(f"- [ ] `{nid}` [{f['sev']} {f['category']}] {f['title']}{loc}")
+        block_lines.append(f"- [ ] `{nid}` [{f['sev']} {f['category']}]{audit_date_tag} {f['title']}{loc}")
         if f.get("what"):
             block_lines.append(f"  - {f['what']}")
         if f.get("why"):

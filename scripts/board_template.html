@@ -457,6 +457,7 @@
   .badge-orange { background: var(--orange-bg); color: var(--orange); }
   .badge-red    { background: var(--red-bg); color: var(--red); }
   .badge-gray   { background: var(--gray-bg); color: var(--gray); }
+  .badge-audit  { background: var(--gray-bg); color: var(--ink-muted); border: 1px solid var(--ink-border); font-family: var(--mono); font-size: 10.5px; }
   @keyframes approvalFlash {
     0%, 100% {
       background: rgba(245, 158, 11, 0.28);
@@ -1677,10 +1678,20 @@ function activeRunFor(id) {
 
 function tagBadgeClass(tag) {
   const t = String(tag || "").toLowerCase();
+  if (/^audit\b/.test(t)) return "badge-audit";
   if (/\bbug(s|fix)?\b/.test(t)) return "badge-red";
   if (/\bfeature(s)?\b/.test(t)) return "badge-orange";
   if (/\bsecurity\b/.test(t)) return "badge-blue";
   return "badge-brand";
+}
+
+function auditOriginBadge(it) {
+  const tags = Array.isArray(it && it.tags) ? it.tags : [];
+  if (tags.some((t) => /^audit\b/i.test(String(t || "").trim()))) return "";
+  const sec = String((it && it.section) || "");
+  const m = sec.match(/([^\s(]*audit-(\d{4}-\d{2}-\d{2}(?:-\d+)?)\.md)/i);
+  if (!m) return "";
+  return `<span class="badge badge-audit" title="From ${esc(m[1])}">Audit ${esc(m[2])}</span>`;
 }
 
 function makeCard(it) {
@@ -1724,7 +1735,7 @@ function makeCard(it) {
             : it.waiting_on.length
               ? `<span class="badge badge-amber">After ${esc(it.waiting_on.join(", "))}</span>`
               : `<span class="badge badge-green">Ready</span>`;
-  const tagBadges = (it.tags || []).map((t) => `<span class="badge ${tagBadgeClass(t)}">${esc(t)}</span>`).join("");
+  const tagBadges = (it.tags || []).map((t) => `<span class="badge ${tagBadgeClass(t)}">${esc(t)}</span>`).join("") + auditOriginBadge(it);
 
   const cMap = (ROADMAP_META && ROADMAP_META.commit_summary && ROADMAP_META.commit_summary.by_id) || {};
   const cInfo = cMap[String(it.id || "").toUpperCase()] || null;

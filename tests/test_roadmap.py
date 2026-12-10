@@ -1115,7 +1115,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         # Re-importing the same finding must be skipped so duplicates are never added
         self.assertEqual(roadmap.import_audit_findings_to_roadmap(rm, [1]), [])
         rm_txt = rm.read_text(encoding="utf-8")
-        self.assertIn("`RM-03` [P0 Security] Empty webhook secret bypass", rm_txt)
+        self.assertIn("`RM-03` [P0 Security] [Audit 2026-12-07] Empty webhook secret bypass", rm_txt)
 
         # Verify run_audit_task streams to AUDIT.log cleanly
         def fake_cmd(cli: str, prompt: str, model: str | None = None):
