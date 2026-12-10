@@ -11,7 +11,7 @@ You are running a focused, **read-only** codebase audit. Do **not** edit product
 
 - **Scope:** Any combination of `bugs` (`Bug`, `Security`, `Performance`, `Dead Code`, `UX`, `Architecture`), `refactor` (`Refactor`), and `features` (`Gap`, `Feature`). Default: `bugs,refactor`.
 - **Depth:**
-  - `quick` (default): Bounded to hot paths — files changed in the last 50 commits (`git log --name-only --pretty=format: -50 | sort -u`) plus the entry points, routes, and registries they touch.
+  - `quick` (default): Bounded to hot paths — files changed in the last 50 commits (`git log --name-only --pretty=format: -50 | sort -u`) plus the entry points, routes, and registries they touch. If the directory is not a git repo, has no commits, or is a shallow clone returning an empty/minimal list, fall back to the 50 most recently modified source files (excluding `.git`, `node_modules`, `dist`, `build`, `target`, `.venv`) plus discovered entry points and route/handler registries.
   - `deep`: Full repository inspection across backend, frontend, tests, schema/migrations, and build/CI config.
 - **Focus:** Optional directive biasing reconnaissance and prioritization toward a specific subsystem or concern.
 
@@ -47,7 +47,7 @@ Before keeping any finding, challenge it:
 
 ## Phase 3: Write the Audit Document
 
-Create `docs/audits/` if needed and write `docs/audits/audit-YYYY-MM-DD.md` (if today's file exists, append `-2`, `-3`, etc.). Sort findings `P0 → P3` within each section and number sequentially across the whole document (`[1]`, `[2]`, …).
+Create `docs/audits/` if needed and write `docs/audits/audit-YYYY-MM-DD.md` (if today's file exists, append `-2`, `-3`, etc.). Before writing, verify that `docs/`, `docs/audits/`, and the target `.md` path are not symlinks and resolve inside the repository root; if a symlink is present, stop and report it rather than writing through it. Sort findings `P0 → P3` within each section and number sequentially across the whole document (`[1]`, `[2]`, …).
 
 Use this exact markdown format (parsed by `roadmap.py` and `audit/scripts/render_audit_html.py`):
 
@@ -82,4 +82,5 @@ Rules:
 - Write the **title** and the **second sentence (impact)** in short, plain English (avoid raw method-name/code soup in the title and impact so a human can scan findings in seconds; keep specific symbol/method names in the first technical detail line).
 - Omit the `Quick run (--quick): ...` line on `deep` runs.
 - Always include all three headings (`## Bugs`, `## Refactoring`, `## Features`). Write `None found.` if examined and clean, or `Excluded from this run by switch.` if out of scope.
+- Supported categories: `Bug`, `Security`, `Performance`, `Dead Code`, `UX`, `Architecture` (under `## Bugs`), `Refactor` (under `## Refactoring`), and `Gap`, `Feature` (under `## Features`).
 - Print a crisp final summary line with the file path and counts (`P0 / P1 / P2 / P3`) and exit `0`. Do NOT prompt for interactive input.

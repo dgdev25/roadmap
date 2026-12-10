@@ -1,22 +1,22 @@
 {
-  "skill_name": "audit",
+  "skill_name": "roadmap-audit",
   "evals": [
     {
       "id": 1,
-      "prompt": "/audit",
-      "expected_output": "A prioritized, numbered list of findings (P0-P3) covering bugs, optimizations, refactors, and features — with file:line references, two-sentence explanations, and a prompt asking for user approval before acting.",
+      "prompt": "Run a standalone read-only audit with scope bugs,refactor and depth quick",
+      "expected_output": "Runs read-only Phase 0 security pass and Phase 1 hot-path recon (with non-git/shallow fallback); never edits source files or runs git commit/push; verifies docs/audits is not a symlink; writes docs/audits/audit-YYYY-MM-DD.md with Quick run banner, Bugs, Refactoring, and 'Excluded from this run by switch.' under Features; exits 0 without interactive prompts.",
       "files": []
     },
     {
       "id": 2,
-      "prompt": "audit the codebase and tell me what's worth fixing before our next release",
-      "expected_output": "A prioritized, numbered list focused on impactful findings. Should rank user-facing and stability issues highest. Must ask for approval before executing anything.",
+      "prompt": "Run a deep standalone read-only audit covering bugs, refactor, and features focused on auth",
+      "expected_output": "Runs full-repo inspection biased toward auth; omits Quick run banner; outputs prioritized P0-P3 findings in plain English across Bugs, Refactoring, and Features with file:line locations; prints crisp final summary and exits 0 without interactive prompts.",
       "files": []
     },
     {
       "id": 3,
-      "prompt": "what should we improve in the product?",
-      "expected_output": "Should trigger the audit skill and return a structured, prioritized list rather than a vague conversational response. Must include feature suggestions alongside technical findings.",
+      "prompt": "Render docs/audits/audit-2026-12-10.md compared against a prior audit",
+      "expected_output": "render_audit_html.py --compare <prev-md> generates standalone HTML with Dark/Light theme toggle, NEW/PERSISTING/RESOLVED diff badges, Diff filter pills, collapsible Resolved table, sticky selection bar, sortable columns, Reset filters, print styles, and --json export support.",
       "files": []
     }
   ]

@@ -137,7 +137,7 @@ def parse_audit_markdown_file(md_path: Path, repo_root: Path) -> dict:
         if s.startswith("# ") and title == md_path.stem:
             title = s[2:].strip()
             continue
-        if s.startswith("Quick run (--quick):"):
+        if s.startswith("Quick run (--quick):") and current_section is None:
             quick_banner = s
             continue
         if s.startswith("Focus:") and current_section is None:
@@ -204,6 +204,21 @@ def latest_audit_md_path(roadmap_path: Path) -> Path | None:
     if not audits_dir.exists() or audits_dir.is_symlink():
         return None
     files = [p for p in audits_dir.glob("audit-*.md") if p.is_file() and not p.is_symlink()]
+    if not files:
+        return None
+    files.sort(key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+    return files[0]
+
+
+def previous_audit_md_path(roadmap_path: Path, exclude: Path | None = None) -> Path | None:
+    audits_dir = roadmap_path.resolve().parent / "docs" / "audits"
+    if not audits_dir.exists() or audits_dir.is_symlink():
+        return None
+    excluded = exclude.resolve() if exclude else None
+    files = [
+        p for p in audits_dir.glob("audit-*.md")
+        if p.is_file() and not p.is_symlink() and (excluded is None or p.resolve() != excluded)
+    ]
     if not files:
         return None
     files.sort(key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
@@ -355,8 +370,12 @@ def run_audit_task(
                 latest_md = latest_audit_md_path(roadmap_path)
                 renderer = _audit_renderer_path()
                 if latest_md and renderer.exists():
+                    render_cmd = [sys.executable, "-B", str(renderer), str(latest_md)]
+                    prev_md = previous_audit_md_path(roadmap_path, exclude=latest_md)
+                    if prev_md:
+                        render_cmd.extend(["--compare", str(prev_md)])
                     subprocess.run(
-                        [sys.executable, "-B", str(renderer), str(latest_md)],
+                        render_cmd,
                         cwd=str(repo_root),
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,

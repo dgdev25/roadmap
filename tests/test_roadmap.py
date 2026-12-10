@@ -1125,6 +1125,41 @@ class PlanApprovalGateTests(unittest.TestCase):
         log_txt = roadmap.audit_log_path_for(rm).read_text(encoding="utf-8")
         self.assertIn("Phase 0: Security", log_txt)
 
+        # Verify upgraded render_audit_html.py ran with theme toggle, sorting, reset filters
+        html_out = aud_md.with_suffix(".html")
+        self.assertTrue(html_out.exists())
+        html_txt = html_out.read_text(encoding="utf-8")
+        for needle in ("data-theme-toggle", "sort-btn", "resetFiltersBtn", "@media print"):
+            self.assertIn(needle, html_txt)
+
+        # Verify a second audit auto-wires --compare against the previous audit
+        aud_md2 = aud_dir / "audit-2026-12-08.md"
+        aud_md2.write_text(
+            "# Codebase Audit — 2026-12-08\n\n"
+            "Focus: auth\n\n"
+            "## Bugs\n\n"
+            "- [ ] **[1] [P1] Bug** — Fresh session bug\n"
+            "      Quick run (--quick): should not overwrite header banner inside finding.\n"
+            "      Breaks token refresh.\n"
+            "      📍 src/Session.php:10\n\n"
+            "## Refactoring\n\n"
+            "None found.\n\n"
+            "## Features\n\n"
+            "Excluded from this run by switch.\n",
+            encoding="utf-8",
+        )
+        os.utime(aud_md, (1700000000, 1700000000))
+        os.utime(aud_md2, (1700000100, 1700000100))
+        parsed2 = roadmap.parse_latest_audit(rm)
+        self.assertEqual(parsed2["quick_banner"], "")
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            rc2 = roadmap.run_audit_task(rm, cli="claude", model="", scope=["bugs"], depth="deep", focus="auth")
+        self.assertEqual(rc2, 0)
+        html2_txt = aud_md2.with_suffix(".html").read_text(encoding="utf-8")
+        self.assertIn("data-diff-filter", html2_txt)
+        self.assertIn("resolved-since", html2_txt)
+        self.assertIn("Empty webhook secret bypass", html2_txt)
+
         # Verify active_audit_info handles live PID cleanly without NameError
         ap = roadmap.audit_active_path_for(rm)
         ap.parent.mkdir(parents=True, exist_ok=True)
