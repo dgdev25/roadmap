@@ -1177,13 +1177,55 @@ class PlanApprovalGateTests(unittest.TestCase):
             "audit-backdrop",
             "/api/audit/stream",
             "/api/audit/import",
+            "/api/audit/delete",
             "/api/audit/html?download=1",
             "aud-cards",
             "aud-fsearch",
             "aud-export-link",
             "aud-sel-open",
+            "aud-report-sel",
+            "aud-delete-btn",
+            "aud-delete-all-btn",
         ):
             self.assertIn(needle, tpl)
+
+        # Verify listing & deleting individual and all audit reports (plus paired .html/.json and AUDIT.log)
+        extra_md = aud_dir / "api-audit-notes.md"
+        extra_md.write_text("# Notes\n", encoding="utf-8")
+        reports = roadmap.list_audit_reports(rm)
+        self.assertEqual(len(reports), 3)
+
+        # Path traversal outside docs/audits/ must be rejected
+        ok_bad, _, del_bad = roadmap.delete_audit_report(rm, "../ROADMAP.md")
+        self.assertFalse(ok_bad)
+        self.assertEqual(del_bad, [])
+        self.assertTrue(rm.exists())
+
+        # Deleting while an audit is active must be rejected
+        ap.write_text(json.dumps({"pid": os.getpid(), "cli": "agy"}), encoding="utf-8")
+        ok_busy, _, _ = roadmap.delete_audit_report(rm, "docs/audits/audit-2026-12-08.md")
+        self.assertFalse(ok_busy)
+        self.assertTrue(aud_md2.exists())
+        ap.unlink(missing_ok=True)
+
+        # Deleting one report removes both its .md and paired .html, keeping other reports
+        ok_one, _, del_one = roadmap.delete_audit_report(rm, "docs/audits/audit-2026-12-08.md")
+        self.assertTrue(ok_one)
+        self.assertIn("docs/audits/audit-2026-12-08.md", del_one)
+        self.assertIn("docs/audits/audit-2026-12-08.html", del_one)
+        self.assertFalse(aud_md2.exists())
+        self.assertFalse(aud_md2.with_suffix(".html").exists())
+        self.assertTrue(aud_md.exists())
+
+        # Deleting all reports removes remaining .md/.html files in docs/audits/ and AUDIT.log
+        ok_all, _, del_all = roadmap.delete_all_audit_reports(rm)
+        self.assertTrue(ok_all)
+        self.assertFalse(aud_md.exists())
+        self.assertFalse(aud_md.with_suffix(".html").exists())
+        self.assertFalse(extra_md.exists())
+        self.assertFalse(roadmap.audit_log_path_for(rm).exists())
+        self.assertEqual(roadmap.list_audit_reports(rm), [])
+        self.assertFalse(roadmap.parse_latest_audit(rm)["exists"])
 
     def test_ticket_category_pill_colors(self) -> None:
         tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")

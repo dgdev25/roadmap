@@ -26,9 +26,12 @@ from .audit import (
     active_audit_info,
     audit_log_path_for,
     cancel_active_audit,
+    delete_all_audit_reports,
+    delete_audit_report,
     import_audit_findings_to_roadmap,
     latest_audit_md_path,
     parse_latest_audit,
+    resolve_audit_md_path,
     spawn_audit_task,
 )
 from .cli_models import (
@@ -384,13 +387,16 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 force = qs.get("refresh", ["0"])[0] in ("1", "true", "yes")
                 self._send_json(200, discover_all_models(detect_installed_clis(), force_refresh=force))
             elif path == "/api/audit/latest":
-                latest = parse_latest_audit(roadmap_path)
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                rel_file = (qs.get("file") or [""])[0].strip() or None
+                latest = parse_latest_audit(roadmap_path, rel_file=rel_file)
                 latest["active"] = active_audit_info(roadmap_path)
                 self._send_json(200, latest)
             elif path == "/api/audit/html":
                 qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 download = qs.get("download", ["0"])[0] in ("1", "true", "yes")
-                latest_md = latest_audit_md_path(roadmap_path)
+                rel_file = (qs.get("file") or [""])[0].strip() or None
+                latest_md = resolve_audit_md_path(roadmap_path, rel_file)
                 audits_dir = repo_root / "docs" / "audits"
                 if latest_md:
                     hp = latest_md.with_suffix(".html")
@@ -797,13 +803,30 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             elif path == "/api/audit/cancel":
                 ok, msg = cancel_active_audit(roadmap_path)
                 self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+            elif path == "/api/audit/delete":
+                incoming, ok = self._read_json_body(4096)
+                if not ok or not isinstance(incoming, dict):
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                    return
+                if incoming.get("all"):
+                    del_ok, msg, deleted = delete_all_audit_reports(roadmap_path)
+                else:
+                    rel_file = str(incoming.get("file", "")).strip()
+                    del_ok, msg, deleted = delete_audit_report(roadmap_path, rel_file)
+                latest = parse_latest_audit(roadmap_path)
+                latest["active"] = active_audit_info(roadmap_path)
+                self._send_json(
+                    200 if del_ok else 400,
+                    {"ok": del_ok, "message": msg, "error": "" if del_ok else msg, "deleted": deleted, "count": len(deleted), "latest": latest},
+                )
             elif path == "/api/audit/import":
                 incoming, ok = self._read_json_body(16384)
                 if not ok or not incoming or not isinstance(incoming.get("nums"), list):
                     self._send_json(400, {"ok": False, "error": "Invalid nums list"})
                     return
                 nums = [int(n) for n in incoming["nums"] if str(n).isdigit()]
-                added = import_audit_findings_to_roadmap(roadmap_path, nums)
+                rel_file = str(incoming.get("file", "")).strip() or None
+                added = import_audit_findings_to_roadmap(roadmap_path, nums, rel_file=rel_file)
                 if not added:
                     self._send_json(400, {"ok": False, "error": "No matching audit findings to import."})
                     return

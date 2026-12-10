@@ -27,6 +27,7 @@ from .runner import (
 )
 from .storage import (
     _ensure_safe_target,
+    _is_safe_contained_path,
     load_config,
     runs_dir_for,
     write_text_atomic,
@@ -199,8 +200,58 @@ def parse_audit_markdown_file(md_path: Path, repo_root: Path) -> dict:
     }
 
 
+def _audits_dir_for(roadmap_path: Path) -> Path:
+    return roadmap_path.resolve().parent / "docs" / "audits"
+
+
+def list_audit_reports(roadmap_path: Path) -> list[dict]:
+    repo_root = roadmap_path.resolve().parent
+    audits_dir = _audits_dir_for(roadmap_path)
+    if not audits_dir.exists() or audits_dir.is_symlink():
+        return []
+    files = [
+        p for p in audits_dir.glob("*.md")
+        if p.is_file() and not p.is_symlink() and _is_safe_contained_path(p, audits_dir)
+    ]
+    files.sort(key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+    out: list[dict] = []
+    for p in files:
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        hp = p.with_suffix(".html")
+        out.append({
+            "file": str(p.relative_to(repo_root)),
+            "name": p.name,
+            "html_exists": hp.exists() and not hp.is_symlink(),
+            "size": st.st_size,
+            "mtime": int(st.st_mtime),
+            "is_audit_report": p.name.startswith("audit-"),
+        })
+    return out
+
+
+def resolve_audit_md_path(roadmap_path: Path, rel_file: str | None = None) -> Path | None:
+    if not rel_file:
+        return latest_audit_md_path(roadmap_path)
+    repo_root = roadmap_path.resolve().parent
+    audits_dir = _audits_dir_for(roadmap_path)
+    if not audits_dir.exists() or audits_dir.is_symlink():
+        return None
+    cand = (repo_root / rel_file.strip()).resolve()
+    if (
+        cand.suffix.lower() == ".md"
+        and cand.is_file()
+        and not cand.is_symlink()
+        and _is_safe_contained_path(cand, audits_dir)
+    ):
+        return cand
+    return None
+
+
 def latest_audit_md_path(roadmap_path: Path) -> Path | None:
-    audits_dir = roadmap_path.resolve().parent / "docs" / "audits"
+    audits_dir = _audits_dir_for(roadmap_path)
     if not audits_dir.exists() or audits_dir.is_symlink():
         return None
     files = [p for p in audits_dir.glob("audit-*.md") if p.is_file() and not p.is_symlink()]
@@ -211,7 +262,7 @@ def latest_audit_md_path(roadmap_path: Path) -> Path | None:
 
 
 def previous_audit_md_path(roadmap_path: Path, exclude: Path | None = None) -> Path | None:
-    audits_dir = roadmap_path.resolve().parent / "docs" / "audits"
+    audits_dir = _audits_dir_for(roadmap_path)
     if not audits_dir.exists() or audits_dir.is_symlink():
         return None
     excluded = exclude.resolve() if exclude else None
@@ -225,10 +276,11 @@ def previous_audit_md_path(roadmap_path: Path, exclude: Path | None = None) -> P
     return files[0]
 
 
-def parse_latest_audit(roadmap_path: Path) -> dict:
+def parse_latest_audit(roadmap_path: Path, rel_file: str | None = None) -> dict:
     repo_root = roadmap_path.resolve().parent
-    latest = latest_audit_md_path(roadmap_path)
-    if not latest:
+    reports = list_audit_reports(roadmap_path)
+    target = resolve_audit_md_path(roadmap_path, rel_file)
+    if not target:
         return {
             "exists": False,
             "file": "",
@@ -238,12 +290,89 @@ def parse_latest_audit(roadmap_path: Path) -> dict:
             "quick_banner": "",
             "counts": {"P0": 0, "P1": 0, "P2": 0, "P3": 0, "total": 0},
             "findings": [],
+            "reports": reports,
         }
-    return parse_audit_markdown_file(latest, repo_root)
+    parsed = parse_audit_markdown_file(target, repo_root)
+    parsed["reports"] = reports
+    return parsed
 
 
-def import_audit_findings_to_roadmap(roadmap_path: Path, finding_nums: list[int]) -> list[str]:
-    latest = parse_latest_audit(roadmap_path)
+def delete_audit_report(roadmap_path: Path, rel_file: str) -> tuple[bool, str, list[str]]:
+    if active_audit_info(roadmap_path):
+        return False, "Cannot delete audit reports while an audit is running.", []
+    repo_root = roadmap_path.resolve().parent
+    audits_dir = _audits_dir_for(roadmap_path)
+    if not audits_dir.exists() or audits_dir.is_symlink():
+        return False, "No docs/audits directory found.", []
+    raw = (rel_file or "").strip()
+    if not raw:
+        return False, "Missing audit report path.", []
+    target = (repo_root / raw).resolve()
+    if target.suffix.lower() not in (".md", ".html") or not _is_safe_contained_path(target, audits_dir):
+        return False, "Invalid audit report path.", []
+    stem = target.stem
+    candidates = [audits_dir / f"{stem}{ext}" for ext in (".md", ".html", ".json")]
+    deleted: list[str] = []
+    for cand in candidates:
+        if cand.exists() and cand.is_file() and not cand.is_symlink() and _is_safe_contained_path(cand, audits_dir):
+            try:
+                cand.unlink()
+                deleted.append(str(cand.relative_to(repo_root)))
+            except OSError:
+                pass
+    if not deleted:
+        return False, "Audit report not found.", []
+    # Clear AUDIT.log when no audit reports remain so the console starts clean
+    if not latest_audit_md_path(roadmap_path):
+        rdir = runs_dir_for(roadmap_path)
+        lp = audit_log_path_for(roadmap_path)
+        if lp.exists() and lp.is_file() and not lp.is_symlink() and _is_safe_contained_path(lp, rdir):
+            try:
+                lp.unlink()
+                deleted.append(str(lp.relative_to(repo_root)))
+            except OSError:
+                pass
+    return True, f"Deleted {len(deleted)} audit file(s).", deleted
+
+
+def delete_all_audit_reports(roadmap_path: Path) -> tuple[bool, str, list[str]]:
+    if active_audit_info(roadmap_path):
+        return False, "Cannot delete audit reports while an audit is running.", []
+    repo_root = roadmap_path.resolve().parent
+    audits_dir = _audits_dir_for(roadmap_path)
+    deleted: list[str] = []
+    if audits_dir.exists() and not audits_dir.is_symlink():
+        for cand in sorted(audits_dir.iterdir()):
+            if (
+                cand.is_file()
+                and not cand.is_symlink()
+                and cand.suffix.lower() in (".md", ".html", ".json")
+                and _is_safe_contained_path(cand, audits_dir)
+            ):
+                try:
+                    cand.unlink()
+                    deleted.append(str(cand.relative_to(repo_root)))
+                except OSError:
+                    pass
+    rdir = runs_dir_for(roadmap_path)
+    lp = audit_log_path_for(roadmap_path)
+    if lp.exists() and lp.is_file() and not lp.is_symlink() and _is_safe_contained_path(lp, rdir):
+        try:
+            lp.unlink()
+            deleted.append(str(lp.relative_to(repo_root)))
+        except OSError:
+            pass
+    if not deleted:
+        return False, "No audit reports found to delete.", []
+    return True, f"Deleted {len(deleted)} audit file(s).", deleted
+
+
+def import_audit_findings_to_roadmap(
+    roadmap_path: Path,
+    finding_nums: list[int],
+    rel_file: str | None = None,
+) -> list[str]:
+    latest = parse_latest_audit(roadmap_path, rel_file=rel_file)
     if not latest.get("exists"):
         return []
     wanted = {int(n) for n in finding_nums}

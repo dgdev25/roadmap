@@ -767,7 +767,7 @@
   .audit-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .audit-search { flex: 1; min-width: 190px; max-width: 300px; }
   .audit-cards-wrap { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; max-height: 48vh; min-height: 220px; padding-right: 2px; }
-  .audit-card { background: var(--ink-bg); border: 1px solid var(--ink-border); border-left: 3px solid var(--ink-border); border-radius: var(--radius); overflow: hidden; transition: border-color .15s, background .15s; }
+  .audit-card { flex-shrink: 0; background: var(--ink-bg); border: 1px solid var(--ink-border); border-left: 3px solid var(--ink-border); border-radius: var(--radius); overflow: hidden; transition: border-color .15s, background .15s; }
   .audit-card:hover { border-color: var(--brand); }
   .audit-card.sev-border-P0 { border-left-color: #F87171; }
   .audit-card.sev-border-P1 { border-left-color: #FBBF24; }
@@ -1151,7 +1151,12 @@
           <button type="button" class="modal-tab active" data-audtab="console" id="aud-tab-console">Live SSE Console</button>
           <button type="button" class="modal-tab" data-audtab="findings" id="aud-tab-findings">Audit Results (0)</button>
         </div>
-        <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);" id="aud-file-meta">No audit report yet</span>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <select class="stage-sel" id="aud-report-sel" style="display:none;width:auto;max-width:290px;font-family:var(--mono);font-size:11.5px;padding:4px 8px;" aria-label="Select audit report"></select>
+          <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);" id="aud-file-meta">No audit report yet</span>
+          <button type="button" class="btn btn-block" id="aud-delete-btn" style="display:none;padding:4px 9px;font-size:11.5px;" title="Delete selected audit report and its related .md/.html files">Delete Report</button>
+          <button type="button" class="btn btn-block" id="aud-delete-all-btn" style="display:none;padding:4px 9px;font-size:11.5px;" title="Delete all previous audit reports and related .md/.html files in docs/audits/">Delete All</button>
+        </div>
       </div>
 
       <div id="aud-pane-console">
@@ -3660,7 +3665,7 @@ function renderAuditFindings() {
         const res = await fetch("/api/audit/import", {
           method: "POST",
           headers: apiHeaders(),
-          body: JSON.stringify({ nums: [n] }),
+          body: JSON.stringify({ nums: [n], file: (auditMeta && auditMeta.file) || "" }),
         });
         const d = await res.json().catch(() => ({}));
         if (res.ok && d.ok) {
@@ -3686,36 +3691,83 @@ function renderAuditFindings() {
   updateAuditSelectionUI();
 }
 
-async function loadLatestAudit(autoSwitch = false) {
-  if (location.protocol !== "http:" && location.protocol !== "https:") return;
-  try {
-    const res = await fetch("/api/audit/latest", { cache: "no-store" });
-    if (!res.ok) return;
-    const d = await res.json();
-    auditMeta = d;
-    auditFindings = Array.isArray(d.findings) ? d.findings : [];
-    const cnt = d.counts || { P0: 0, P1: 0, P2: 0, P3: 0, total: 0 };
-    const openCount = auditFindings.filter((f) => !f.done).length;
-    document.getElementById("aud-tab-findings").textContent = `Audit Results (${openCount}/${cnt.total})`;
-    document.getElementById("aud-file-meta").textContent = d.exists ? d.file : "No audit report yet";
-    const htmlLink = document.getElementById("aud-html-link");
-    const exportLink = document.getElementById("aud-export-link");
-    if (htmlLink) htmlLink.style.display = d.exists ? "inline-flex" : "none";
-    if (exportLink) {
-      exportLink.style.display = d.exists ? "inline-flex" : "none";
-      if (d.file) {
-        const dlName = d.file.split("/").pop().replace(/\.md$/i, ".html");
-        exportLink.setAttribute("download", dlName);
+function applyAuditPayload(d, autoSwitch = false) {
+  auditMeta = d || {};
+  auditFindings = Array.isArray(auditMeta.findings) ? auditMeta.findings : [];
+  const reports = Array.isArray(auditMeta.reports) ? auditMeta.reports : [];
+  const cnt = auditMeta.counts || { P0: 0, P1: 0, P2: 0, P3: 0, total: 0 };
+  const openCount = auditFindings.filter((f) => !f.done).length;
+  document.getElementById("aud-tab-findings").textContent = `Audit Results (${openCount}/${cnt.total})`;
+  const sel = document.getElementById("aud-report-sel");
+  const fileMeta = document.getElementById("aud-file-meta");
+  const delBtn = document.getElementById("aud-delete-btn");
+  const delAllBtn = document.getElementById("aud-delete-all-btn");
+  const isRunning = Boolean(auditMeta.active);
+  if (sel) {
+    if (reports.length > 0) {
+      sel.innerHTML = reports.map((r) => `<option value="${esc(r.file)}">${esc(r.name)}</option>`).join("");
+      if (auditMeta.file && reports.some((r) => r.file === auditMeta.file)) {
+        sel.value = auditMeta.file;
+      } else {
+        sel.selectedIndex = 0;
+      }
+      sel.style.display = "inline-block";
+      if (fileMeta) fileMeta.style.display = "none";
+    } else {
+      sel.innerHTML = "";
+      sel.style.display = "none";
+      if (fileMeta) {
+        fileMeta.textContent = "No audit report yet";
+        fileMeta.style.display = "inline";
       }
     }
-    const doneBtn = document.getElementById("aud-toggle-done");
-    if (openCount === 0 && cnt.total > 0) auditShowDone = true;
-    if (doneBtn) doneBtn.classList.toggle("active", auditShowDone);
-    renderAuditKpis();
-    renderAuditFindings();
-    if (autoSwitch && d.exists && !d.active) {
-      switchAuditTab("findings");
+  } else if (fileMeta) {
+    fileMeta.textContent = auditMeta.exists ? auditMeta.file : "No audit report yet";
+  }
+  if (delBtn) {
+    const canDelOne = reports.length > 0;
+    delBtn.style.display = canDelOne ? "inline-flex" : "none";
+    delBtn.disabled = isRunning || !canDelOne;
+  }
+  if (delAllBtn) {
+    const canDelAll = reports.length > 1;
+    delAllBtn.style.display = canDelAll ? "inline-flex" : "none";
+    delAllBtn.disabled = isRunning || !canDelAll;
+    if (canDelAll) delAllBtn.textContent = `Delete All (${reports.length})`;
+  }
+  const fileQs = auditMeta.file ? `file=${encodeURIComponent(auditMeta.file)}` : "";
+  const htmlLink = document.getElementById("aud-html-link");
+  const exportLink = document.getElementById("aud-export-link");
+  if (htmlLink) {
+    htmlLink.style.display = auditMeta.exists ? "inline-flex" : "none";
+    htmlLink.setAttribute("href", fileQs ? `/api/audit/html?${fileQs}` : "/api/audit/html");
+  }
+  if (exportLink) {
+    exportLink.style.display = auditMeta.exists ? "inline-flex" : "none";
+    exportLink.setAttribute("href", fileQs ? `/api/audit/html?download=1&${fileQs}` : "/api/audit/html?download=1");
+    if (auditMeta.file) {
+      const dlName = auditMeta.file.split("/").pop().replace(/\.md$/i, ".html");
+      exportLink.setAttribute("download", dlName);
     }
+  }
+  const doneBtn = document.getElementById("aud-toggle-done");
+  if (openCount === 0 && cnt.total > 0) auditShowDone = true;
+  if (doneBtn) doneBtn.classList.toggle("active", auditShowDone);
+  renderAuditKpis();
+  renderAuditFindings();
+  if (autoSwitch && auditMeta.exists && !auditMeta.active) {
+    switchAuditTab("findings");
+  }
+}
+
+async function loadLatestAudit(autoSwitch = false, relFile = "") {
+  if (location.protocol !== "http:" && location.protocol !== "https:") return;
+  try {
+    const url = relFile ? `/api/audit/latest?file=${encodeURIComponent(relFile)}` : "/api/audit/latest";
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) return;
+    const d = await res.json();
+    applyAuditPayload(d, autoSwitch);
   } catch (_) {}
 }
 
@@ -3734,10 +3786,14 @@ function connectAuditStream() {
     try {
       const d = JSON.parse(ev.data);
       const live = Boolean(d && d.running);
+      const delBtn = document.getElementById("aud-delete-btn");
+      const delAllBtn = document.getElementById("aud-delete-all-btn");
       if (live) {
         pill.className = "live-pill";
         pill.innerHTML = '<span class="pulse-dot"></span>SSE STREAMING';
         runBtn.disabled = true;
+        if (delBtn) delBtn.disabled = true;
+        if (delAllBtn) delAllBtn.disabled = true;
         cancelBtn.style.display = "inline-flex";
         if (auditPhase < 0) auditPhase = 0;
         if (!auditTimer) {
@@ -3750,6 +3806,8 @@ function connectAuditStream() {
         pill.className = "live-pill idle";
         pill.textContent = auditLines.length ? "✓ STREAM COMPLETE" : "IDLE";
         runBtn.disabled = false;
+        if (delBtn) delBtn.disabled = false;
+        if (delAllBtn) delAllBtn.disabled = false;
         cancelBtn.style.display = "none";
       }
       renderAuditStepper();
@@ -3925,13 +3983,69 @@ document.getElementById("aud-cancel-btn").onclick = async () => {
   const d = await res.json().catch(() => ({}));
   showToast(d.message || "Cancelled audit.");
 };
+document.getElementById("aud-report-sel").onchange = async (e) => {
+  const rel = e.target.value;
+  if (!rel) return;
+  auditSelected.clear();
+  auditExpanded.clear();
+  auditImported.clear();
+  await loadLatestAudit(false, rel);
+};
+async function deleteAuditReportsUI(payload, confirmMsg) {
+  if (location.protocol !== "http:" && location.protocol !== "https:") {
+    showToast("Start the local board server (roadmap.py serve) to delete audit reports.");
+    return;
+  }
+  if (!window.confirm(confirmMsg)) return;
+  const res = await fetch("/api/audit/delete", {
+    method: "POST",
+    headers: apiHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const d = await res.json().catch(() => ({}));
+  if (res.ok && d.ok) {
+    auditSelected.clear();
+    auditExpanded.clear();
+    auditImported.clear();
+    if (d.latest) {
+      applyAuditPayload(d.latest, false);
+      if (!d.latest.exists) {
+        auditLines = [];
+        auditPhase = -1;
+        drawAuditLog();
+        renderAuditStepper();
+      }
+    } else {
+      await loadLatestAudit(false);
+    }
+    showToast(d.message || `Deleted ${d.count || 0} audit file(s).`);
+  } else {
+    showToast((d && (d.error || d.message)) || "Could not delete audit report.", "danger");
+  }
+}
+document.getElementById("aud-delete-btn").onclick = async () => {
+  const sel = document.getElementById("aud-report-sel");
+  const rel = (sel && sel.value) || (auditMeta && auditMeta.file) || "";
+  if (!rel) return;
+  await deleteAuditReportsUI(
+    { file: rel },
+    `Permanently delete ${rel} and any paired .html/.json report files from disk?`,
+  );
+};
+document.getElementById("aud-delete-all-btn").onclick = async () => {
+  const reports = (auditMeta && Array.isArray(auditMeta.reports)) ? auditMeta.reports : [];
+  await deleteAuditReportsUI(
+    { all: true },
+    `Permanently delete ALL ${reports.length} audit report(s) and related .md/.html/.json files in docs/audits/ (plus AUDIT.log) so the next audit starts with zero prior art?`,
+  );
+};
 document.getElementById("aud-import-btn").onclick = async () => {
   const nums = [...auditSelected];
   if (!nums.length) return;
   const res = await fetch("/api/audit/import", {
     method: "POST",
     headers: apiHeaders(),
-    body: JSON.stringify({ nums }),
+    body: JSON.stringify({ nums, file: (auditMeta && auditMeta.file) || "" }),
   });
   const d = await res.json().catch(() => ({}));
   if (res.ok && d.ok) {
