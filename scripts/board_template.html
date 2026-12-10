@@ -2379,7 +2379,6 @@ function openModal(id, preferredTab) {
     syncHitlState([]);
 
     function renderStepper(act) {
-      if (!stepperEl) return;
       const roles = (act && act.roles) || (ROADMAP_META && ROADMAP_META.roles) || { planner: "claude", builder: "codex", tester: "agy" };
       const order = ["planner", "builder", "tester"];
       const labels = { planner: "1. Planner", builder: "2. Builder", tester: "3. Tester" };
@@ -2387,22 +2386,41 @@ function openModal(id, preferredTab) {
       const curIdx = curStage ? order.indexOf(curStage) : -1;
       const waitStage = (!isLive && isAwaitingApproval && rs && rs.stage) ? String(rs.stage).toLowerCase() : null;
       const waitIdx = waitStage ? order.indexOf(waitStage) : -1;
-      stepperEl.innerHTML = order.map((r, i) => {
-        const cli = roles[r] || "none";
-        if (cli === "none") {
-          return `<div class="step skipped"><span class="step-name">– ${labels[r]}</span><span class="step-cli">skipped</span></div>`;
-        }
-        if (waitStage === r) {
-          return `<div class="step waiting"><span class="step-name"><span class="pulse-dot amber"></span> ${labels[r]}</span><span class="step-cli">${esc(cli)} · awaiting approval</span></div>`;
-        }
-        if (curStage === r) {
-          return `<div class="step running"><span class="step-name"><span class="pulse-dot"></span> ${labels[r]}</span><span class="step-cli">${esc(cli)} · running</span></div>`;
-        }
-        if ((curIdx > i) || (waitIdx > i) || it.status === "done") {
-          return `<div class="step done"><span class="step-name">✓ ${labels[r]}</span><span class="step-cli">${esc(cli)}</span></div>`;
-        }
-        return `<div class="step"><span class="step-name">○ ${labels[r]}</span><span class="step-cli">${esc(cli)} · queued</span></div>`;
-      }).join("");
+      if (stepperEl) {
+        stepperEl.innerHTML = order.map((r, i) => {
+          const cli = roles[r] || "none";
+          if (cli === "none") {
+            return `<div class="step skipped"><span class="step-name">– ${labels[r]}</span><span class="step-cli">skipped</span></div>`;
+          }
+          if (waitStage === r) {
+            return `<div class="step waiting"><span class="step-name"><span class="pulse-dot amber"></span> ${labels[r]}</span><span class="step-cli">${esc(cli)} · awaiting approval</span></div>`;
+          }
+          if (curStage === r) {
+            return `<div class="step running"><span class="step-name"><span class="pulse-dot"></span> ${labels[r]}</span><span class="step-cli">${esc(cli)} · running</span></div>`;
+          }
+          if ((curIdx > i) || (waitIdx > i) || it.status === "done") {
+            return `<div class="step done"><span class="step-name">✓ ${labels[r]}</span><span class="step-cli">${esc(cli)}</span></div>`;
+          }
+          return `<div class="step"><span class="step-name">○ ${labels[r]}</span><span class="step-cli">${esc(cli)} · queued</span></div>`;
+        }).join("");
+      }
+      const sideStagesEl = document.getElementById("m-side-stages");
+      if (sideStagesEl) {
+        sideStagesEl.innerHTML = order.map((r, i) => {
+          const cli = roles[r] || "none";
+          if (cli === "none") return `<div class="jira-stage skipped"><span>– ${labels[r]}</span><span style="font-family:var(--mono);font-size:10.5px;">skipped</span></div>`;
+          if (waitStage === r) return `<div class="jira-stage waiting"><span>● ${labels[r]}</span><span style="font-family:var(--mono);font-size:10.5px;">${esc(cli)} · approval</span></div>`;
+          if (curStage === r) return `<div class="jira-stage running"><span>● ${labels[r]}</span><span style="font-family:var(--mono);font-size:10.5px;">${esc(cli)} · running</span></div>`;
+          if (curIdx > i || waitIdx > i || it.status === "done") return `<div class="jira-stage done"><span>✓ ${labels[r]}</span><span style="font-family:var(--mono);font-size:10.5px;">${esc(cli)}</span></div>`;
+          return `<div class="jira-stage"><span>○ ${labels[r]}</span><span style="font-family:var(--mono);font-size:10.5px;">${esc(cli)} · queued</span></div>`;
+        }).join("");
+      }
+      const sideStatusEl = document.getElementById("m-side-status");
+      if (sideStatusEl) {
+        const runningNow = Boolean(act);
+        sideStatusEl.disabled = runningNow;
+        sideStatusEl.title = runningNow ? "Agent is running — cancel the run first to change status" : "";
+      }
     }
 
     renderStepper(activeRunHere);
@@ -2862,7 +2880,7 @@ function openModal(id, preferredTab) {
         </div>` : ""}
         <div class="jira-side-sec">
           <div class="section-lbl" style="margin:0;">Agent Pipeline</div>
-          <div class="jira-stages">${sideStagesHtml}</div>
+          <div class="jira-stages" id="m-side-stages">${sideStagesHtml}</div>
         </div>
         <div class="jira-side-sec">
           <div class="section-lbl" style="margin:0;">Details</div>
