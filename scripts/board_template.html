@@ -755,7 +755,11 @@
   .ag-pane.active { display: grid; }
   .audit-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   @media (max-width: 720px) { .audit-grid-2 { grid-template-columns: 1fr; } }
-  .audit-modal { width: min(1140px, 100%); max-height: 90vh; }
+  .audit-modal { width: min(1140px, 100%); max-height: 90vh; transition: width .16s ease, height .16s ease, max-height .16s ease; }
+  .audit-modal.expanded { width: min(96vw, 1800px); height: 95vh; max-height: 95vh; }
+  .audit-modal.expanded .modal-body { flex: 1; align-content: start; }
+  .audit-modal.expanded .audit-cards-wrap { max-height: 62vh; min-height: 360px; }
+  .audit-modal.expanded #aud-log-body { height: 52vh !important; }
   .audit-kpi-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
   @media (max-width: 720px) { .audit-kpi-row { grid-template-columns: repeat(2, 1fr); } }
   .audit-kpi { background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: var(--radius); padding: 9px 12px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; transition: border-color .15s, background .15s, transform .12s; text-align: left; width: 100%; font: inherit; color: inherit; }
@@ -782,7 +786,25 @@
   .audit-card-title { font-size: 13px; font-weight: 700; color: var(--ink); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .audit-card.is-done .audit-card-title { text-decoration: line-through; }
   .audit-card-tldr { font-size: 11.5px; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .audit-cat-pill { font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--surface); border: 1px solid var(--ink-border); color: var(--ink-muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .audit-cat-pill { font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--surface); border: 1px solid var(--ink-border); color: var(--ink-muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .audit-cat-pill.cat-security { background: rgba(239, 68, 68, .12); border-color: rgba(239, 68, 68, .38); color: #DC2626; }
+  .audit-cat-pill.cat-bug { background: rgba(249, 115, 22, .12); border-color: rgba(249, 115, 22, .38); color: #C2410C; }
+  .audit-cat-pill.cat-performance { background: rgba(245, 158, 11, .14); border-color: rgba(245, 158, 11, .42); color: #B45309; }
+  .audit-cat-pill.cat-architecture { background: rgba(99, 102, 241, .12); border-color: rgba(99, 102, 241, .38); color: #4338CA; }
+  .audit-cat-pill.cat-ux { background: rgba(236, 72, 153, .12); border-color: rgba(236, 72, 153, .38); color: #BE185D; }
+  .audit-cat-pill.cat-dead-code { background: rgba(100, 116, 139, .14); border-color: rgba(100, 116, 139, .40); color: #475569; }
+  .audit-cat-pill.cat-refactor { background: rgba(139, 92, 246, .12); border-color: rgba(139, 92, 246, .38); color: #6D28D9; }
+  .audit-cat-pill.cat-gap { background: rgba(6, 182, 212, .12); border-color: rgba(6, 182, 212, .40); color: #0E7490; }
+  .audit-cat-pill.cat-feature { background: rgba(16, 185, 129, .12); border-color: rgba(16, 185, 129, .38); color: #047857; }
+  [data-theme="dark"] .audit-cat-pill.cat-security { background: rgba(239, 68, 68, .18); color: #FCA5A5; }
+  [data-theme="dark"] .audit-cat-pill.cat-bug { background: rgba(249, 115, 22, .18); color: #FDBA74; }
+  [data-theme="dark"] .audit-cat-pill.cat-performance { background: rgba(245, 158, 11, .18); color: #FCD34D; }
+  [data-theme="dark"] .audit-cat-pill.cat-architecture { background: rgba(99, 102, 241, .20); color: #A5B4FC; }
+  [data-theme="dark"] .audit-cat-pill.cat-ux { background: rgba(236, 72, 153, .18); color: #F9A8D4; }
+  [data-theme="dark"] .audit-cat-pill.cat-dead-code { background: rgba(148, 163, 184, .18); color: #CBD5E1; }
+  [data-theme="dark"] .audit-cat-pill.cat-refactor { background: rgba(139, 92, 246, .20); color: #C4B5FD; }
+  [data-theme="dark"] .audit-cat-pill.cat-gap { background: rgba(6, 182, 212, .18); color: #67E8F9; }
+  [data-theme="dark"] .audit-cat-pill.cat-feature { background: rgba(16, 185, 129, .18); color: #6EE7B7; }
   .audit-file-pill { font-family: var(--mono); font-size: 11px; color: var(--ink-muted); background: var(--surface); border: 1px solid var(--ink-border); padding: 2px 8px; border-radius: 5px; white-space: nowrap; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
   .audit-chev { font-size: 11px; font-weight: 600; color: var(--ink-muted); white-space: nowrap; }
   .audit-card.open .audit-chev { color: var(--brand); }
@@ -1118,7 +1140,10 @@
         <div class="modal-title" id="audit-title">Codebase Audit <span class="badge badge-amber" style="margin-left:6px;vertical-align:middle;">Standalone</span></div>
         <div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">Read-only repo audit streaming live via SSE — select findings to add as Roadmap tickets.</div>
       </div>
-      <button class="btn" id="aud-close" type="button">Close</button>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button class="btn" id="aud-expand-modal" type="button" title="Expand modal" aria-pressed="false">⤢ Expand</button>
+        <button class="btn" id="aud-close" type="button">Close</button>
+      </div>
     </div>
     <div class="modal-body">
       <div class="modal-box" style="gap:10px;">
@@ -3616,7 +3641,7 @@ function renderAuditFindings() {
         <div class="audit-row-summary" data-atoggle="${f.num}">
           <input type="checkbox" data-afid="${f.num}" aria-label="Approve finding #${f.num}: ${esc(f.title)}" ${checked ? "checked" : ""} />
           <span class="sev-badge sev-${esc(f.sev)}">${esc(f.sev)}</span>
-          <span class="audit-cat-pill">${esc(f.category)}</span>
+          <span class="audit-cat-pill cat-${esc(String(f.category || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "other")}">${esc(f.category)}</span>
           <div class="audit-row-txt">
             <div class="audit-card-title">${esc(f.title)}${f.done ? `<span class="audit-done-pill">Done</span>` : (inRoadmap ? `<span class="audit-done-pill">In Roadmap</span>` : "")}</div>
             ${tldr ? `<div class="audit-card-tldr">${esc(tldr)}</div>` : ""}
@@ -3891,6 +3916,15 @@ function closeAuditModal() {
 }
 
 document.getElementById("audit-btn").onclick = openAuditModal;
+document.getElementById("aud-expand-modal").onclick = () => {
+  const modal = document.querySelector("#audit-backdrop .audit-modal");
+  const btn = document.getElementById("aud-expand-modal");
+  if (!modal || !btn) return;
+  const expanded = modal.classList.toggle("expanded");
+  btn.textContent = expanded ? "⤡ Restore" : "⤢ Expand";
+  btn.title = expanded ? "Restore modal size" : "Expand modal";
+  btn.setAttribute("aria-pressed", expanded ? "true" : "false");
+};
 document.getElementById("aud-close").onclick = closeAuditModal;
 document.getElementById("audit-backdrop").onclick = (e) => { if (e.target.id === "audit-backdrop") closeAuditModal(); };
 document.getElementById("aud-cli").onchange = populateAuditModalModels;
