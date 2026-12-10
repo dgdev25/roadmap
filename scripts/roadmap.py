@@ -146,6 +146,8 @@ from roadmap_pkg.audit import (  # noqa: E402,F401
     list_audit_reports,
     parse_audit_markdown_file,
     parse_latest_audit,
+    resequence_backlog_dependencies,
+    resequence_backlog_llm,
     resolve_audit_md_path,
     run_audit_task,
     spawn_audit_task,
@@ -241,6 +243,10 @@ def main() -> int:
     p_prune = sub.add_parser("prune-worktrees", help="Remove orphaned/completed ticket git worktrees")
     p_prune.add_argument("file", nargs="?", default="ROADMAP.md")
     p_prune.add_argument("--force", action="store_true", help="Also remove dirty or in-progress worktrees")
+
+    p_reseq = sub.add_parser("resequence", help="Wire missing [depends:] edges across open tickets to prevent build-order drift")
+    p_reseq.add_argument("file", nargs="?", default="ROADMAP.md")
+    p_reseq.add_argument("--llm", action="store_true", help="Also run a Planner LLM pass for semantic dependencies and drift notes")
 
     args = parser.parse_args()
     cmd = args.cmd or "status"
@@ -366,6 +372,17 @@ def main() -> int:
         ok, msg = stop_server(roadmap_path)
         print(msg, file=sys.stdout if ok else sys.stderr)
         return 0 if ok else 1
+    elif cmd == "resequence":
+        res = resequence_backlog_llm(roadmap_path) if getattr(args, "llm", False) else resequence_backlog_dependencies(roadmap_path)
+        print(res.get("message", "Done."))
+        for entry in res.get("edges_added", []):
+            reasons = ", ".join(entry.get("reasons", []))
+            print(f"  {entry['id']} -> depends on {', '.join(entry['added'])}" + (f" ({reasons})" if reasons else ""))
+        for note in res.get("drift_notes", []):
+            print(f"  [drift] {note['id']}: {note['note']}")
+        if res.get("cycles"):
+            print(f"  WARNING: dependency cycles detected: {', '.join(res['cycles'])}")
+        return 0
     elif cmd == "prune-worktrees":
         pruned = prune_orphan_worktrees(roadmap_path, force=getattr(args, "force", False))
         print(f"Pruned {len(pruned)} worktree(s): {', '.join(pruned)}" if pruned else "No orphan worktrees to prune.")

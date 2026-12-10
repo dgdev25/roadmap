@@ -31,6 +31,8 @@ from .audit import (
     import_audit_findings_to_roadmap,
     latest_audit_md_path,
     parse_latest_audit,
+    resequence_backlog_dependencies,
+    resequence_backlog_llm,
     resolve_audit_md_path,
     spawn_audit_task,
 )
@@ -783,6 +785,17 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "auto_push": bool(saved.get("auto_push", False)),
                     "installed_clis": installed,
                 })
+            elif path == "/api/resequence":
+                incoming, _ = self._read_json_body(4096, allow_empty=True)
+                incoming = incoming or {}
+                mode = str(incoming.get("mode", "deterministic")).strip().lower()
+                res = (
+                    resequence_backlog_llm(roadmap_path)
+                    if mode == "llm"
+                    else resequence_backlog_dependencies(roadmap_path)
+                )
+                regenerate()
+                self._send_json(200 if res.get("ok") else 400, res)
             elif path == "/api/audit/run":
                 incoming, _ = self._read_json_body(4096, allow_empty=True)
                 incoming = incoming or {}

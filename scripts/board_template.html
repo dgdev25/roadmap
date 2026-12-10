@@ -909,6 +909,9 @@
     <button type="button" class="btn btn-audit-entry" id="audit-btn" title="Run a standalone read-only codebase audit and import findings into ROADMAP.md">
       <span id="audit-btn-lbl">Audit Repo</span>
     </button>
+    <button type="button" class="btn" id="reseq-btn" title="Wire missing [depends:] edges across open tickets by shared files/modules and build phase (Shift+Click to also run Planner LLM semantic pass)">
+      <span id="reseq-btn-lbl">Re-sequence</span>
+    </button>
     <button type="button" class="btn btn-agents" id="agents-btn" title="Configure Planner, Builder, Tester, and Auditor settings">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/></svg>
       <span id="agents-btn-lbl">Agents</span>
@@ -1428,6 +1431,42 @@ document.getElementById("live-btn").onclick = () => {
   sessionStorage.setItem("roadmap_paused", paused ? "1" : "0");
   syncLiveUI();
 };
+(function initResequenceBtn() {
+  const btn = document.getElementById("reseq-btn");
+  const lbl = document.getElementById("reseq-btn-lbl");
+  if (!btn) return;
+  btn.onclick = async (e) => {
+    if (location.protocol !== "http:" && location.protocol !== "https:") {
+      showToast("Start the local board server (roadmap.py serve) to re-sequence the backlog.");
+      return;
+    }
+    const mode = e.shiftKey ? "llm" : "deterministic";
+    btn.disabled = true;
+    if (lbl) lbl.textContent = mode === "llm" ? "Re-sequencing (LLM)..." : "Re-sequencing...";
+    try {
+      const res = await fetch("/api/resequence", {
+        method: "POST",
+        headers: apiHeaders(),
+        body: JSON.stringify({ mode }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok && d.ok) {
+        await pollBoardState(true);
+        const drift = Array.isArray(d.drift_notes) && d.drift_notes.length
+          ? ` (${d.drift_notes.map((n) => `${n.id}: ${n.note}`).slice(0, 2).join("; ")})`
+          : "";
+        showToast((d.message || "Backlog re-sequenced.") + drift);
+      } else {
+        showToast((d && (d.error || d.message)) || "Could not re-sequence backlog.", "danger");
+      }
+    } catch (_) {
+      showToast("Network error while re-sequencing backlog.", "danger");
+    } finally {
+      btn.disabled = false;
+      if (lbl) lbl.textContent = "Re-sequence";
+    }
+  };
+})();
 (function initRestartBtn() {
   const btn = document.getElementById("restart-btn");
   const lbl = document.getElementById("restart-lbl");

@@ -1229,6 +1229,57 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(roadmap.list_audit_reports(rm), [])
         self.assertFalse(roadmap.parse_latest_audit(rm)["exists"])
 
+    def test_priority_sort_and_backlog_resequence(self) -> None:
+        rm = self.root / "ROADMAP.md"
+        rm.write_text(
+            "# Demo Roadmap\n\n"
+            "## Now\n"
+            "### [Epic] Planned\n"
+            "- [ ] `DM-01` Routine planned task (`src/backend/contracts/router.py:10`)\n"
+            "- [ ] `DM-02` [P2 Refactor] Refactor contracts router (`src/backend/contracts/router.py:55`)\n"
+            "- [ ] `DM-03` [P1 Security] Fix auth bypass (`src/backend/contracts/register_service.py:20`)\n"
+            "- [ ] `DM-04` [P2 Feature] Add new contracts export (`src/backend/contracts/export.py:5`)\n\n"
+            "## Next\n"
+            "### [Epic] Later Work\n"
+            "- [ ] `DM-05` Mobile scaffold\n",
+            encoding="utf-8",
+        )
+        # Layer 1: Priority-aware topological sort puts P1 (DM-03) ahead of planned Now (DM-01) ahead of P2 (DM-02, DM-04) ahead of Next (DM-05)
+        items_before = roadmap.parse_roadmap(rm)
+        self.assertEqual([it.id for it in items_before], ["DM-03", "DM-01", "DM-02", "DM-04", "DM-05"])
+
+        # Layer 2: Deterministic resequence chains shared file (DM-01 -> DM-02) and module phases (P1 bug DM-03 -> planned DM-01 -> refactor DM-02 -> feature DM-04)
+        res = roadmap.resequence_backlog_dependencies(rm)
+        self.assertTrue(res["ok"])
+        self.assertGreater(res["added_count"], 0)
+        self.assertEqual(res["cycles"], [])
+        by_id = {it.id: it for it in roadmap.parse_roadmap(rm)}
+        self.assertIn("DM-03", by_id["DM-01"].depends_on)
+        self.assertIn("DM-01", by_id["DM-02"].depends_on)
+        self.assertIn("DM-02", by_id["DM-04"].depends_on)
+
+        # Idempotent on second run
+        res2 = roadmap.resequence_backlog_dependencies(rm)
+        self.assertEqual(res2["added_count"], 0)
+
+        # Layer 3: LLM semantic pass wires cross-module dependency and returns drift notes
+        llm_json = json.dumps({
+            "add_depends": [{"id": "DM-05", "depends_on": ["DM-04"], "reason": "mobile uses contracts export"}],
+            "drift_notes": [{"id": "DM-01", "note": "verify scope after DM-03"}],
+        })
+
+        def fake_planner(cli: str, prompt: str, model: str | None = None):
+            return cli, [sys.executable, "-c", f"print({llm_json!r})"]
+
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_planner):
+            with mock.patch("roadmap_pkg.audit.detect_installed_clis", return_value=["claude"]):
+                res_llm = roadmap.resequence_backlog_llm(rm)
+        self.assertTrue(res_llm["ok"])
+        self.assertEqual(res_llm["mode"], "llm")
+        self.assertEqual(len(res_llm["drift_notes"]), 1)
+        by_id_llm = {it.id: it for it in roadmap.parse_roadmap(rm)}
+        self.assertIn("DM-04", by_id_llm["DM-05"].depends_on)
+
     def test_ticket_category_pill_colors(self) -> None:
         tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
         for needle in (

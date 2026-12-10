@@ -16,9 +16,12 @@ from . import ROADMAP_SCRIPT, SKILL_ROOT, resolve_override
 from .cli_models import (
     _sanitize_model_id,
     command_for_cli,
+    detect_installed_clis,
     effective_audit_config,
+    effective_models,
+    effective_roles,
 )
-from .parser import derive_project_prefix, parse_roadmap
+from .parser import RoadmapItem, analyze_dependencies, derive_project_prefix, parse_roadmap
 from .runner import (
     _detached_popen_kwargs,
     _format_stream_line,
@@ -29,6 +32,7 @@ from .storage import (
     _ensure_safe_target,
     _is_safe_contained_path,
     load_config,
+    roadmap_lock,
     runs_dir_for,
     write_text_atomic,
 )
@@ -367,6 +371,372 @@ def delete_all_audit_reports(roadmap_path: Path) -> tuple[bool, str, list[str]]:
     return True, f"Deleted {len(deleted)} audit file(s).", deleted
 
 
+_FILE_PATH_RE = re.compile(
+    r"(?:`|\b)([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})(?::\d+)?(?:`|\b)"
+)
+
+
+def _extract_ticket_paths(it: RoadmapItem) -> tuple[set[str], set[str]]:
+    """Return (exact_files, subsystem_modules) referenced in a ticket's title and details."""
+    blob = " ".join([it.title] + list(it.details or []))
+    files: set[str] = set()
+    modules: set[str] = set()
+    for m in _FILE_PATH_RE.finditer(blob):
+        fp = m.group(1).strip("./").lower()
+        if fp.startswith("docs/audits/"):
+            continue
+        files.add(fp)
+        parts = fp.split("/")
+        if len(parts) >= 3:
+            # e.g. src/backend/contracts/router.py -> src/backend/contracts
+            #      src/frontend/src/contracts/Page.tsx -> src/frontend/src/contracts
+            if len(parts) >= 4 and parts[0] == "src" and parts[2] == "src":
+                modules.add("/".join(parts[:4]))
+            else:
+                modules.add("/".join(parts[:3]))
+        elif len(parts) == 2:
+            modules.add(parts[0])
+    return files, modules
+
+
+def _ticket_build_phase(it: RoadmapItem, files: set[str]) -> tuple[int, int]:
+    """Return (phase_rank, sev_rank) for safe dependency ordering within shared files/modules.
+
+    Phase order:
+      0 = schema / models / migrations / seed
+      1 = P0/P1 security & bugs
+      2 = P2/P3 bugs & planned backlog
+      3 = refactor / dead code / architecture
+      4 = feature / gap / ux
+    """
+    tags_lower = [t.strip().lower() for t in (it.tags or [])]
+    tags_joined = " ".join(tags_lower)
+    title_lower = (it.title or "").lower()
+
+    sev = 2
+    for t in tags_lower:
+        m = re.match(r"^p([0-3])\b", t)
+        if m:
+            p = int(m.group(1))
+            sev = p if p <= 1 else p + 1
+            break
+
+    is_schema = any(
+        any(tok in f for tok in ("models.py", "migration", "alembic", "seed_data", "schema"))
+        for f in files
+    ) or bool(re.search(r"\b(migration|alembic|schema|seed_data)\b", title_lower))
+    is_refactor = bool(re.search(r"\b(refactor|dead code|architecture)\b", tags_joined))
+    is_feature = bool(re.search(r"\b(feature|gap|ux)\b", tags_joined))
+    is_bug_or_sec = bool(re.search(r"\b(security|bug|performance)\b", tags_joined))
+
+    if is_schema and not is_feature and not is_refactor:
+        phase = 0
+    elif is_bug_or_sec and sev <= 1:
+        phase = 1
+    elif is_refactor:
+        phase = 3
+    elif is_feature:
+        phase = 4
+    else:
+        phase = 2
+    return (phase, sev)
+
+
+def _append_depends_to_line(line: str, new_deps: list[str]) -> str:
+    """Merge new_deps into a ticket's [depends: ...] tag without losing existing dependencies."""
+    if not new_deps:
+        return line
+    m = re.search(r"\[depends:\s*([^\]]+)\]", line, re.IGNORECASE)
+    if m:
+        existing = [d.strip() for d in re.split(r"[\s,]+", m.group(1).strip()) if d.strip()]
+        seen = {d.upper() for d in existing}
+        merged = list(existing)
+        for d in new_deps:
+            if d.upper() not in seen:
+                merged.append(d)
+                seen.add(d.upper())
+        return line[:m.start()] + f"[depends: {', '.join(merged)}]" + line[m.end():]
+    return f"{line.rstrip()} [depends: {', '.join(new_deps)}]"
+
+
+def _apply_dependency_edges(
+    roadmap_path: Path,
+    proposed_edges: list[tuple[str, str, str]],
+) -> list[dict]:
+    """Safely apply (target_id, dep_id, reason) edges to ROADMAP.md while preventing cycles."""
+    if not proposed_edges:
+        return []
+    with roadmap_lock(roadmap_path):
+        items = parse_roadmap(roadmap_path)
+        by_id = {it.id.upper(): it for it in items}
+        # Build current reachability graph: adj[u] = set of nodes that u depends on
+        deps_map: dict[str, set[str]] = {
+            it.id.upper(): {d.upper() for d in it.depends_on if d.upper() in by_id}
+            for it in items
+        }
+
+        def reaches(start: str, goal: str) -> bool:
+            stack = [start]
+            seen: set[str] = set()
+            while stack:
+                cur = stack.pop()
+                if cur == goal:
+                    return True
+                if cur in seen:
+                    continue
+                seen.add(cur)
+                stack.extend(deps_map.get(cur, ()))
+            return False
+
+        added_by_target: dict[str, list[tuple[str, str]]] = {}
+        for target_raw, dep_raw, reason in proposed_edges:
+            tu = target_raw.strip().upper()
+            du = dep_raw.strip().upper()
+            if tu == du or tu not in by_id or du not in by_id:
+                continue
+            if by_id[tu].status == "done":
+                continue
+            if du in deps_map[tu]:
+                continue
+            # Reject if dep already depends (transitively) on target -> would create cycle
+            if reaches(du, tu):
+                continue
+            deps_map[tu].add(du)
+            added_by_target.setdefault(tu, []).append((by_id[du].id, reason))
+
+        if not added_by_target:
+            return []
+
+        lines = roadmap_path.read_text(encoding="utf-8").splitlines()
+        applied: list[dict] = []
+        for tu, dep_entries in added_by_target.items():
+            it = by_id[tu]
+            idx = it.line - 1
+            if 0 <= idx < len(lines):
+                dep_ids = [d for d, _ in dep_entries]
+                lines[idx] = _append_depends_to_line(lines[idx], dep_ids)
+                applied.append({
+                    "id": it.id,
+                    "added": dep_ids,
+                    "reasons": sorted({r for _, r in dep_entries if r}),
+                })
+        write_text_atomic(roadmap_path, "\n".join(lines) + "\n")
+        return applied
+
+
+def resequence_backlog_dependencies(roadmap_path: Path) -> dict:
+    """Deterministically wire safe [depends: ...] edges across open tickets sharing files or modules."""
+    items = parse_roadmap(roadmap_path)
+    open_items = [it for it in items if it.status != "done"]
+    if len(open_items) < 2:
+        return {
+            "ok": True,
+            "mode": "deterministic",
+            "edges_added": [],
+            "added_count": 0,
+            "open_count": len(open_items),
+            "cycles": [],
+            "drift_notes": [],
+            "message": "Not enough open tickets to re-sequence.",
+        }
+
+    meta: dict[str, tuple[RoadmapItem, int, set[str], set[str], tuple[int, int]]] = {}
+    by_file: dict[str, list[str]] = {}
+    by_module: dict[str, list[str]] = {}
+    for pos, it in enumerate(open_items):
+        files, modules = _extract_ticket_paths(it)
+        phase_key = _ticket_build_phase(it, files)
+        uid = it.id.upper()
+        meta[uid] = (it, pos, files, modules, phase_key)
+        for fp in files:
+            by_file.setdefault(fp, []).append(uid)
+        for mod in modules:
+            by_module.setdefault(mod, []).append(uid)
+
+    proposed: list[tuple[str, str, str]] = []
+
+    # 1. Exact file overlap: chain sequentially in (phase, sev, doc_order) so workers never collide
+    for fp, uids in sorted(by_file.items()):
+        if len(uids) < 2:
+            continue
+        ordered = sorted(uids, key=lambda u: (meta[u][4][0], meta[u][4][1], meta[u][1]))
+        for prev_u, cur_u in zip(ordered, ordered[1:]):
+            proposed.append((cur_u, prev_u, f"shared file {fp}"))
+
+    # 2. Same subsystem module across distinct build phases:
+    #    chain each later phase to the highest-priority ticket in the immediately preceding phase
+    for mod, uids in sorted(by_module.items()):
+        if len(uids) < 2:
+            continue
+        by_phase: dict[int, list[str]] = {}
+        for u in uids:
+            by_phase.setdefault(meta[u][4][0], []).append(u)
+        phases = sorted(by_phase.keys())
+        if len(phases) < 2:
+            continue
+        for p_prev, p_next in zip(phases, phases[1:]):
+            prev_group = sorted(by_phase[p_prev], key=lambda u: (meta[u][4][1], meta[u][1]))
+            # Wire each ticket in the later phase to depend on the preceding phase's tickets in the same module
+            for nxt_u in by_phase[p_next]:
+                for prv_u in prev_group:
+                    proposed.append((nxt_u, prv_u, f"module {mod} phase {p_prev}->{p_next}"))
+
+    applied = _apply_dependency_edges(roadmap_path, proposed)
+    refreshed = parse_roadmap(roadmap_path)
+    analysis = analyze_dependencies(refreshed)
+    total_edges = sum(len(a["added"]) for a in applied)
+    msg = (
+        f"Wired {total_edges} dependency edge(s) across {len(applied)} ticket(s)."
+        if total_edges
+        else "Backlog order is already clean — no new dependency edges needed."
+    )
+    return {
+        "ok": True,
+        "mode": "deterministic",
+        "edges_added": applied,
+        "added_count": total_edges,
+        "open_count": len(open_items),
+        "cycles": analysis.get("cycles", []),
+        "drift_notes": [],
+        "message": msg,
+    }
+
+
+def resequence_backlog_llm(roadmap_path: Path) -> dict:
+    """Run deterministic dependency wiring, then ask the Planner CLI for semantic edges & drift notes."""
+    base = resequence_backlog_dependencies(roadmap_path)
+    cfg = load_config(roadmap_path)
+    installed = detect_installed_clis()
+    roles = effective_roles(cfg, installed)
+    models = effective_models(cfg)
+    planner_cli = (roles.get("planner") or "").strip().lower()
+    planner_model = _sanitize_model_id(models.get("planner", ""))
+    if not planner_cli or planner_cli == "none":
+        planner_cli = (roles.get("builder") or "").strip().lower()
+        planner_model = _sanitize_model_id(models.get("builder", ""))
+    if not planner_cli or planner_cli == "none":
+        base["message"] = f"{base['message']} (No CLI available for semantic pass.)"
+        return base
+
+    items = parse_roadmap(roadmap_path)
+    open_items = [it for it in items if it.status != "done"]
+    if len(open_items) < 2:
+        return base
+
+    ticket_lines = []
+    for it in open_items[:80]:
+        deps = f" [depends: {', '.join(it.depends_on)}]" if it.depends_on else ""
+        tags = f" [{', '.join(it.tags)}]" if it.tags else ""
+        ticket_lines.append(f"- {it.id} ({it.section}){tags}{deps}: {it.title}")
+    prompt = (
+        "You are a software architect reviewing an open ROADMAP.md backlog after new audit tickets were added.\n"
+        "Analyze the open tickets below and identify ONLY concrete, high-confidence missing semantic dependencies "
+        "(where ticket B must be built AFTER ticket A to avoid drift, rework, or broken assumptions) and any "
+        "obvious drift/duplicate tickets.\n\n"
+        "OPEN TICKETS:\n" + "\n".join(ticket_lines) + "\n\n"
+        "Respond with ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:\n"
+        '{"add_depends": [{"id": "TICKET_B", "depends_on": ["TICKET_A"], "reason": "short reason"}], '
+        '"drift_notes": [{"id": "TICKET_X", "note": "short drift/duplicate note"}]}\n'
+        "If none are needed, return {\"add_depends\": [], \"drift_notes\": []}."
+    )
+    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
+    resolved = _cmd_fn(planner_cli, prompt, model=planner_model) if planner_model else _cmd_fn(planner_cli, prompt)
+    if not resolved:
+        return base
+    _, cmd = resolved
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(roadmap_path.resolve().parent),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=90,
+            check=False,
+        )
+        raw_out = proc.stdout.decode("utf-8", errors="replace")
+    except Exception:
+        return base
+
+    # Extract JSON payload (handles plain JSON or stream-json assistant text)
+    parsed_obj: dict | None = None
+    candidates = [raw_out]
+    for line in raw_out.splitlines():
+        s = line.strip()
+        if s.startswith("{") and s.endswith("}"):
+            try:
+                ev = json.loads(s)
+                if isinstance(ev, dict):
+                    if "add_depends" in ev:
+                        parsed_obj = ev
+                        break
+                    txt = ev.get("result") or ev.get("text") or ""
+                    if isinstance(txt, str) and "{" in txt:
+                        candidates.append(txt)
+            except Exception:
+                pass
+    if parsed_obj is None:
+        for cand in reversed(candidates):
+            m = re.search(r"\{[\s\S]*\"add_depends\"[\s\S]*\}", cand)
+            if m:
+                try:
+                    obj = json.loads(m.group(0))
+                    if isinstance(obj, dict):
+                        parsed_obj = obj
+                        break
+                except Exception:
+                    continue
+
+    if not parsed_obj:
+        return base
+
+    llm_edges: list[tuple[str, str, str]] = []
+    for entry in parsed_obj.get("add_depends") or []:
+        if not isinstance(entry, dict):
+            continue
+        tid = str(entry.get("id", "")).strip()
+        reason = str(entry.get("reason", "semantic dependency")).strip() or "semantic dependency"
+        deps = entry.get("depends_on") or []
+        if isinstance(deps, str):
+            deps = [deps]
+        for d in deps:
+            if tid and str(d).strip():
+                llm_edges.append((tid, str(d).strip(), reason))
+
+    llm_applied = _apply_dependency_edges(roadmap_path, llm_edges)
+    drift_notes = [
+        {"id": str(n.get("id", "")).strip(), "note": str(n.get("note", "")).strip()}
+        for n in (parsed_obj.get("drift_notes") or [])
+        if isinstance(n, dict) and str(n.get("id", "")).strip() and str(n.get("note", "")).strip()
+    ]
+    all_applied = list(base["edges_added"]) + llm_applied
+    total_edges = sum(len(a["added"]) for a in all_applied)
+    refreshed = parse_roadmap(roadmap_path)
+    analysis = analyze_dependencies(refreshed)
+    return {
+        "ok": True,
+        "mode": "llm",
+        "edges_added": all_applied,
+        "added_count": total_edges,
+        "open_count": base["open_count"],
+        "cycles": analysis.get("cycles", []),
+        "drift_notes": drift_notes,
+        "message": (
+            f"Re-sequenced backlog ({planner_cli}): wired {total_edges} dependency edge(s)"
+            + (f", flagged {len(drift_notes)} drift note(s)." if drift_notes else ".")
+        ),
+    }
+
+
+def _insert_block_before_heading(lines: list[str], block_lines: list[str], heading_re: str) -> None:
+    insert_idx = len(lines)
+    for idx, ln in enumerate(lines):
+        if re.match(heading_re, ln.strip(), re.IGNORECASE):
+            insert_idx = idx
+            break
+    lines[insert_idx:insert_idx] = block_lines + [""]
+
+
 def import_audit_findings_to_roadmap(
     roadmap_path: Path,
     finding_nums: list[int],
@@ -401,27 +771,39 @@ def import_audit_findings_to_roadmap(
     new_ids: list[str] = []
     m_date = re.search(r"audit-(\d{4}-\d{2}-\d{2}(?:-\d+)?)\.md$", str(latest.get("file", "")), re.IGNORECASE)
     audit_date_tag = f" [Audit {m_date.group(1)}]" if m_date else f" [Audit {datetime.date.today().isoformat()}]"
-    block_lines: list[str] = [f"\n### [Epic] Codebase Audit Remediation ({latest['file']})"]
-    for f in selected:
-        max_num += 1
-        nid = f"{prefix}-{max_num:0{pad}d}"
-        new_ids.append(nid)
-        loc = f" (`{f['location']}`)" if f.get("location") else ""
-        block_lines.append(f"- [ ] `{nid}` [{f['sev']} {f['category']}]{audit_date_tag} {f['title']}{loc}")
-        if f.get("what"):
-            block_lines.append(f"  - {f['what']}")
-        if f.get("why"):
-            block_lines.append(f"  - Impact: {f['why']}")
+
     content = roadmap_path.read_text(encoding="utf-8")
     lines = content.splitlines()
-    # Insert right before ## Next or ## Later if present, else append to end
-    insert_idx = len(lines)
-    for idx, ln in enumerate(lines):
-        if re.match(r"^##\s+(Next|Later)\b", ln.strip(), re.IGNORECASE):
-            insert_idx = idx
-            break
-    lines[insert_idx:insert_idx] = block_lines + [""]
+    has_next_section = any(re.match(r"^##\s+Next\b", ln.strip(), re.IGNORECASE) for ln in lines)
+
+    now_selected = [f for f in selected if f.get("sev") in ("P0", "P1") or not has_next_section]
+    next_selected = [f for f in selected if f not in now_selected]
+
+    def format_findings(group: list[dict], heading: str) -> list[str]:
+        nonlocal max_num
+        out: list[str] = [f"\n### [Epic] {heading} ({latest['file']})"]
+        for f in group:
+            max_num += 1
+            nid = f"{prefix}-{max_num:0{pad}d}"
+            new_ids.append(nid)
+            loc = f" (`{f['location']}`)" if f.get("location") else ""
+            out.append(f"- [ ] `{nid}` [{f['sev']} {f['category']}]{audit_date_tag} {f['title']}{loc}")
+            if f.get("what"):
+                out.append(f"  - {f['what']}")
+            if f.get("why"):
+                out.append(f"  - Impact: {f['why']}")
+        return out
+
+    if now_selected:
+        now_block = format_findings(now_selected, "Codebase Audit Remediation")
+        _insert_block_before_heading(lines, now_block, r"^##\s+(Next|Later)\b")
+    if next_selected:
+        next_block = format_findings(next_selected, "Codebase Audit Remediation — P2/P3")
+        _insert_block_before_heading(lines, next_block, r"^##\s+(Later|Shipped)\b")
+
     write_text_atomic(roadmap_path, "\n".join(lines) + "\n")
+    # Auto-wire safe file/module dependency edges so imported tickets respect build order
+    resequence_backlog_dependencies(roadmap_path)
     return new_ids
 
 

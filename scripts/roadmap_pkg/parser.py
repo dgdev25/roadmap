@@ -165,8 +165,36 @@ def analyze_dependencies(items: list[RoadmapItem]) -> dict:
     }
 
 
+def _priority_sort_key(it: RoadmapItem, idx: int) -> tuple[int, int, int]:
+    """Return (horizon_rank, severity_rank, doc_order) for priority-aware topological sorting.
+
+    Severity ranks within a horizon:
+      P0 -> 0, P1 -> 1, untagged/planned -> 2, P2 -> 3, P3 -> 4.
+    """
+    sec = (it.section or "").strip().lower()
+    if sec.startswith("now"):
+        horizon = 0
+    elif sec.startswith("next"):
+        horizon = 1
+    elif sec.startswith("later"):
+        horizon = 2
+    elif sec.startswith("shipped"):
+        horizon = 3
+    else:
+        horizon = 0
+
+    sev = 2
+    for tag in it.tags:
+        m = re.match(r"^P([0-3])\b", tag.strip(), re.IGNORECASE)
+        if m:
+            p = int(m.group(1))
+            sev = p if p <= 1 else p + 1
+            break
+    return (horizon, sev, idx)
+
+
 def sort_dev_order(items: list[RoadmapItem]) -> list[RoadmapItem]:
-    """Topological sort by explicit dependencies, breaking ties by original document order."""
+    """Topological sort by explicit dependencies, breaking ties by (horizon, severity, doc_order)."""
     by_id = {it.id.upper(): idx for idx, it in enumerate(items)}
     n = len(items)
     in_deg = [0] * n
@@ -187,17 +215,18 @@ def sort_dev_order(items: list[RoadmapItem]) -> list[RoadmapItem]:
         it.depends_on = valid_deps
         it.missing_depends = missing
 
-    heap: list[int] = [i for i in range(n) if in_deg[i] == 0]
+    keys = [_priority_sort_key(it, i) for i, it in enumerate(items)]
+    heap: list[tuple[tuple[int, int, int], int]] = [(keys[i], i) for i in range(n) if in_deg[i] == 0]
     heapq.heapify(heap)
     ordered_indices: list[int] = []
     visited = [False] * n
 
     while len(ordered_indices) < n:
         if not heap:
-            # Break any dependency cycle deterministically by document order
-            next_unvisited = next(i for i in range(n) if not visited[i])
-            heapq.heappush(heap, next_unvisited)
-        u = heapq.heappop(heap)
+            # Break any dependency cycle deterministically by priority/document order
+            next_unvisited = min((i for i in range(n) if not visited[i]), key=lambda i: keys[i])
+            heapq.heappush(heap, (keys[next_unvisited], next_unvisited))
+        _, u = heapq.heappop(heap)
         if visited[u]:
             continue
         visited[u] = True
@@ -205,7 +234,7 @@ def sort_dev_order(items: list[RoadmapItem]) -> list[RoadmapItem]:
         for v in adj[u]:
             in_deg[v] -= 1
             if in_deg[v] == 0 and not visited[v]:
-                heapq.heappush(heap, v)
+                heapq.heappush(heap, (keys[v], v))
 
     done_ids = {it.id.upper() for it in items if it.status == "done"}
     result: list[RoadmapItem] = []
