@@ -2309,6 +2309,41 @@ class AuditLoopTests(unittest.TestCase):
         log_txt = (roadmap.runs_dir_for(self.rm) / "AUDIT.log").read_text(encoding="utf-8")
         self.assertIn("Stopped on stagnation", log_txt)
 
+    def test_merge_and_push_audit_branch_integrates_and_cleans_up(self) -> None:
+        import roadmap_pkg.audit as audit_mod
+
+        # Create a bare origin remote and push default branch
+        bare = self.root / "origin.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(bare)], check=True)
+        subprocess.run(["git", "remote", "add", "origin", str(bare)], cwd=self.repo, check=True)
+        def_br = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=self.repo, text=True).strip()
+        subprocess.run(["git", "push", "-q", "-u", "origin", def_br], cwd=self.repo, check=True)
+
+        # Create audit/run-2026-12-11 with 1 fix commit
+        subprocess.run(["git", "checkout", "-q", "-b", "audit/run-2026-12-11"], cwd=self.repo, check=True)
+        (self.repo / "fix.txt").write_text("fixed bug\n", encoding="utf-8")
+        commit_all(self.repo, "fix(audit): resolve bug")
+
+        st = audit_mod.get_audit_branch_status(self.rm)
+        self.assertTrue(st["exists"])
+        self.assertEqual(st["branch"], "audit/run-2026-12-11")
+        self.assertEqual(st["ahead"], 1)
+        self.assertTrue(st["has_origin"])
+
+        res = audit_mod.merge_and_push_audit_branch(self.rm, push=True)
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(res["merged"])
+        self.assertTrue(res["pushed"])
+
+        # Back on default branch, fix.txt is present, audit branch deleted, origin updated
+        cur_br = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=self.repo, text=True).strip()
+        self.assertEqual(cur_br, def_br)
+        self.assertTrue((self.repo / "fix.txt").exists())
+        self.assertFalse(audit_mod.get_audit_branch_status(self.rm)["exists"])
+        remote_head = subprocess.check_output(["git", "rev-parse", f"refs/heads/{def_br}"], cwd=bare, text=True).strip()
+        local_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+        self.assertEqual(remote_head, local_head)
+
 
 class ArchivedTicketTests(unittest.TestCase):
     def setUp(self) -> None:

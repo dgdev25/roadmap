@@ -1723,6 +1723,207 @@ def import_audit_findings_to_roadmap(
     return new_ids
 
 
+def _resolve_default_branch(repo_root: Path) -> str | None:
+    if not is_git_repo(repo_root):
+        return None
+    sym = _git_output(repo_root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).strip()
+    if sym.startswith("origin/"):
+        cand = sym[len("origin/"):].strip()
+        if cand:
+            chk = subprocess.run(
+                ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{cand}"],
+                check=False,
+            )
+            if chk.returncode == 0:
+                return cand
+    for cand in ("main", "master"):
+        chk = subprocess.run(
+            ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{cand}"],
+            check=False,
+        )
+        if chk.returncode == 0:
+            return cand
+    return None
+
+
+def get_audit_branch_status(roadmap_path: Path) -> dict:
+    """Inspect the latest local audit/run-* branch relative to the default branch."""
+    repo_root = roadmap_path.resolve().parent
+    empty = {
+        "exists": False,
+        "branch": "",
+        "default_branch": "",
+        "ahead": 0,
+        "dirty": False,
+        "has_origin": False,
+    }
+    if not is_git_repo(repo_root):
+        return empty
+    default_branch = _resolve_default_branch(repo_root) or "main"
+    cur_branch = _git_output(repo_root, ["rev-parse", "--abbrev-ref", "HEAD"]).strip()
+    audit_branch = ""
+    if cur_branch.startswith("audit/run-"):
+        audit_branch = cur_branch
+    else:
+        listed = _git_output(
+            repo_root,
+            ["branch", "--list", "audit/run-*", "--sort=-committerdate", "--format=%(refname:short)"],
+        ).splitlines()
+        for ln in listed:
+            b = ln.strip()
+            if b.startswith("audit/run-"):
+                audit_branch = b
+                break
+    if not audit_branch:
+        return empty
+    ahead_raw = _git_output(repo_root, ["rev-list", "--count", f"{default_branch}..{audit_branch}"]).strip()
+    try:
+        ahead = int(ahead_raw)
+    except ValueError:
+        ahead = 0
+    dirty = False
+    if cur_branch == audit_branch:
+        dirty = bool(_git_output(repo_root, ["status", "--porcelain"]).strip())
+    has_origin = subprocess.run(
+        ["git", "-C", str(repo_root), "remote", "get-url", "origin"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    ).returncode == 0
+    return {
+        "exists": True,
+        "branch": audit_branch,
+        "default_branch": default_branch,
+        "ahead": ahead,
+        "dirty": dirty,
+        "has_origin": has_origin,
+    }
+
+
+def merge_and_push_audit_branch(
+    roadmap_path: Path,
+    branch: str | None = None,
+    *,
+    push: bool = True,
+) -> dict:
+    """Merge an audit/run-* branch into the default branch, optionally push to origin, and delete the audit branch."""
+    repo_root = roadmap_path.resolve().parent
+    if not is_git_repo(repo_root):
+        return {"ok": False, "error": "Not a git repository."}
+    st = get_audit_branch_status(roadmap_path)
+    target_branch = (branch or st.get("branch") or "").strip()
+    if not target_branch or not target_branch.startswith("audit/run-"):
+        return {"ok": False, "error": "No audit/run-* branch found to merge."}
+    if subprocess.run(
+        ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{target_branch}"],
+        check=False,
+    ).returncode != 0:
+        return {"ok": False, "error": f"Audit branch '{target_branch}' does not exist."}
+
+    default_branch = _resolve_default_branch(repo_root)
+    if not default_branch:
+        return {"ok": False, "error": "Could not determine default branch (main/master)."}
+    if target_branch == default_branch:
+        return {"ok": False, "error": "Audit branch cannot be the default branch."}
+
+    with roadmap_lock(roadmap_path):
+        cur_branch = _git_output(repo_root, ["rev-parse", "--abbrev-ref", "HEAD"]).strip()
+        if cur_branch == target_branch and _git_output(repo_root, ["status", "--porcelain"]).strip():
+            subprocess.run(["git", "-C", str(repo_root), "add", "-A"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            c_res = subprocess.run(
+                ["git", "-C", str(repo_root), "commit", "-m", f"chore(audit): save audit artifacts from {target_branch}"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if c_res.returncode != 0:
+                err = (c_res.stderr or c_res.stdout or "git commit failed").strip()
+                return {"ok": False, "error": f"Could not commit remaining changes on {target_branch}: {err}"}
+
+        co_res = subprocess.run(
+            ["git", "-C", str(repo_root), "checkout", default_branch],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        if co_res.returncode != 0:
+            err = (co_res.stderr or co_res.stdout or "git checkout failed").strip()
+            return {"ok": False, "error": f"Could not switch to {default_branch}: {err}"}
+
+        m_res = subprocess.run(
+            ["git", "-C", str(repo_root), "merge", "--no-ff", target_branch, "-m", f"merge(audit): integrate {target_branch}"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        if m_res.returncode != 0:
+            subprocess.run(["git", "-C", str(repo_root), "merge", "--abort"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            subprocess.run(["git", "-C", str(repo_root), "checkout", target_branch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            err = (m_res.stderr or m_res.stdout or "merge conflict").strip()
+            return {"ok": False, "error": f"Merge conflict integrating {target_branch} into {default_branch} (aborted): {err}"}
+
+        pushed = False
+        push_note = ""
+        has_origin = subprocess.run(
+            ["git", "-C", str(repo_root), "remote", "get-url", "origin"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        ).returncode == 0
+        if push and has_origin:
+            try:
+                p_res = subprocess.run(
+                    ["git", "-C", str(repo_root), "push", "origin", default_branch],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                if p_res.returncode == 0:
+                    pushed = True
+                    push_note = f" and pushed to origin/{default_branch}"
+                else:
+                    p_err = (p_res.stderr or p_res.stdout or "git push failed").strip()
+                    return {
+                        "ok": False,
+                        "merged": True,
+                        "pushed": False,
+                        "branch": target_branch,
+                        "default_branch": default_branch,
+                        "error": f"Merged {target_branch} into {default_branch}, but push failed: {p_err}",
+                    }
+            except subprocess.TimeoutExpired:
+                return {
+                    "ok": False,
+                    "merged": True,
+                    "pushed": False,
+                    "branch": target_branch,
+                    "default_branch": default_branch,
+                    "error": f"Merged {target_branch} into {default_branch}, but git push timed out.",
+                }
+        elif push and not has_origin:
+            push_note = " (no origin remote configured)"
+
+        subprocess.run(
+            ["git", "-C", str(repo_root), "branch", "-d", target_branch],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        return {
+            "ok": True,
+            "merged": True,
+            "pushed": pushed,
+            "branch": target_branch,
+            "default_branch": default_branch,
+            "message": f"Merged {target_branch} into {default_branch}{push_note}.",
+        }
+
+
 def run_audit_task(
     roadmap_path: Path,
     *,
@@ -1733,6 +1934,7 @@ def run_audit_task(
     focus: str = "",
     mode: str = "readonly",
     max_passes: int | None = None,
+    auto_merge_push: bool = False,
 ) -> int:
     cfg = load_config(roadmap_path)
     acfg = effective_audit_config(cfg)
@@ -1881,6 +2083,13 @@ def run_audit_task(
                 if total_f == 0:
                     lf.write(f"\n=== Converged clean on pass {pass_num}/{total_passes} (0 surviving findings) ===\n".encode("utf-8"))
                     lf.flush()
+                    if auto_merge_push and audit_branch:
+                        res_mp = merge_and_push_audit_branch(roadmap_path, branch=audit_branch, push=True)
+                        if res_mp.get("ok"):
+                            lf.write(f"=== Auto-merge & push: {res_mp.get('message')} ===\n".encode("utf-8"))
+                        else:
+                            lf.write(f"=== Auto-merge & push skipped/failed: {res_mp.get('error')} ===\n".encode("utf-8"))
+                        lf.flush()
                     return 0
 
                 pass_sig = _audit_finding_signature(findings, only_open=False)
@@ -1920,6 +2129,7 @@ def spawn_audit_task(
     focus: str = "",
     mode: str = "readonly",
     max_passes: int | None = None,
+    auto_merge_push: bool = False,
 ) -> dict | None:
     running = active_audit_info(roadmap_path)
     if running:
@@ -1966,6 +2176,8 @@ def spawn_audit_task(
         cmd.extend(["--model", chosen_model])
     if focus.strip():
         cmd.extend(["--focus", focus.strip()])
+    if auto_merge_push and norm_mode != "readonly":
+        cmd.append("--auto-merge-push")
     proc = subprocess.Popen(
         cmd,
         cwd=str(roadmap_path.resolve().parent),

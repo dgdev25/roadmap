@@ -35,8 +35,10 @@ from .audit import (
     delete_audit_report,
     draft_ticket_enrichments,
     find_thin_tickets,
+    get_audit_branch_status,
     import_audit_findings_to_roadmap,
     latest_audit_md_path,
+    merge_and_push_audit_branch,
     parse_latest_audit,
     resequence_backlog_dependencies,
     resequence_backlog_llm,
@@ -590,6 +592,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 rel_file = (qs.get("file") or [""])[0].strip() or None
                 latest = parse_latest_audit(roadmap_path, rel_file=rel_file)
                 latest["active"] = active_audit_info(roadmap_path)
+                latest["audit_branch"] = get_audit_branch_status(roadmap_path)
                 self._send_json(200, latest)
             elif path == "/api/audit/html":
                 qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -1104,11 +1107,28 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     focus=str(incoming.get("focus", "")).strip(),
                     mode=str(incoming.get("mode", "readonly")).strip().lower() or "readonly",
                     max_passes=incoming.get("max_passes"),
+                    auto_merge_push=bool(incoming.get("auto_merge_push", False)),
                 )
                 if not run_info:
                     self._send_json(400, {"ok": False, "error": "No supported coding CLI available for audit."})
                     return
                 self._send_json(200, {"ok": True, "active": run_info})
+            elif path == "/api/audit/merge-push":
+                if active_audit_info(roadmap_path):
+                    self._send_json(409, {"ok": False, "error": "Cannot merge while an audit run is active."})
+                    return
+                incoming, _ = self._read_json_body(2048, allow_empty=True)
+                incoming = incoming or {}
+                res = merge_and_push_audit_branch(
+                    roadmap_path,
+                    branch=str(incoming.get("branch", "")).strip() or None,
+                    push=bool(incoming.get("push", True)),
+                )
+                latest = parse_latest_audit(roadmap_path)
+                latest["active"] = active_audit_info(roadmap_path)
+                latest["audit_branch"] = get_audit_branch_status(roadmap_path)
+                res["latest"] = latest
+                self._send_json(200 if res.get("ok") else 400, res)
             elif path == "/api/audit/cancel":
                 ok, msg = cancel_active_audit(roadmap_path)
                 self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
@@ -1124,6 +1144,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     del_ok, msg, deleted = delete_audit_report(roadmap_path, rel_file)
                 latest = parse_latest_audit(roadmap_path)
                 latest["active"] = active_audit_info(roadmap_path)
+                latest["audit_branch"] = get_audit_branch_status(roadmap_path)
                 self._send_json(
                     200 if del_ok else 400,
                     {"ok": del_ok, "message": msg, "error": "" if del_ok else msg, "deleted": deleted, "count": len(deleted), "latest": latest},

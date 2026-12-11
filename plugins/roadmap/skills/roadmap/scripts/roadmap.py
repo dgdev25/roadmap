@@ -269,6 +269,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run_audit.add_argument("--depth", default="quick")
     p_run_audit.add_argument("--mode", default="readonly")
     p_run_audit.add_argument("--max-passes", dest="max_passes", type=int, default=None)
+    p_run_audit.add_argument("--auto-merge-push", dest="auto_merge_push", action="store_true", default=False)
     p_run_audit.add_argument("--focus", default="")
 
     p_serve = sub.add_parser("serve", help="Run lightweight local HTTP bridge so the UI Auto-Start toggle writes to disk")
@@ -456,6 +457,7 @@ def main() -> int:
             focus=getattr(args, "focus", ""),
             mode=getattr(args, "mode", "readonly"),
             max_passes=getattr(args, "max_passes", None),
+            auto_merge_push=bool(getattr(args, "auto_merge_push", False)),
         )
     elif cmd == "serve":
         return serve_board(roadmap_path, args.port, args.open)
