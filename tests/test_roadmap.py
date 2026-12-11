@@ -1485,6 +1485,33 @@ class PlanApprovalGateTests(unittest.TestCase):
         ):
             self.assertIn(needle, prompts["builder"])
 
+    def test_parked_status_parsing_transitions_and_autostart_skip(self) -> None:
+        rm = self.root / "ROADMAP_PARKED.md"
+        rm.write_text(
+            "# Parked Test\n\n## Now\n"
+            "- [p] `PK-01` Deferred pilot task\n"
+            "- [ ] `PK-02` Active next task\n",
+            encoding="utf-8",
+        )
+        items = {it.id: it for it in roadmap.parse_roadmap(rm)}
+        self.assertEqual(items["PK-01"].status, "parked")
+        self.assertEqual(items["PK-02"].status, "todo")
+
+        # start_next_ready skips PK-01 (parked) and promotes PK-02
+        started, _ = roadmap.start_next_ready(rm, spawn=False)
+        self.assertIsNotNone(started)
+        self.assertEqual(started.id, "PK-02")
+
+        # Transition PK-02 -> parked writes [p] and PK-01 -> todo writes [ ]
+        self.assertTrue(roadmap.set_item_status(rm, "PK-02", "parked", None))
+        self.assertTrue(roadmap.set_item_status(rm, "PK-01", "todo", None))
+        txt = rm.read_text(encoding="utf-8")
+        self.assertIn("- [ ] `PK-01`", txt)
+        self.assertIn("- [p] `PK-02`", txt)
+        refreshed = {it.id: it for it in roadmap.parse_roadmap(rm)}
+        self.assertEqual(refreshed["PK-01"].status, "todo")
+        self.assertEqual(refreshed["PK-02"].status, "parked")
+
     def test_check_stale_http_endpoints_and_startup_hook(self) -> None:
         repo = self.root / "stale_srv_repo"
         repo.mkdir()

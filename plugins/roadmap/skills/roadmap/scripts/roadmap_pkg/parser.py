@@ -13,7 +13,7 @@ from pathlib import Path
 from .git_ops import check_ticket_branch_merged
 from .storage import record_completion_time, write_text_atomic
 
-CHECKBOX_RE = re.compile(r"^(\s*-\s*)\[([ xX~!/])\]\s+(.*)$")
+CHECKBOX_RE = re.compile(r"^(\s*-\s*)\[([ xX~!/pP])\]\s+(.*)$")
 STORY_HEADING_RE = re.compile(r"^(#{3,4})\s+`?([A-Z][A-Z0-9]+-\d+)`?\s*[—–-]\s*(.+)$")
 ID_PREFIX_RE = re.compile(r"^`?([A-Z][A-Z0-9]+-\d+)`?[\s:—–-]+(.+)$")
 TAG_RE = re.compile(r"\[([^\]]+)\]")
@@ -71,7 +71,7 @@ class RoadmapItem:
     id: str
     title: str
     section: str
-    status: str  # todo | in_progress | blocked | done
+    status: str  # todo | in_progress | blocked | parked | done
     tags: list[str]
     line: int
     kind: str  # checkbox | story_heading
@@ -277,8 +277,10 @@ def parse_roadmap(path: Path) -> list[RoadmapItem]:
                 status = "in_progress"
             elif "[BLOCKED]" in rest.upper():
                 status = "blocked"
-            tags = [t for t in TAG_RE.findall(rest) if t.upper() not in ("DONE", "IN PROGRESS", "BLOCKED")]
-            clean_title = re.sub(r"`\s*`", "", TAG_RE.sub("", rest)).replace("✅", "").replace("🔄", "").strip()
+            elif "[PARKED]" in rest.upper() or "⏸" in rest:
+                status = "parked"
+            tags = [t for t in TAG_RE.findall(rest) if t.upper() not in ("DONE", "IN PROGRESS", "BLOCKED", "PARKED")]
+            clean_title = re.sub(r"`\s*`", "", TAG_RE.sub("", rest)).replace("✅", "").replace("🔄", "").replace("⏸️", "").replace("⏸", "").strip()
             section = f"{current_h2} · {current_h3}" if current_h3 else current_h2
 
             details: list[str] = []
@@ -313,6 +315,8 @@ def parse_roadmap(path: Path) -> list[RoadmapItem]:
                 status = "in_progress"
             elif mark == "!":
                 status = "blocked"
+            elif mark in ("p", "P"):
+                status = "parked"
             else:
                 status = "todo"
             tags = TAG_RE.findall(body)
@@ -321,6 +325,8 @@ def parse_roadmap(path: Path) -> list[RoadmapItem]:
                 for t in tags
             ):
                 status = "blocked"
+            elif status == "todo" and any(t.strip().lower() == "parked" for t in tags):
+                status = "parked"
             im = ID_PREFIX_RE.match(body)
             if im:
                 item_id = im.group(1)
@@ -390,7 +396,7 @@ def set_item_status(
     stamp = f" ({today}, {sha[:7]})" if sha else f" ({today})"
 
     if match.kind == "checkbox":
-        mark_map = {"todo": " ", "in_progress": "~", "blocked": "!", "done": "x"}
+        mark_map = {"todo": " ", "in_progress": "~", "blocked": "!", "parked": "p", "done": "x"}
         m = CHECKBOX_RE.match(orig)
         if not m:
             return False
@@ -399,8 +405,8 @@ def set_item_status(
         lines[idx] = f"{m.group(1)}[{mark_map[new_status]}] {body}{suffix}"
         child_indent = " " * (len(orig) - len(orig.lstrip(" ")) + 2)
     else:
-        cleaned = re.sub(r"\s*(\[DONE\]|\[IN PROGRESS\]|\[BLOCKED\]|✅|🔄)\s*", " ", orig).strip()
-        badge = {"todo": "", "in_progress": " [IN PROGRESS]", "blocked": " [BLOCKED]", "done": " ✅"}[new_status]
+        cleaned = re.sub(r"\s*(\[DONE\]|\[IN PROGRESS\]|\[BLOCKED\]|\[PARKED\]|✅|🔄|⏸️|⏸)\s*", " ", orig).strip()
+        badge = {"todo": "", "in_progress": " [IN PROGRESS]", "blocked": " [BLOCKED]", "parked": " [PARKED]", "done": " ✅"}[new_status]
         lines[idx] = f"{cleaned}{badge}"
         child_indent = ""
 
@@ -501,14 +507,16 @@ def render_terminal(items: list[RoadmapItem], roadmap_path: Path, board_url: str
     done = sum(1 for i in items if i.status == "done")
     in_prog = sum(1 for i in items if i.status == "in_progress")
     blocked = sum(1 for i in items if i.status == "blocked")
+    parked = sum(1 for i in items if i.status == "parked")
     pct = int(round((done / total) * 100)) if total else 0
     bar_w = 24
     filled = int(round((done / total) * bar_w)) if total else 0
     bar = "█" * filled + "░" * (bar_w - filled)
+    parked_str = f"  {c_dim}parked: {parked}{c_reset}" if parked else ""
 
     out = [
         f"{c_bold}ROADMAP{c_reset}  [{c_green}{bar}{c_reset}] {done}/{total} ({pct}%)  "
-        f"{c_yellow}in-progress: {in_prog}{c_reset}  {c_red}blocked: {blocked}{c_reset}  (dev order)",
+        f"{c_yellow}in-progress: {in_prog}{c_reset}  {c_red}blocked: {blocked}{c_reset}{parked_str}  (dev order)",
         f"{c_dim}File:  file://{roadmap_path.resolve()}{c_reset}",
         f"{c_dim}Board: {board_url}{c_reset}",
         "",
@@ -519,6 +527,7 @@ def render_terminal(items: list[RoadmapItem], roadmap_path: Path, board_url: str
         "done": f"{c_green}[x]{c_reset}",
         "in_progress": f"{c_yellow}[~]{c_reset}",
         "blocked": f"{c_red}[!]{c_reset}",
+        "parked": f"{c_dim}[p]{c_reset}",
         "todo": "[ ]",
     }
     for it in items:

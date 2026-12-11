@@ -1146,7 +1146,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
                     return
                 new_status = str(incoming.get("status", "")).strip().lower()
-                if new_status not in ("todo", "in_progress", "blocked", "done"):
+                if new_status not in ("todo", "in_progress", "blocked", "parked", "done"):
                     self._send_json(400, {"ok": False, "error": "Invalid status"})
                     return
                 summary = str(incoming.get("summary", "")).strip() or None

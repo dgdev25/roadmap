@@ -30,6 +30,7 @@
     --orange: #C2410C; --orange-bg: #FFF7ED;
     --red:   #DC2626; --red-bg:   #FEF2F2;
     --gray:  #64748B; --gray-bg:  #F1F5F9;
+    --park:  #7C3AED; --park-bg:  rgba(124,58,237,0.10);
   }
   [data-theme="dark"] {
     --brand:        #4C9AFF;
@@ -49,6 +50,7 @@
     --orange: #FB923C; --orange-bg: rgba(234,88,12,0.22);
     --red:   #FCA5A5; --red-bg:   rgba(220,38,38,0.22);
     --gray:  #CBD5E1; --gray-bg:  rgba(100,116,139,0.22);
+    --park:  #C4B5FD; --park-bg:  rgba(139,92,246,0.20);
   }
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -302,24 +304,87 @@
 
   /* Kanban Columns */
   .board {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(260px, 1fr));
-    gap: 16px;
+    display: flex;
+    align-items: stretch;
+    gap: 14px;
     padding: 14px 28px 40px;
-    align-items: start;
   }
-  @media (max-width: 1120px) { .board { grid-template-columns: repeat(2, minmax(250px, 1fr)); } }
+  @media (max-width: 1120px) { .board { flex-wrap: wrap; } .col { flex: 1 1 300px; } }
   .col {
+    flex: 1 1 0;
+    min-width: 0;
     background: var(--surface);
     border: 1px solid var(--ink-border);
     border-radius: var(--radius-lg);
     padding: 12px;
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 10px;
-    min-width: 0;
+    min-height: 360px;
     overflow: hidden;
     box-shadow: var(--shadow);
+    transition: flex-basis 180ms ease, width 180ms ease, min-width 180ms ease, max-width 180ms ease;
   }
+  .col.col-parked { border-color: rgba(139, 92, 246, .30); }
+  .col.col-collapsed {
+    flex: 0 0 48px;
+    width: 48px;
+    min-width: 48px;
+    max-width: 48px;
+    padding: 12px 6px;
+    align-items: center;
+    cursor: pointer;
+  }
+  .col.col-collapsed:hover { border-color: var(--brand); }
+  .col.col-parked.col-collapsed { background: linear-gradient(180deg, var(--park-bg), transparent 36%), var(--surface); }
+  .col.col-parked.col-collapsed:hover { border-color: var(--park); }
+  .col.col-blocked.col-collapsed { background: linear-gradient(180deg, var(--red-bg), transparent 36%), var(--surface); }
+  .col.col-blocked.col-collapsed:hover { border-color: var(--red); }
+  .col-rail {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    height: 100%;
+    user-select: none;
+  }
+  .col.col-collapsed .col-rail { display: flex; }
+  .col.col-collapsed > :not(.col-rail) { display: none; }
+  .rail-chev {
+    width: 26px; height: 26px; border-radius: 6px;
+    display: grid; place-items: center;
+    background: var(--ink-bg); border: 1px solid var(--ink-border);
+    color: var(--ink-2); font-size: 12px; font-weight: 700;
+  }
+  .rail-label {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .col-collapse-btn {
+    border: 1px solid var(--ink-border);
+    background: var(--ink-bg);
+    color: var(--ink-muted);
+    border-radius: 5px;
+    padding: 1px 6px;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    line-height: 1.4;
+  }
+  .col-collapse-btn:hover { border-color: var(--brand); color: var(--brand); }
+  .col-parked .card { opacity: .86; border-style: dashed; }
+  .col-parked .card:hover { opacity: 1; border-style: solid; border-color: var(--park); }
+  .badge-purple { background: var(--park-bg); color: var(--park); }
   .col-head {
     display: flex; justify-content: space-between; align-items: center;
     padding: 4px 4px 10px;
@@ -352,7 +417,7 @@
   .lane-title { font-weight: 700; font-size: 14px; color: var(--ink); }
   .lane-grid {
     display: grid;
-    grid-template-columns: repeat(4, minmax(220px, 1fr));
+    grid-template-columns: repeat(5, minmax(180px, 1fr));
     gap: 12px;
     padding: 14px;
   }
@@ -1417,17 +1482,29 @@ const QUICK_FILTERS = [
 ];
 
 const COLS = [
-  { key: "todo",        label: "To Do",       dot: "#64748B" },
-  { key: "in_progress", label: "In Progress", dot: "#22C55E" },
-  { key: "blocked",     label: "Blocked",     dot: "#DC2626" },
-  { key: "done",        label: "Done",        dot: "#15803D" },
+  { key: "todo",        label: "To Do",       dot: "#64748B", collapsible: false },
+  { key: "in_progress", label: "In Progress", dot: "#22C55E", collapsible: false },
+  { key: "blocked",     label: "Blocked",     dot: "#DC2626", collapsible: true, defaultCollapsed: false },
+  { key: "parked",      label: "Parked",      dot: "#8B5CF6", collapsible: true, defaultCollapsed: true },
+  { key: "done",        label: "Done",        dot: "#15803D", collapsible: false },
 ];
 const STATUS_BADGE = {
   todo:        ["To Do", "badge-gray"],
   in_progress: ["In Progress", "badge-brand"],
   blocked:     ["Blocked", "badge-red"],
+  parked:      ["Parked", "badge-purple"],
   done:        ["Done", "badge-green"],
 };
+function isColCollapsed(col) {
+  if (!col.collapsible) return false;
+  const saved = localStorage.getItem(`roadmap_col_collapsed_${col.key}`);
+  if (saved === "1") return true;
+  if (saved === "0") return false;
+  return Boolean(col.defaultCollapsed);
+}
+function setColCollapsed(colKey, val) {
+  try { localStorage.setItem(`roadmap_col_collapsed_${colKey}`, val ? "1" : "0"); } catch (_) {}
+}
 
 const savedTheme = localStorage.getItem("roadmap_theme") || "dark";
 document.documentElement.setAttribute("data-theme", savedTheme);
@@ -2300,10 +2377,60 @@ function render() {
     for (const col of COLS) {
       const colItems = sortColItems(col.key, list.filter((i) => i.status === col.key));
       const sec = document.createElement("section");
-      sec.className = "col";
-      sec.innerHTML = `<div class="col-head"><div class="col-head-left"><span class="col-dot" style="background:${col.dot}"></span><span class="col-title">${col.label}</span></div><span class="col-count">${colItems.length}</span></div>`;
-      if (colItems.length === 0) sec.innerHTML += `<div class="empty">No matching tickets</div>`;
-      else colItems.forEach((it) => sec.appendChild(makeCard(it)));
+      const collapsed = isColCollapsed(col);
+      sec.className = "col"
+        + (col.key === "parked" ? " col-parked" : "")
+        + (col.key === "blocked" ? " col-blocked" : "")
+        + (collapsed ? " col-collapsed" : "");
+      sec.dataset.colKey = col.key;
+      if (col.collapsible) {
+        const rail = document.createElement("div");
+        rail.className = "col-rail";
+        rail.setAttribute("role", "button");
+        rail.tabIndex = 0;
+        rail.title = `Expand ${col.label} column`;
+        rail.setAttribute("aria-label", `Expand ${col.label} column (${colItems.length})`);
+        rail.innerHTML = `<span class="rail-chev" aria-hidden="true">▸</span><span class="col-count">${colItems.length}</span><span class="rail-label"><span class="col-dot" style="background:${col.dot}"></span>${col.label}</span>`;
+        const expandCol = () => {
+          setColCollapsed(col.key, false);
+          render();
+        };
+        rail.onclick = expandCol;
+        rail.onkeydown = (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            expandCol();
+          }
+        };
+        sec.appendChild(rail);
+      }
+      const head = document.createElement("div");
+      head.className = "col-head";
+      head.innerHTML = `<div class="col-head-left"><span class="col-dot" style="background:${col.dot}"></span><span class="col-title">${col.label}</span></div><div style="display:flex;align-items:center;gap:6px;"><span class="col-count">${colItems.length}</span>${col.collapsible ? `<button type="button" class="col-collapse-btn" data-collapse-col="${col.key}" title="Collapse ${col.label} column" aria-label="Collapse ${col.label} column">◂</button>` : ""}</div>`;
+      sec.appendChild(head);
+      if (col.collapsible) {
+        const cbtn = head.querySelector("[data-collapse-col]");
+        if (cbtn) {
+          cbtn.onclick = () => {
+            setColCollapsed(col.key, true);
+            render();
+          };
+        }
+      }
+      if (col.key === "parked") {
+        const note = document.createElement("div");
+        note.style.cssText = "font-size:11px;color:var(--ink-muted);padding:5px 8px;border-radius:6px;background:var(--park-bg);";
+        note.textContent = "Skipped by Auto-Start · Move to To Do when ready";
+        sec.appendChild(note);
+      }
+      if (colItems.length === 0) {
+        const emp = document.createElement("div");
+        emp.className = "empty";
+        emp.textContent = "No matching tickets";
+        sec.appendChild(emp);
+      } else {
+        colItems.forEach((it) => sec.appendChild(makeCard(it)));
+      }
       board.appendChild(sec);
     }
     mount.appendChild(board);
@@ -3593,6 +3720,7 @@ function openModal(id, preferredTab) {
             <option value="todo" ${it.status === "todo" ? "selected" : ""}>To Do</option>
             <option value="in_progress" ${it.status === "in_progress" ? "selected" : ""}>In Progress</option>
             <option value="blocked" ${it.status === "blocked" ? "selected" : ""}>Blocked</option>
+            <option value="parked" ${it.status === "parked" ? "selected" : ""}>Parked</option>
             <option value="done" ${it.status === "done" ? "selected" : ""}>Done</option>
           </select>
         </div>` : ""}
@@ -3647,7 +3775,7 @@ function openModal(id, preferredTab) {
           showBlockForm();
           return;
         }
-        const lblMap = { todo: "To Do", in_progress: "In Progress", done: "Done" };
+        const lblMap = { todo: "To Do", in_progress: "In Progress", parked: "Parked", done: "Done" };
         const ok = await setStatus(val, lblMap[val] || val);
         if (!ok) sideSel.value = it.status;
       };
@@ -3887,6 +4015,8 @@ function openModal(id, preferredTab) {
         });
       }
       if (it.status === "blocked") addAction("In Progress", "", () => setStatus("in_progress", "In Progress"), runningLock);
+      if (it.status === "parked") addAction("Unpark", "", () => setStatus("todo", "To Do"), runningLock);
+      else if (it.status !== "done") addAction("Park", "", () => setStatus("parked", "Parked"), runningLock);
       if (it.status !== "blocked" && it.status !== "done") addAction("Block", "btn-block", showBlockForm, runningLock);
       if (it.status !== "done") addAction("Mark Done", "btn-done", () => setStatus("done", "Done"), runningLock);
     }

@@ -211,9 +211,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_board.add_argument("file", nargs="?", default="ROADMAP.md")
     p_board.add_argument("--open", action="store_true")
 
-    p_set = sub.add_parser("set", help="Move an item to todo|in_progress|blocked|done and update board")
+    p_set = sub.add_parser("set", help="Move an item to todo|in_progress|blocked|parked|done and update board")
     p_set.add_argument("id")
-    p_set.add_argument("status", choices=["todo", "in_progress", "blocked", "done"])
+    p_set.add_argument("status", choices=["todo", "in_progress", "blocked", "parked", "done"])
     p_set.add_argument("--sha", default=None)
     p_set.add_argument("--summary", default=None, help="Short summary of what was built and verified (saved under the ticket when done)")
     p_set.add_argument("--detail", action="append", default=[], help="Detailed bullet of what was built/verified (repeatable)")

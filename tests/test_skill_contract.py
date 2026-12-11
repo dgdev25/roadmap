@@ -57,7 +57,7 @@ def _normalize(args: str) -> list[str]:
     args = args.replace("<ID>", "APP-01")
     args = re.sub(r"<[^<>]*>", "x", args)
     args = re.sub(r"\b(on|off)\|(on|off)\b", r"\1", args)
-    args = re.sub(r"\b(todo|in_progress|blocked|done)(\|(todo|in_progress|blocked|done))+\b", r"\1", args)
+    args = re.sub(r"\b(todo|in_progress|blocked|parked|done)(\|(todo|in_progress|blocked|parked|done))+\b", r"\1", args)
     args = re.sub(r"\[([A-Z]+)\]", "", args)  # optional placeholders such as [ID]
     return shlex.split(args)
 
@@ -132,9 +132,9 @@ class BehaviouralPromiseTests(unittest.TestCase):
         parser = roadmap.build_parser()
         set_parser = parser._subparsers._group_actions[0].choices["set"]  # noqa: SLF001
         status_action = next(a for a in set_parser._actions if a.dest == "status")  # noqa: SLF001
-        self.assertEqual(set(status_action.choices), {"todo", "in_progress", "blocked", "done"})
+        self.assertEqual(set(status_action.choices), {"todo", "in_progress", "blocked", "parked", "done"})
         docs = self.skill + self.workflow
-        for status in ("in_progress", "blocked", "done"):  # `todo` is the implicit starting state
+        for status in ("in_progress", "blocked", "parked", "done"):  # `todo` is the implicit starting state
             self.assertTrue(f"set <ID> {status}" in docs or f"`{status}`" in docs,
                             f"status {status!r} is never documented for the agent")
 
