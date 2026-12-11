@@ -25,7 +25,7 @@ test.describe("Kanban board", () => {
     await expect(page.locator("#kpi-pct")).toHaveText("14%");
     await expect(page.locator("#kpi-frac")).toContainText("1 / 7");
     await expect(page.locator("#kpi-next")).toContainText("AA-02");
-    await expect(page.locator("#kpi-prog")).toHaveText("1");
+    await expect(page.locator("#kpi-parked")).toHaveText("0");
     await expect(page.locator("#kpi-epics")).toHaveText("0 / 2");
   });
 

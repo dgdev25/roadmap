@@ -1095,10 +1095,10 @@
     <button class="next-btn" id="kpi-next" type="button">Loading...</button>
     <div class="kpi-sub">All dependencies met</div>
   </div>
-  <div class="kpi">
-    <div class="kpi-lbl">In Progress</div>
-    <div class="kpi-val" id="kpi-prog">1</div>
-    <div class="kpi-sub">Agent working</div>
+  <div class="kpi" id="kpi-parked-card" style="cursor:pointer;" title="Click to expand Parked column">
+    <div class="kpi-lbl">Parked</div>
+    <div class="kpi-val" id="kpi-parked" style="color:var(--park);">0</div>
+    <div class="kpi-sub">On hold / deferred</div>
   </div>
   <div class="kpi">
     <div class="kpi-lbl">Waiting / Blocked</div>
@@ -2647,7 +2647,7 @@ function updateKpis() {
   const total = activePool.length;
   const done = activePool.filter((i) => i.status === "done").length;
   const pct = total ? Math.round((done / total) * 100) : 0;
-  const inProg = activePool.filter((i) => i.status === "in_progress").length;
+  const parked = activePool.filter((i) => i.status === "parked").length;
   const wait = activePool.filter((i) => i.status === "blocked" || (i.status !== "done" && i.waiting_on.length > 0)).length;
   const realEpics = EPICS.filter((e) => e.id !== "all");
   const epicsDone = realEpics.filter((e) => {
@@ -2658,7 +2658,7 @@ function updateKpis() {
   document.getElementById("kpi-pct").textContent = pct + "%";
   document.getElementById("kpi-frac").textContent = `${done} / ${total} tickets shipped`;
   document.getElementById("kpi-fill").style.width = pct + "%";
-  document.getElementById("kpi-prog").textContent = String(inProg);
+  document.getElementById("kpi-parked").textContent = String(parked);
   document.getElementById("kpi-wait").textContent = String(wait);
   document.getElementById("kpi-epics").textContent = `${epicsDone} / ${realEpics.length}`;
 
@@ -5843,6 +5843,17 @@ const archBackdropEl = document.getElementById("archived-backdrop");
 if (archBackdropEl) archBackdropEl.onclick = (e) => { if (e.target.id === "archived-backdrop") archBackdropEl.classList.remove("open"); };
 const archSearchEl = document.getElementById("arch-search");
 if (archSearchEl) archSearchEl.oninput = renderArchivedModal;
+
+const kpiParkedCard = document.getElementById("kpi-parked-card");
+if (kpiParkedCard) {
+  kpiParkedCard.onclick = () => {
+    setColCollapsed("parked", false);
+    if (viewMode !== "board") setViewMode("board");
+    else render();
+    const colEl = document.querySelector(".col.col-parked");
+    if (colEl) colEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+  };
+}
 
 updateCommitsNavBadge();
 setInterval(() => pollBoardState(false), 3000);
