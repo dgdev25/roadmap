@@ -2422,6 +2422,20 @@ class ArchivedTicketTests(unittest.TestCase):
         st = subprocess.check_output(["git", "status", "--porcelain"], cwd=self.repo, text=True)
         self.assertIn("A  wip.txt", st)
 
+    def test_builder_prompt_includes_scoping_followup_ticket_rule(self) -> None:
+        import roadmap_pkg.runner as runner_mod
+
+        items = roadmap.parse_roadmap(self.rm)
+        prompts = runner_mod._stage_prompts(
+            items[0],
+            self.rm,
+            self.repo / "plan.md",
+            True,
+            True,
+        )
+        self.assertIn("SCOPING / DESIGN / ADR-ONLY TICKET RULE", prompts["builder"])
+        self.assertIn("- [p]", prompts["builder"])
+
 
 if __name__ == "__main__":
     unittest.main()

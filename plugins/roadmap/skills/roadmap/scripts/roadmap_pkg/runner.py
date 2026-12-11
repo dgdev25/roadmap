@@ -704,7 +704,14 @@ def _stage_prompts(
         + ("Planner already captured any needed skill guidance in the plan. " if has_planner else "focus directly on the target files and acceptance criteria. ")
         + "Go straight to code, tests, commit, and finish.\n"
     )
-    builder_prompt = header + "Role: BUILDER.\n" + skill_fast_rule + builder_steps + builder_tail
+    scope_followup_rule = (
+        "SCOPING / DESIGN / ADR-ONLY TICKET RULE:\n"
+        "- If this ticket is a scoping, design, research, or ADR-only task that defines follow-up implementation work rather than shipping the full feature code, "
+        f"do NOT leave those follow-up tickets buried inside a docs file — append them directly into {roadmap_path.resolve()} (under the same epic) "
+        "as Parked (`- [p]`) tickets with `[depends: ...]` and structured `Story:`, `Technical Context:`, `Files:`, `Verify:`, and `Guardrails:` bullets (plus `[UI: HTML Mockup First]` for UI tickets) so the board tracks them for review. "
+        "Only append new follow-up tickets; never modify existing ticket checkboxes.\n"
+    )
+    builder_prompt = header + "Role: BUILDER.\n" + skill_fast_rule + scope_followup_rule + builder_steps + builder_tail
     tester_prompt = (
         header
         + "Role: TESTER (Final Verification Stage).\n"
