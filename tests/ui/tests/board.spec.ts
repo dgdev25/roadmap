@@ -57,9 +57,11 @@ test.describe("Kanban board", () => {
     await expect(page.locator("#mount .card")).toHaveCount(3);
     await page.locator("#clear-filters").click();
 
-    await page.locator("#hide-done-btn").click();
-    await expect(page.locator("#hide-done-btn")).toHaveAttribute("aria-checked", "true");
-    await expect(card(page, "AA-01")).toHaveCount(0);
+    await page.locator('[data-collapse-col="done"]').click();
+    await expect(page.locator('.col.col-done')).toHaveClass(/col-collapsed/);
+    await expect(card(page, "AA-01")).not.toBeVisible();
+    await page.locator('.col.col-done .col-rail').click();
+    await expect(card(page, "AA-01")).toBeVisible();
     expect(pageErrors).toEqual([]);
   });
 

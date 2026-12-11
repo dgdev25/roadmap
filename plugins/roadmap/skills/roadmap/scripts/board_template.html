@@ -340,6 +340,8 @@
   .col.col-parked.col-collapsed:hover { border-color: var(--park); }
   .col.col-blocked.col-collapsed { background: linear-gradient(180deg, var(--red-bg), transparent 36%), var(--surface); }
   .col.col-blocked.col-collapsed:hover { border-color: var(--red); }
+  .col.col-done.col-collapsed { background: linear-gradient(180deg, var(--green-bg), transparent 36%), var(--surface); }
+  .col.col-done.col-collapsed:hover { border-color: var(--green); }
   .col-rail {
     display: none;
     flex-direction: column;
@@ -1063,10 +1065,6 @@
       <button type="button" role="switch" aria-checked="false" id="auto-start-btn" class="toggle-switch"></button>
       Auto-Start
     </label>
-    <label class="toggle-lbl" for="hide-done-btn">
-      <button type="button" role="switch" aria-checked="false" id="hide-done-btn" class="toggle-switch"></button>
-      Hide Done
-    </label>
     <span class="result-meta" id="result-meta"></span>
     <button type="button" class="clear-link" id="clear-filters" hidden>Reset</button>
     <button type="button" class="btn" id="archived-btn" hidden title="View archived tickets (hidden from board, kept in ROADMAP.md for history scanning)" style="padding:4px 9px;font-size:11.5px;color:var(--ink-muted);">Archived (0)</button>
@@ -1569,7 +1567,7 @@ const COLS = [
   { key: "in_progress", label: "In Progress", dot: "#22C55E", collapsible: false },
   { key: "blocked",     label: "Blocked",     dot: "#DC2626", collapsible: true, defaultCollapsed: false },
   { key: "parked",      label: "Parked",      dot: "#8B5CF6", collapsible: true, defaultCollapsed: true },
-  { key: "done",        label: "Done",        dot: "#15803D", collapsible: false },
+  { key: "done",        label: "Done",        dot: "#15803D", collapsible: true, defaultCollapsed: false },
 ];
 const STATUS_BADGE = {
   todo:        ["To Do", "badge-gray"],
@@ -1596,7 +1594,6 @@ document.documentElement.setAttribute("data-theme", savedTheme);
 let activeEpic = sessionStorage.getItem("roadmap_epic") || "all";
 if (!EPICS.some((e) => e.id === activeEpic)) activeEpic = "all";
 let activeQuick = sessionStorage.getItem("roadmap_quick") || "all";
-let hideDone = sessionStorage.getItem("roadmap_hide_done") === "1";
 let autoStart = Boolean(ROADMAP_META && ROADMAP_META.auto_start);
 const urlView = new URLSearchParams(location.search).get("view");
 let viewMode = urlView || sessionStorage.getItem("roadmap_view") || "board";
@@ -1689,16 +1686,10 @@ document.getElementById("auto-start-btn").onclick = async () => {
   }
 };
 
-document.getElementById("hide-done-btn").onclick = () => {
-  hideDone = !hideDone;
-  sessionStorage.setItem("roadmap_hide_done", hideDone ? "1" : "0");
-  render();
-};
 document.getElementById("clear-filters").onclick = () => {
-  activeEpic = "all"; activeQuick = "all"; hideDone = false; searchQ = "";
+  activeEpic = "all"; activeQuick = "all"; searchQ = "";
   sessionStorage.setItem("roadmap_epic", "all");
   sessionStorage.setItem("roadmap_quick", "all");
-  sessionStorage.setItem("roadmap_hide_done", "0");
   sessionStorage.setItem("roadmap_filter", "");
   document.getElementById("search").value = "";
   render();
@@ -2579,7 +2570,6 @@ function filteredItems() {
   return ITEMS.filter((it) => {
     if (it.status === "archived") return false;
     if (activeEpic !== "all" && it.epic !== activeEpic) return false;
-    if (hideDone && it.status === "done") return false;
     if (activeQuick === "ready" && !(it.status === "todo" && it.waiting_on.length === 0)) return false;
     if (activeQuick === "active" && it.status !== "in_progress") return false;
     if (activeQuick === "waiting" && it.waiting_on.length === 0 && it.status !== "blocked") return false;
@@ -2642,9 +2632,8 @@ function renderToolbar(shownCount) {
   }
 
   document.getElementById("auto-start-btn").setAttribute("aria-checked", String(autoStart));
-  document.getElementById("hide-done-btn").setAttribute("aria-checked", String(hideDone));
   document.getElementById("result-meta").textContent = `${shownCount} of ${boardItems.length}`;
-  const hasFilters = activeEpic !== "all" || activeQuick !== "all" || hideDone || searchQ !== "";
+  const hasFilters = activeEpic !== "all" || activeQuick !== "all" || searchQ !== "";
   document.getElementById("clear-filters").hidden = !hasFilters;
   const archBtn = document.getElementById("archived-btn");
   if (archBtn) {
@@ -2882,6 +2871,7 @@ function render() {
       sec.className = "col"
         + (col.key === "parked" ? " col-parked" : "")
         + (col.key === "blocked" ? " col-blocked" : "")
+        + (col.key === "done" ? " col-done" : "")
         + (collapsed ? " col-collapsed" : "");
       sec.dataset.colKey = col.key;
       if (col.collapsible) {
