@@ -1286,6 +1286,27 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 if not item:
                     self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
                     return
+                if item.waiting_on:
+                    by_id = {i.id.upper(): i for i in items}
+                    cur = item
+                    seen: set[str] = {cur.id.upper()}
+                    while cur.waiting_on:
+                        nxt_id = cur.waiting_on[0].upper()
+                        if nxt_id in seen or nxt_id not in by_id:
+                            break
+                        seen.add(nxt_id)
+                        cur = by_id[nxt_id]
+                    first_prereq = cur.id if cur.id.upper() != item.id.upper() else item.waiting_on[0]
+                    self._send_json(
+                        409,
+                        {
+                            "ok": False,
+                            "error": f"Cannot start {item.id} out of order: waiting on {', '.join(item.waiting_on)}. Complete {first_prereq} first.",
+                            "waiting_on": list(item.waiting_on),
+                            "next_prerequisite": first_prereq,
+                        },
+                    )
+                    return
                 was_blocked = item.status == "blocked"
                 fresh = bool(incoming.get("fresh", False))
                 req_stage = str(incoming.get("start_stage", "")).strip().lower()

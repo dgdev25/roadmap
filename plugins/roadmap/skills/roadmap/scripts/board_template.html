@@ -4505,25 +4505,67 @@ function openModal(id, preferredTab) {
       const runningLock = isRunningHere
         ? { disabled: true, title: "Agent is running — cancel the run first to change status" }
         : {};
+      const byIdMap = new Map(ITEMS.filter((x) => x.status !== "archived").map((x) => [x.id.toUpperCase(), x]));
+      const prereqs = (it.depends_on || []).map((d) => byIdMap.get(String(d).toUpperCase())).filter(Boolean).sort((a, b) => a.order - b.order);
+      const nextDeps = ITEMS.filter((x) => x.status !== "archived" && (x.depends_on || []).some((d) => String(d).toUpperCase() === it.id.toUpperCase())).sort((a, b) => a.order - b.order);
+      const inChain = prereqs.length > 0 || nextDeps.length > 0;
+      let earliestUnmet = null;
+      if (it.waiting_on && it.waiting_on.length > 0) {
+        let cur = it;
+        const seen = new Set([cur.id.toUpperCase()]);
+        while (cur && cur.waiting_on && cur.waiting_on.length > 0) {
+          const nxtId = String(cur.waiting_on[0]).toUpperCase();
+          if (seen.has(nxtId) || !byIdMap.has(nxtId)) break;
+          seen.add(nxtId);
+          cur = byIdMap.get(nxtId);
+        }
+        if (cur && cur.id.toUpperCase() !== it.id.toUpperCase()) earliestUnmet = cur;
+      }
+      const startTicketById = async (targetIt) => {
+        showModalErr("");
+        const res = await fetch(`/api/ticket/${encodeURIComponent(targetIt.id)}/start`, {
+          method: "POST", headers: apiHeaders(), body: JSON.stringify({}),
+        });
+        const d = await res.json().catch(() => ({}));
+        const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
+        const okMsg = d.started
+          ? (d.resumed_from ? `Resumed ${targetIt.id} from ${d.resumed_from} (${d.agent})` : `Started ${targetIt.id} (${d.stage}: ${d.agent})`)
+          : `Marked ${targetIt.id} In Progress`;
+        showToast(res.ok ? okMsg : errMsg);
+        if (!res.ok) showModalErr(errMsg);
+        if (res.ok) { await pollBoardState(true); openModal(targetIt.id, d.started ? "agent" : undefined); }
+      };
+
       if (it.status === "archived") {
         addAction("Restore to Backlog", "btn-approve", () => setStatus("todo", "To Do"), runningLock);
       } else {
         if (it.status !== "done" && !isRunningHere) {
-          const startLabel = stoppedStageLabel ? `Resume from ${stoppedStageLabel}` : "Run Ticket";
-          addAction(startLabel, "btn-approve", async () => {
-            showModalErr("");
-            const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/start`, {
-              method: "POST", headers: apiHeaders(), body: JSON.stringify({}),
-            });
-            const d = await res.json().catch(() => ({}));
-            const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
-            const okMsg = d.started
-              ? (d.resumed_from ? `Resumed ${it.id} from ${d.resumed_from} (${d.agent})` : `Started ${it.id} (${d.stage}: ${d.agent})`)
-              : `Marked ${it.id} In Progress`;
-            showToast(res.ok ? okMsg : errMsg);
-            if (!res.ok) showModalErr(errMsg);
-            if (res.ok) { await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined); }
-          });
+          if (earliestUnmet) {
+            const prereqRunning = Boolean(activeRunFor(earliestUnmet.id));
+            if (prereqRunning) {
+              addAction(`View ${earliestUnmet.id} (Running) →`, "btn-approve", () => openModal(earliestUnmet.id, "agent"), {
+                title: `${it.id} depends on ${it.waiting_on.join(", ")} — ${earliestUnmet.id} is currently running`,
+              });
+            } else {
+              addAction(`Run ${earliestUnmet.id} First →`, "btn-approve", () => startTicketById(earliestUnmet), {
+                title: `${it.id} depends on ${it.waiting_on.join(", ")} — run prerequisite ${earliestUnmet.id} first to preserve chain order`,
+              });
+            }
+          } else {
+            const startLabel = stoppedStageLabel ? `Resume from ${stoppedStageLabel}` : "Run Ticket";
+            addAction(startLabel, "btn-approve", () => startTicketById(it));
+          }
+        } else if (it.status === "done" && inChain) {
+          const nextReadyDep = nextDeps.find((x) => x.status !== "done" && (!x.waiting_on || x.waiting_on.length === 0));
+          if (nextReadyDep) {
+            if (activeRunFor(nextReadyDep.id)) {
+              addAction(`View ${nextReadyDep.id} (Running) →`, "btn-approve", () => openModal(nextReadyDep.id, "agent"));
+            } else {
+              addAction(`Run Next: ${nextReadyDep.id} →`, "btn-approve", () => startTicketById(nextReadyDep), {
+                title: `Start the next ticket in this dependency chain (${nextReadyDep.id})`,
+              });
+            }
+          }
         }
         if (it.status !== "done" && !isRunningHere) {
           addAction("✦ Enrich", "btn-enrich", async () => {
@@ -4539,10 +4581,33 @@ function openModal(id, preferredTab) {
       }
     }
   }
-  document.getElementById("m-prev").disabled = idx === 0;
-  document.getElementById("m-next").disabled = idx === ITEMS.length - 1;
-  document.getElementById("m-prev").onclick = () => idx > 0 && openModal(ITEMS[idx - 1].id);
-  document.getElementById("m-next").onclick = () => idx < ITEMS.length - 1 && openModal(ITEMS[idx + 1].id);
+  const byIdNav = new Map(ITEMS.filter((x) => x.status !== "archived").map((x) => [x.id.toUpperCase(), x]));
+  const navPrereqs = (it.depends_on || []).map((d) => byIdNav.get(String(d).toUpperCase())).filter(Boolean).sort((a, b) => a.order - b.order);
+  const navNextDeps = ITEMS.filter((x) => x.status !== "archived" && (x.depends_on || []).some((d) => String(d).toUpperCase() === it.id.toUpperCase())).sort((a, b) => a.order - b.order);
+  const navInChain = navPrereqs.length > 0 || navNextDeps.length > 0;
+  const prevBtn = document.getElementById("m-prev");
+  const nextBtn = document.getElementById("m-next");
+  if (navInChain) {
+    const prevChain = navPrereqs[0] || null;
+    const nextChain = navNextDeps[0] || null;
+    prevBtn.textContent = prevChain ? `← ${prevChain.id}` : "Previous";
+    prevBtn.disabled = !prevChain;
+    prevBtn.title = prevChain ? `Previous in dependency chain: ${prevChain.id}` : "Start of dependency chain";
+    prevBtn.onclick = () => prevChain && openModal(prevChain.id);
+    nextBtn.textContent = nextChain ? `Next: ${nextChain.id} →` : "End of Chain";
+    nextBtn.disabled = !nextChain;
+    nextBtn.title = nextChain ? `Next in dependency chain: ${nextChain.id}` : "End of dependency chain";
+    nextBtn.onclick = () => nextChain && openModal(nextChain.id);
+  } else {
+    prevBtn.textContent = "Previous";
+    prevBtn.title = "";
+    prevBtn.disabled = idx === 0;
+    prevBtn.onclick = () => idx > 0 && openModal(ITEMS[idx - 1].id);
+    nextBtn.textContent = "Next in Dev Order";
+    nextBtn.title = "";
+    nextBtn.disabled = idx === ITEMS.length - 1;
+    nextBtn.onclick = () => idx < ITEMS.length - 1 && openModal(ITEMS[idx + 1].id);
+  }
   const backdrop = document.getElementById("modal-backdrop");
   if (!backdrop.classList.contains("open")) {
     lastModalTrigger = document.activeElement;
