@@ -2392,6 +2392,36 @@ class ArchivedTicketTests(unittest.TestCase):
         ar02 = next(s for s in report["stale"] if s["id"] == "AR-02")
         self.assertTrue(any(sig["kind"] == "history_match" and "AR-01" in sig["summary"] for sig in ar02["signals"]))
 
+    def test_apply_ticket_enrichments_auto_commits_only_roadmap(self) -> None:
+        import roadmap_pkg.audit as audit_mod
+
+        # Create an unrelated dirty file that must NOT be swept into the enrichment commit
+        unrelated = self.repo / "wip.txt"
+        unrelated.write_text("unrelated work\n", encoding="utf-8")
+        subprocess.run(["git", "add", "wip.txt"], cwd=self.repo, check=True)
+
+        res = audit_mod.apply_ticket_enrichments(
+            self.rm,
+            [{
+                "id": "AR-02",
+                "title": "Clean up stale ports",
+                "story": "As a developer, I want stale ports cleaned up so startup succeeds.",
+                "technical_context": "Port cleanup only matched dev mode.",
+                "files": ["start.sh:10"],
+                "verify": "bash -n start.sh",
+            }],
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["applied"], ["AR-02"])
+        self.assertTrue(res["committed"])
+        last_files = subprocess.check_output(
+            ["git", "show", "--name-only", "--format=", "HEAD"], cwd=self.repo, text=True
+        ).splitlines()
+        self.assertEqual([f for f in last_files if f.strip()], ["ROADMAP.md"])
+        # Unrelated staged file remains staged and uncommitted
+        st = subprocess.check_output(["git", "status", "--porcelain"], cwd=self.repo, text=True)
+        self.assertIn("A  wip.txt", st)
+
 
 if __name__ == "__main__":
     unittest.main()

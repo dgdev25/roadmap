@@ -1623,11 +1623,34 @@ def apply_ticket_enrichments(roadmap_path: Path, drafts: list[dict]) -> dict:
             lines[idx + 1:end] = replacement_block
             applied.append(match.id)
 
+        committed = False
         if applied:
             write_text_atomic(resolved_rm, "\n".join(lines) + "\n")
+            repo_root = resolved_rm.parent
+            if is_git_repo(repo_root):
+                try:
+                    rel_rm = resolved_rm.relative_to(repo_root).as_posix()
+                except ValueError:
+                    rel_rm = resolved_rm.name
+                # Only auto-commit if ROADMAP.md is tracked or modified in git; commit ONLY ROADMAP.md (-o)
+                ls_chk = subprocess.run(
+                    ["git", "-C", str(repo_root), "ls-files", "--error-unmatch", "--", rel_rm],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+                if ls_chk.returncode == 0:
+                    id_summary = ", ".join(reversed(applied[:5])) + (f" (+{len(applied) - 5} more)" if len(applied) > 5 else "")
+                    c_res = subprocess.run(
+                        ["git", "-C", str(repo_root), "commit", "-o", "-m", f"chore(roadmap): enrich {id_summary}", "--", rel_rm],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        check=False,
+                    )
+                    committed = c_res.returncode == 0
 
     applied.reverse()
-    return {"ok": True, "applied": applied, "count": len(applied), "errors": errors}
+    return {"ok": True, "applied": applied, "count": len(applied), "committed": committed, "errors": errors}
 
 
 def _insert_block_before_heading(lines: list[str], block_lines: list[str], heading_re: str) -> None:
