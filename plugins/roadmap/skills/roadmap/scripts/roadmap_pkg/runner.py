@@ -22,6 +22,7 @@ from .cli_models import (
     detect_installed_clis,
     effective_models,
     effective_roles,
+    failover_candidates,
 )
 from .git_ops import (
     auto_commit_and_push_roadmap,
@@ -145,7 +146,14 @@ def cancel_active_run(roadmap_path: Path, item_id: str | None = None) -> tuple[b
             except Exception:
                 pass
     if act.get("id"):
-        record_run_status(roadmap_path, tid, "cancelled", stage=act.get("stage"), message="Cancelled by user")
+        record_run_status(
+            roadmap_path,
+            tid,
+            "cancelled",
+            stage=act.get("stage"),
+            agent=act.get("agent"),
+            message="Cancelled by user",
+        )
     return killed, f"Cancelled active pipeline for {tid} (PID {pid})."
 
 
@@ -245,10 +253,12 @@ def record_run_status(
     exit_code: int | None = None,
     message: str = "",
     question: str = "",
+    agent: str | None = None,
+    failover_from: str | None = None,
 ) -> None:
     rdir = runs_dir_for(roadmap_path)
     sp = run_status_path_for(roadmap_path, item_id)
-    payload = {
+    payload: dict[str, object] = {
         "id": item_id,
         "state": state,
         "stage": stage,
@@ -257,10 +267,47 @@ def record_run_status(
         "question": question.strip(),
         "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    if agent:
+        payload["agent"] = agent
+    if failover_from:
+        payload["failover_from"] = failover_from
     try:
         write_text_atomic(sp, json.dumps(payload, indent=2) + "\n", allowed_root=rdir)
     except Exception:
         pass
+
+
+_STAGE_ORDER = ("planner", "builder", "tester")
+_RESUMABLE_STOPPED_STATES = frozenset({"failed", "cancelled", "needs_review"})
+
+
+def last_stopped_stage(roadmap_path: Path, item_id: str) -> str | None:
+    """Return the stage where `item_id` last stopped (failed/cancelled/needs_review), or None."""
+    rs = load_run_statuses(roadmap_path).get(item_id.upper())
+    if not isinstance(rs, dict):
+        return None
+    if rs.get("state") not in _RESUMABLE_STOPPED_STATES:
+        return None
+    stage = str(rs.get("stage") or "").strip().lower()
+    return stage if stage in _STAGE_ORDER else None
+
+
+def _resolve_start_index(stages: list[tuple[str, str]], start_stage: str | None) -> int:
+    """Resolve `start_stage` to an index in `stages`, falling back to the nearest earlier enabled stage."""
+    if not start_stage or not stages:
+        return 0
+    norm = start_stage.strip().lower()
+    names = [s[0] for s in stages]
+    if norm in names:
+        return names.index(norm)
+    if norm not in _STAGE_ORDER:
+        return 0
+    target_rank = _STAGE_ORDER.index(norm)
+    best = 0
+    for i, name in enumerate(names):
+        if name in _STAGE_ORDER and _STAGE_ORDER.index(name) <= target_rank:
+            best = i
+    return best
 
 
 def load_run_statuses(roadmap_path: Path) -> dict[str, dict]:
@@ -755,9 +802,15 @@ def _format_stream_line(cli_name: str, raw_line: str, delta_buf: list[str]) -> l
     return []
 
 
-def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool = False) -> int:
+def run_ticket_pipeline(
+    roadmap_path: Path,
+    item_id: str,
+    *,
+    skip_planner: bool = False,
+    start_stage: str | None = None,
+) -> int:
     try:
-        return _run_ticket_pipeline(roadmap_path, item_id, skip_planner=skip_planner)
+        return _run_ticket_pipeline(roadmap_path, item_id, skip_planner=skip_planner, start_stage=start_stage)
     finally:
         _reap_finished_worktree(roadmap_path, item_id)
 
@@ -808,14 +861,22 @@ def _remove_empty_dirs(root: Path) -> bool:
     return True
 
 
-def _run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool = False) -> int:
+def _run_ticket_pipeline(
+    roadmap_path: Path,
+    item_id: str,
+    *,
+    skip_planner: bool = False,
+    start_stage: str | None = None,
+) -> int:
     items = parse_roadmap(roadmap_path)
     item = next((i for i in items if i.id.upper() == item_id.upper()), None)
     if not item:
         return 2
     cfg = load_config(roadmap_path)
-    roles = effective_roles(cfg)
+    _detect_fn = resolve_override("detect_installed_clis", detect_installed_clis)
+    roles = effective_roles(cfg, _detect_fn())
     stage_models = effective_models(cfg)
+    auto_failover = bool(cfg.get("auto_failover", False))
     stages: list[tuple[str, str]] = []
     if roles["planner"] != "none" and not (skip_planner and (roles["builder"] != "none" or roles["tester"] != "none")):
         stages.append(("planner", roles["planner"]))
@@ -825,6 +886,7 @@ def _run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool
         stages.append(("tester", roles["tester"]))
     if not stages:
         return 1
+    start_idx = _resolve_start_index(stages, start_stage)
 
     repo_root = roadmap_path.resolve().parent
     work_cwd = repo_root
@@ -873,7 +935,14 @@ def _run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool
                 lf.flush()
             last_stage_lines: list[str] = []
             last_stage_name = stages[-1][0]
+            last_actual_cli = stages[-1][1]
             for idx, (stage_name, cli_name) in enumerate(stages):
+                if idx < start_idx:
+                    lf.write(
+                        f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({cli_name}) skipped (resuming from {stages[start_idx][0].title()}) ===\n".encode("utf-8")
+                    )
+                    lf.flush()
+                    continue
                 if stage_name == "builder" and not skip_planner and cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
                     plan_q = _extract_plan_question(plan_path) or f"Approve this plan for {item.id} so Builder can implement it?"
                     lf.write(f"\n=== Paused before Builder: awaiting human plan approval for {item.id} ===\nQuestion: {plan_q}\n".encode("utf-8"))
@@ -890,92 +959,161 @@ def _run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool
                     lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: Planner ({cli_name}) reused existing plan ===\n".encode("utf-8"))
                     lf.flush()
                     continue
-                stage_model = stage_models.get(stage_name, "")
                 disable_stage_skills = (stage_name == "tester") or (stage_name == "builder" and has_planner)
-                _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-                if _cmd_fn is command_for_cli:
-                    resolved = (
-                        _cmd_fn(cli_name, prompts[stage_name], model=stage_model, disable_skills=disable_stage_skills, extra_dirs=[plan_path.parent])
-                        if stage_model
-                        else _cmd_fn(cli_name, prompts[stage_name], disable_skills=disable_stage_skills, extra_dirs=[plan_path.parent])
-                    )
-                else:
-                    resolved = (
-                        _cmd_fn(cli_name, prompts[stage_name], model=stage_model)
-                        if stage_model
-                        else _cmd_fn(cli_name, prompts[stage_name])
-                    )
-                if not resolved:
-                    lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({cli_name}) unavailable ===\n".encode("utf-8"))
-                    lf.flush()
-                    record_run_status(roadmap_path, item.id, "failed", stage=stage_name, exit_code=1, message=f"CLI {cli_name} unavailable")
-                    return 1
-                actual_cli, cmd = resolved
-                write_active(stage_name, actual_cli, idx)
-                record_run_status(roadmap_path, item.id, "running", stage=stage_name)
-                model_tag = f" · {stage_model}" if stage_model else ""
-                lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({actual_cli}{model_tag}) ===\n".encode("utf-8"))
-                lf.flush()
-                env = os.environ.copy()
-                env["PYTHONUNBUFFERED"] = "1"
-                env["NO_COLOR"] = "1"
-                if wt_branch and (repo_root / "Cargo.toml").exists() and "CARGO_TARGET_DIR" not in env:
-                    env["CARGO_TARGET_DIR"] = str(repo_root / "target")
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(work_cwd),
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    env=env,
-                    bufsize=1,
-                )
-                assert proc.stdout is not None
-                timed_out = threading.Event()
-                stage_timeout = int(cfg.get("stage_timeout_sec", 1800) or 0)
-                timer: threading.Timer | None = None
-                if stage_timeout > 0:
-                    def _on_timeout(p: subprocess.Popen = proc) -> None:
-                        timed_out.set()
+                attempted_clis: list[str] = []
+                current_cli = cli_name
+                current_model = stage_models.get(stage_name, "")
+                failover_from: str | None = None
+                while True:
+                    attempted_clis.append(current_cli)
+                    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
+                    if _cmd_fn is command_for_cli:
+                        resolved = (
+                            _cmd_fn(current_cli, prompts[stage_name], model=current_model, disable_skills=disable_stage_skills, extra_dirs=[plan_path.parent])
+                            if current_model
+                            else _cmd_fn(current_cli, prompts[stage_name], disable_skills=disable_stage_skills, extra_dirs=[plan_path.parent])
+                        )
+                    else:
+                        resolved = (
+                            _cmd_fn(current_cli, prompts[stage_name], model=current_model)
+                            if current_model
+                            else _cmd_fn(current_cli, prompts[stage_name])
+                        )
+                    stage_failed = False
+                    fail_rc = 1
+                    fail_reason = ""
+                    if not resolved:
+                        lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({current_cli}) unavailable ===\n".encode("utf-8"))
+                        lf.flush()
+                        stage_failed = True
+                        fail_rc = 1
+                        fail_reason = f"CLI {current_cli} unavailable"
+                    else:
+                        actual_cli, cmd = resolved
+                        last_actual_cli = actual_cli
+                        write_active(stage_name, actual_cli, idx)
+                        record_run_status(
+                            roadmap_path,
+                            item.id,
+                            "running",
+                            stage=stage_name,
+                            agent=actual_cli,
+                            failover_from=failover_from,
+                        )
+                        model_tag = f" · {current_model}" if current_model else ""
+                        fo_tag = f" [failover from {failover_from}]" if failover_from else ""
+                        lf.write(f"\n=== Stage {idx + 1}/{len(stages)}: {stage_name.title()} ({actual_cli}{model_tag}){fo_tag} ===\n".encode("utf-8"))
+                        lf.flush()
+                        env = os.environ.copy()
+                        env["PYTHONUNBUFFERED"] = "1"
+                        env["NO_COLOR"] = "1"
+                        if wt_branch and (repo_root / "Cargo.toml").exists() and "CARGO_TARGET_DIR" not in env:
+                            env["CARGO_TARGET_DIR"] = str(repo_root / "target")
+                        proc = subprocess.Popen(
+                            cmd,
+                            cwd=str(work_cwd),
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                            env=env,
+                            bufsize=1,
+                        )
+                        assert proc.stdout is not None
+                        timed_out = threading.Event()
+                        stage_timeout = int(cfg.get("stage_timeout_sec", 1800) or 0)
+                        timer: threading.Timer | None = None
+                        if stage_timeout > 0:
+                            def _on_timeout(p: subprocess.Popen = proc) -> None:
+                                timed_out.set()
+                                try:
+                                    p.terminate()
+                                except OSError:
+                                    pass
+                            timer = threading.Timer(stage_timeout, _on_timeout)
+                            timer.daemon = True
+                            timer.start()
+                        last_stage_lines = []
+                        last_stage_name = stage_name
                         try:
-                            p.terminate()
-                        except OSError:
-                            pass
-                    timer = threading.Timer(stage_timeout, _on_timeout)
-                    timer.daemon = True
-                    timer.start()
-                last_stage_lines: list[str] = []
-                last_stage_name = stage_name
-                try:
-                    delta_buf: list[str] = []
-                    for raw_line in proc.stdout:
-                        decoded = raw_line.decode("utf-8", errors="replace")
-                        for formatted in _format_stream_line(actual_cli, decoded, delta_buf):
-                            last_stage_lines.append(formatted)
-                            if len(last_stage_lines) > 40:
-                                del last_stage_lines[:-40]
-                            lf.write((formatted + "\n").encode("utf-8"))
+                            delta_buf: list[str] = []
+                            for raw_line in proc.stdout:
+                                decoded = raw_line.decode("utf-8", errors="replace")
+                                for formatted in _format_stream_line(actual_cli, decoded, delta_buf):
+                                    last_stage_lines.append(formatted)
+                                    if len(last_stage_lines) > 40:
+                                        del last_stage_lines[:-40]
+                                    lf.write((formatted + "\n").encode("utf-8"))
+                                    lf.flush()
+                            if delta_buf:
+                                rem = "".join(delta_buf).strip()
+                                if rem:
+                                    last_stage_lines.append(rem)
+                                    lf.write((rem + "\n").encode("utf-8"))
+                                    lf.flush()
+                            rc = proc.wait()
+                        finally:
+                            if timer is not None:
+                                timer.cancel()
+                        if timed_out.is_set():
+                            stage_failed = True
+                            fail_rc = 124
+                            fail_reason = f"{stage_name.title()} timed out after {stage_timeout}s"
+                        elif rc != 0:
+                            stage_failed = True
+                            fail_rc = rc
+                            fail_reason = f"{stage_name.title()} exited with code {rc}"
+
+                    if not stage_failed:
+                        break
+
+                    if auto_failover:
+                        _detect_fn = resolve_override("detect_installed_clis", detect_installed_clis)
+                        cands = failover_candidates(
+                            current_cli,
+                            roles,
+                            _detect_fn(),
+                            tried=set(attempted_clis),
+                        )
+                        if cands:
+                            next_cli = cands[0]
+                            lf.write(
+                                f"\n=== Stage {stage_name.title()} failed with {current_cli} ({fail_reason}) — Auto-Failover switching to {next_cli} ===\n".encode("utf-8")
+                            )
                             lf.flush()
-                    if delta_buf:
-                        rem = "".join(delta_buf).strip()
-                        if rem:
-                            last_stage_lines.append(rem)
-                            lf.write((rem + "\n").encode("utf-8"))
-                            lf.flush()
-                    rc = proc.wait()
-                finally:
-                    if timer is not None:
-                        timer.cancel()
-                if timed_out.is_set():
-                    lf.write(f"\n=== Stage {stage_name.title()} timed out after {stage_timeout}s — stopping pipeline ===\n".encode("utf-8"))
+                            try:
+                                add_ticket_comment(
+                                    roadmap_path,
+                                    item.id,
+                                    f"Auto-failover: {stage_name.title()} switched from {current_cli} to {next_cli} ({fail_reason})",
+                                    author="System",
+                                    role="system",
+                                    kind="activity",
+                                )
+                            except Exception:
+                                pass
+                            failover_from = current_cli
+                            current_cli = next_cli
+                            current_model = ""
+                            continue
+
+                    fail_msg = (
+                        f"{stage_name.title()} failed on all agents ({', '.join(attempted_clis)}): {fail_reason}"
+                        if len(attempted_clis) > 1
+                        else fail_reason
+                    )
+                    lf.write(f"\n=== Stage {stage_name.title()} failed ({fail_reason}) — stopping pipeline ===\n".encode("utf-8"))
                     lf.flush()
-                    record_run_status(roadmap_path, item.id, "failed", stage=stage_name, exit_code=124, message=f"{stage_name.title()} timed out after {stage_timeout}s")
-                    return 124
-                if rc != 0:
-                    lf.write(f"\n=== Stage {stage_name.title()} failed (exit {rc}) — stopping pipeline ===\n".encode("utf-8"))
-                    lf.flush()
-                    record_run_status(roadmap_path, item.id, "failed", stage=stage_name, exit_code=rc, message=f"{stage_name.title()} exited with code {rc}")
-                    return rc
+                    record_run_status(
+                        roadmap_path,
+                        item.id,
+                        "failed",
+                        stage=stage_name,
+                        exit_code=fail_rc,
+                        message=fail_msg,
+                        agent=current_cli,
+                        failover_from=failover_from,
+                    )
+                    return fail_rc
             refreshed_items = parse_roadmap(roadmap_path)
             refreshed_it = next((i for i in refreshed_items if i.id.upper() == item.id.upper()), None)
             is_now_done = bool(refreshed_it and refreshed_it.status == "done")
@@ -1024,8 +1162,9 @@ def _run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool
                 # One-shot completion guard: if final stage left uncommitted changes without calling finish/blocked/Question,
                 # nudge the final-stage CLI once so it either commits & finishes or explicitly marks the ticket blocked.
                 if dirty_count > 0 and stages and last_stage_name in ("builder", "tester"):
-                    guard_stage, guard_cli = stages[-1]
-                    guard_model = stage_models.get(guard_stage, "")
+                    guard_stage, default_guard_cli = stages[-1]
+                    guard_cli = last_actual_cli or default_guard_cli
+                    guard_model = stage_models.get(guard_stage, "") if guard_cli == default_guard_cli else ""
                     guard_prompt = (
                         f"COMPLETION GUARD for {item.id}: {item.title}\n"
                         f"You exited without calling `roadmap.py finish`, marking `{item.id}` blocked, or asking a `Question:` line.\n"
@@ -1113,7 +1252,15 @@ def _run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool
                 )
                 lf.write(f"\n=== Pipeline stopped — {item.id} needs review: {review_msg} ===\n".encode("utf-8"))
                 lf.flush()
-                record_run_status(roadmap_path, item.id, "needs_review", exit_code=1 if dirty_count > 0 else 0, message=review_msg)
+                record_run_status(
+                    roadmap_path,
+                    item.id,
+                    "needs_review",
+                    stage=last_stage_name,
+                    exit_code=1 if dirty_count > 0 else 0,
+                    message=review_msg,
+                    agent=last_actual_cli,
+                )
                 if dirty_count > 0:
                     return 1
         return 0
@@ -1137,6 +1284,7 @@ def spawn_agent_for_ticket(
     *,
     append_log: bool = False,
     skip_planner: bool = False,
+    start_stage: str | None = None,
 ) -> dict | None:
     """Spawn a detached pipeline runner (Planner -> Builder -> Tester) for `item`."""
     with _SPAWN_LOCK:
@@ -1158,7 +1306,8 @@ def spawn_agent_for_ticket(
         ]
         if not stages:
             return None
-        first_stage, first_cli = stages[0]
+        start_idx = _resolve_start_index(stages, start_stage)
+        first_stage, first_cli = stages[start_idx]
 
         rdir = runs_dir_for(roadmap_path)
         rdir.mkdir(parents=True, exist_ok=True)
@@ -1168,7 +1317,10 @@ def spawn_agent_for_ticket(
         log_mode = "ab" if append_log else "wb"
         with open(log_path, log_mode) as lf:
             prefix = "\n" if append_log else ""
-            lf.write(f"{prefix}=== Starting pipeline ({chain_str}) for {item.id}: {item.title} ===\n".encode("utf-8"))
+            if start_stage and start_idx > 0:
+                lf.write(f"{prefix}=== Resuming pipeline from {first_stage.title()} ({chain_str}) for {item.id}: {item.title} ===\n".encode("utf-8"))
+            else:
+                lf.write(f"{prefix}=== Starting pipeline ({chain_str}) for {item.id}: {item.title} ===\n".encode("utf-8"))
 
         cmd = [
             sys.executable,
@@ -1180,6 +1332,8 @@ def spawn_agent_for_ticket(
         ]
         if skip_planner:
             cmd.append("--skip-planner")
+        if start_stage:
+            cmd.extend(["--start-stage", first_stage])
         proc = subprocess.Popen(
             cmd,
             cwd=str(roadmap_path.resolve().parent),
@@ -1191,7 +1345,7 @@ def spawn_agent_for_ticket(
         info = {
             "id": item.id,
             "stage": first_stage,
-            "stage_index": 1,
+            "stage_index": start_idx + 1,
             "stage_total": len(stages),
             "agent": first_cli,
             "pid": proc.pid,
@@ -1280,7 +1434,15 @@ def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -
                 ap.unlink()
             except OSError:
                 pass
-    return resolve_override("spawn_agent_for_ticket", spawn_agent_for_ticket)(roadmap_path, item, append_log=True)
+    resume_stage = (
+        "tester"
+        if cur_rs.get("state") == "awaiting_approval" and cur_rs.get("stage") == "tester"
+        else None
+    )
+    _spawn_fn = resolve_override("spawn_agent_for_ticket", spawn_agent_for_ticket)
+    if resume_stage:
+        return _spawn_fn(roadmap_path, item, append_log=True, start_stage=resume_stage)
+    return _spawn_fn(roadmap_path, item, append_log=True)
 
 
 def _is_owner_gated(item: RoadmapItem) -> bool:

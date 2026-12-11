@@ -116,6 +116,7 @@ from roadmap_pkg.cli_models import (  # noqa: E402,F401
     effective_audit_config,
     effective_models,
     effective_roles,
+    failover_candidates,
 )
 from roadmap_pkg.runner import (  # noqa: E402,F401
     _detached_popen_kwargs,
@@ -142,6 +143,7 @@ from roadmap_pkg.runner import (  # noqa: E402,F401
     feedback_path_for,
     find_ticket_mockups,
     finish_active,
+    last_stopped_stage,
     load_run_statuses,
     load_ticket_comments,
     plan_path_for,
@@ -239,6 +241,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_agents.add_argument("--plan-approval", dest="plan_approval", choices=["on", "off"], default=None, help="Require human approval of the Planner output before Builder starts (default: off)")
     p_agents.add_argument("--mockup-first", dest="mockup_first", choices=["on", "off"], default=None, help="Pause [UI: HTML Mockup First] tickets for mockup approval before building production UI (default: on)")
     p_agents.add_argument("--auto-push", dest="auto_push", choices=["on", "off"], default=None, help="Auto-commit ROADMAP.md and push to origin after finishing a ticket (default: off)")
+    p_agents.add_argument("--auto-failover", dest="auto_failover", choices=["on", "off"], default=None, help="Automatically fail over a stage to another installed CLI if its pinned agent fails (default: off)")
     p_agents.add_argument("--timeout", type=int, default=None, help="Per-stage timeout in seconds (0 disables, default: 1800)")
     p_agents.add_argument("--max-parallel", type=int, default=None, help="Max concurrent ticket worktree pipelines (default: 1)")
     p_agents.add_argument("file", nargs="?", default="ROADMAP.md")
@@ -247,6 +250,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("id")
     p_run.add_argument("file", nargs="?", default="ROADMAP.md")
     p_run.add_argument("--skip-planner", action="store_true", help=argparse.SUPPRESS)
+    p_run.add_argument("--start-stage", dest="start_stage", choices=["planner", "builder", "tester"], default=None, help=argparse.SUPPRESS)
 
     p_run_audit = sub.add_parser("_run-audit", help=argparse.SUPPRESS)
     p_run_audit.add_argument("file", nargs="?", default="ROADMAP.md")
@@ -395,6 +399,8 @@ def main() -> int:
             save_config(roadmap_path, {"mockup_first": args.mockup_first == "on"})
         if getattr(args, "auto_push", None) is not None:
             save_config(roadmap_path, {"auto_push": args.auto_push == "on"})
+        if getattr(args, "auto_failover", None) is not None:
+            save_config(roadmap_path, {"auto_failover": args.auto_failover == "on"})
         if getattr(args, "timeout", None) is not None:
             save_config(roadmap_path, {"stage_timeout_sec": max(0, int(args.timeout))})
         if getattr(args, "max_parallel", None) is not None:
@@ -402,12 +408,18 @@ def main() -> int:
         saved_cfg = load_config(roadmap_path)
         wt_on = saved_cfg.get("worktrees", True)
         pa_on = saved_cfg.get("plan_approval", False)
+        af_on = saved_cfg.get("auto_failover", False)
         t_sec = int(saved_cfg.get("stage_timeout_sec", 1800) or 0)
         mp = clamp_max_parallel(saved_cfg.get("max_parallel", 1))
         print(f"Detected CLIs: {', '.join(installed) if installed else '(none)'}")
-        print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}  plan_approval={'on' if pa_on else 'off'}  timeout={t_sec}s  max_parallel={mp}")
+        print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}  plan_approval={'on' if pa_on else 'off'}  auto_failover={'on' if af_on else 'off'}  timeout={t_sec}s  max_parallel={mp}")
     elif cmd == "_run-ticket":
-        return run_ticket_pipeline(roadmap_path, args.id, skip_planner=bool(getattr(args, "skip_planner", False)))
+        return run_ticket_pipeline(
+            roadmap_path,
+            args.id,
+            skip_planner=bool(getattr(args, "skip_planner", False)),
+            start_stage=getattr(args, "start_stage", None),
+        )
     elif cmd == "_run-audit":
         sc = [s.strip().lower() for s in str(getattr(args, "scope", "bugs,refactor")).split(",") if s.strip()]
         return run_audit_task(

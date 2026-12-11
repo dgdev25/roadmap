@@ -1106,6 +1106,22 @@
             </label>
           </div>
         </div>
+        <div>
+          <div class="section-lbl">Resilience &amp; Failover</div>
+          <div class="setting-row">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:var(--ink);">Auto-Failover to Another Agent</div>
+              <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
+                <strong>ON:</strong> If a stage&rsquo;s pinned agent fails (auth expired, rate limit, timeout, or crash), automatically retries that stage with another installed CLI.<br />
+                <strong>OFF:</strong> Stops at the failed stage so you can fix the agent and resume from where it stopped.
+              </div>
+            </div>
+            <label class="toggle-lbl" for="ag-auto-failover-btn">
+              <button type="button" role="switch" aria-checked="false" id="ag-auto-failover-btn" class="toggle-switch"></button>
+              <span id="ag-auto-failover-lbl">OFF</span>
+            </label>
+          </div>
+        </div>
       </div>
 
       <!-- Tab 3: Standalone Audit -->
@@ -2279,6 +2295,11 @@ function openModal(id, preferredTab) {
   const rs = it.run_status || null;
   const isAwaitingApproval = it.status === "in_progress" && !isRunningHere && Boolean(rs && rs.state === "awaiting_approval");
   const isNeedsReview = it.status === "in_progress" && !isRunningHere && Boolean(rs && rs.state === "needs_review");
+  const isStoppedFailed = it.status === "in_progress" && !isRunningHere && Boolean(rs && (rs.state === "failed" || rs.state === "cancelled"));
+  const stoppedStage = (it.status === "in_progress" && !isRunningHere && rs && ["failed", "cancelled", "needs_review"].includes(rs.state) && ["planner", "builder", "tester"].includes(String(rs.stage || "").toLowerCase()))
+    ? String(rs.stage).toLowerCase()
+    : "";
+  const stoppedStageLabel = stoppedStage ? (stoppedStage.charAt(0).toUpperCase() + stoppedStage.slice(1)) : "";
   const hasAgentTab = it.status === "in_progress" || isRunningHere || hasDone;
   let modalTab = preferredTab || ((isRunningHere || isAwaitingApproval || it.status === "in_progress") ? "agent" : "overview");
   if (modalTab === "done" && !hasDone) modalTab = "overview";
@@ -2794,10 +2815,20 @@ function openModal(id, preferredTab) {
             </div>
           </div>`
         : "";
+      const stoppedFailedBox = isStoppedFailed
+        ? `<div class="modal-approval" style="border-color:rgba(248,113,113,0.45);">
+            <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--red);">${rs.state === "cancelled" ? "Cancelled" : "Stopped on Failure"}${stoppedStageLabel ? ` — ${esc(stoppedStageLabel)}${rs.agent ? ` (${esc(rs.agent)})` : ""}` : ""}</div>
+            <div style="font-size:12.5px;color:var(--ink-2);">${esc((rs && rs.message) || "The agent stage stopped unexpectedly. Fix the issue or switch agents, then resume from where it stopped.")}</div>
+            ${(location.protocol === "http:" || location.protocol === "https:") ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+              <button type="button" class="btn btn-approve" id="ov-resume-stage-btn">${stoppedStageLabel ? `Resume from ${esc(stoppedStageLabel)}` : "Resume Ticket"}</button>
+              ${stoppedStage ? `<button type="button" class="btn" id="ov-restart-fresh-btn">Restart from Beginning</button>` : ""}
+            </div>` : ""}
+          </div>`
+        : "";
       const needsReviewBox = isNeedsReview
         ? `<div class="modal-approval" style="border-color:rgba(252,211,77,0.45);">
-            <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--amber);">Needs Review — Agent Stopped Without Finishing</div>
-            <div style="font-size:12.5px;color:var(--ink-2);">${esc((rs && rs.message) || "The agent exited without calling finish. Open Live Console to inspect, click Run Ticket to resume, or mark Blocked.")}</div>
+            <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--amber);">Needs Review — Agent Stopped Without Finishing${stoppedStageLabel ? ` (${esc(stoppedStageLabel)})` : ""}</div>
+            <div style="font-size:12.5px;color:var(--ink-2);">${esc((rs && rs.message) || "The agent exited without calling finish. Open Live Console to inspect, resume from where it stopped, or mark Blocked.")}</div>
           </div>`
         : "";
       const blockedBox = (it.status === "blocked" || it.blocked_reason || it.blocked_resolve)
@@ -2835,6 +2866,7 @@ function openModal(id, preferredTab) {
         : "";
       paneHtml = `
         ${ovApprovalBox}
+        ${stoppedFailedBox}
         ${needsReviewBox}
         ${blockedBox}
         ${deps}
@@ -3027,6 +3059,24 @@ function openModal(id, preferredTab) {
       };
       if (ovApprove) ovApprove.onclick = () => runOvResume("approve");
       if (ovRevise) ovRevise.onclick = () => runOvResume("feedback");
+      const ovResumeStage = bodyEl.querySelector("#ov-resume-stage-btn");
+      const ovRestartFresh = bodyEl.querySelector("#ov-restart-fresh-btn");
+      const triggerTicketStart = async (payload) => {
+        showModalErr("");
+        const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/start`, {
+          method: "POST", headers: apiHeaders(), body: JSON.stringify(payload || {}),
+        });
+        const d = await res.json().catch(() => ({}));
+        const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
+        const okMsg = d.started
+          ? (d.resumed_from ? `Resumed ${it.id} from ${d.resumed_from} (${d.agent})` : `Started ${it.id} (${d.stage}: ${d.agent})`)
+          : `Marked ${it.id} In Progress`;
+        showToast(res.ok ? okMsg : errMsg);
+        if (!res.ok) showModalErr(errMsg);
+        if (res.ok) { await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined); }
+      };
+      if (ovResumeStage) ovResumeStage.onclick = () => triggerTicketStart({});
+      if (ovRestartFresh) ovRestartFresh.onclick = () => triggerTicketStart({ fresh: true });
     }
     if (modalTab === "agent") {
       attachLiveConsole(bodyEl);
@@ -3133,14 +3183,18 @@ function openModal(id, preferredTab) {
         ? { disabled: true, title: "Agent is running — cancel the run first to change status" }
         : {};
       if (it.status !== "done" && !isRunningHere) {
-        addAction("Run Ticket", "btn-approve", async () => {
+        const startLabel = stoppedStageLabel ? `Resume from ${stoppedStageLabel}` : "Run Ticket";
+        addAction(startLabel, "btn-approve", async () => {
           showModalErr("");
           const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/start`, {
             method: "POST", headers: apiHeaders(), body: JSON.stringify({}),
           });
           const d = await res.json().catch(() => ({}));
           const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
-          showToast(res.ok ? (d.started ? `Started ${it.id} (${d.stage}: ${d.agent})` : `Marked ${it.id} In Progress`) : errMsg);
+          const okMsg = d.started
+            ? (d.resumed_from ? `Resumed ${it.id} from ${d.resumed_from} (${d.agent})` : `Started ${it.id} (${d.stage}: ${d.agent})`)
+            : `Marked ${it.id} In Progress`;
+          showToast(res.ok ? okMsg : errMsg);
           if (!res.ok) showModalErr(errMsg);
           if (res.ok) { await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined); }
         });
@@ -3199,6 +3253,8 @@ let currentMockupFirst = (ROADMAP_META && typeof ROADMAP_META.mockup_first === "
 let draftMockupFirst = currentMockupFirst;
 let currentAutoPush = (ROADMAP_META && typeof ROADMAP_META.auto_push === "boolean") ? ROADMAP_META.auto_push : false;
 let draftAutoPush = currentAutoPush;
+let currentAutoFailover = (ROADMAP_META && typeof ROADMAP_META.auto_failover === "boolean") ? ROADMAP_META.auto_failover : false;
+let draftAutoFailover = currentAutoFailover;
 
 function populateModelSelect(role, cli, selectedVal) {
   const sel = document.getElementById(`ag-model-${role}`);
@@ -3310,7 +3366,7 @@ function renderAgentsPreview() {
   if (b !== "none") stages.push({ role: "Builder", cli: b, model: bm });
   if (t !== "none") stages.push({ role: "Tester", cli: t, model: tm });
   document.getElementById("ag-preview-pills").innerHTML = stages.length
-    ? stages.map((s, idx) => `<span class="sp ${idx === 0 ? "live" : ""}">${idx + 1}/${stages.length} ${s.role}: ${esc(s.cli)}${s.model ? ` · ${esc(s.model)}` : ""}</span>`).join("") + (draftWorktrees ? `<span class="sp">worktree: isolated</span>` : `<span class="sp">worktree: main checkout</span>`) + (draftWorktrees && draftMaxParallel > 1 ? `<span class="sp">parallel: ${draftMaxParallel}x</span>` : "") + (draftPlanApproval && p !== "none" ? `<span class="sp">plan gate: human approval</span>` : "") + (!draftMockupFirst ? `<span class="sp">mockups: off</span>` : "") + (draftAutoPush ? `<span class="sp">auto-push: on</span>` : "")
+    ? stages.map((s, idx) => `<span class="sp ${idx === 0 ? "live" : ""}">${idx + 1}/${stages.length} ${s.role}: ${esc(s.cli)}${s.model ? ` · ${esc(s.model)}` : ""}</span>`).join("") + (draftWorktrees ? `<span class="sp">worktree: isolated</span>` : `<span class="sp">worktree: main checkout</span>`) + (draftWorktrees && draftMaxParallel > 1 ? `<span class="sp">parallel: ${draftMaxParallel}x</span>` : "") + (draftPlanApproval && p !== "none" ? `<span class="sp">plan gate: human approval</span>` : "") + (!draftMockupFirst ? `<span class="sp">mockups: off</span>` : "") + (draftAutoPush ? `<span class="sp">auto-push: on</span>` : "") + (draftAutoFailover ? `<span class="sp">failover: on</span>` : "")
     : `<span class="sp">No coding CLI detected on PATH</span>`;
 }
 
@@ -3357,6 +3413,13 @@ function syncAutoPushSwitch() {
   const lbl = document.getElementById("ag-auto-push-lbl");
   if (btn) btn.setAttribute("aria-checked", draftAutoPush ? "true" : "false");
   if (lbl) lbl.textContent = draftAutoPush ? "ON" : "OFF";
+}
+
+function syncAutoFailoverSwitch() {
+  const btn = document.getElementById("ag-auto-failover-btn");
+  const lbl = document.getElementById("ag-auto-failover-lbl");
+  if (btn) btn.setAttribute("aria-checked", draftAutoFailover ? "true" : "false");
+  if (lbl) lbl.textContent = draftAutoFailover ? "ON" : "OFF";
 }
 
 function openAgentsModal() {
@@ -3419,6 +3482,8 @@ function openAgentsModal() {
   syncMockupFirstSwitch();
   draftAutoPush = currentAutoPush;
   syncAutoPushSwitch();
+  draftAutoFailover = currentAutoFailover;
+  syncAutoFailoverSwitch();
   renderAgentsPreview();
   if (!modelsLoaded) fetchDiscoveredModels(false);
   lastAgentsTrigger = document.activeElement;
@@ -3465,6 +3530,11 @@ document.getElementById("ag-mockup-first-btn").onclick = () => {
 document.getElementById("ag-auto-push-btn").onclick = () => {
   draftAutoPush = !draftAutoPush;
   syncAutoPushSwitch();
+  renderAgentsPreview();
+};
+document.getElementById("ag-auto-failover-btn").onclick = () => {
+  draftAutoFailover = !draftAutoFailover;
+  syncAutoFailoverSwitch();
   renderAgentsPreview();
 };
 document.querySelectorAll("[data-agtab]").forEach((tab) => {
@@ -3534,6 +3604,7 @@ document.getElementById("ag-save").onclick = () => {
     plan_approval: draftPlanApproval,
     mockup_first: draftMockupFirst,
     auto_push: draftAutoPush,
+    auto_failover: draftAutoFailover,
   };
   if (location.protocol !== "http:" && location.protocol !== "https:") {
     showToast("Static view: start the local board server (roadmap.py serve) to save settings.");
@@ -3554,6 +3625,7 @@ document.getElementById("ag-save").onclick = () => {
       if (d && typeof d.plan_approval === "boolean") currentPlanApproval = d.plan_approval;
       if (d && typeof d.mockup_first === "boolean") currentMockupFirst = d.mockup_first;
       if (d && typeof d.auto_push === "boolean") currentAutoPush = d.auto_push;
+      if (d && typeof d.auto_failover === "boolean") currentAutoFailover = d.auto_failover;
       updateAgentsBtnLabel();
       closeAgentsModal();
       showToast("Saved Agent & Pipeline settings.");
@@ -4271,6 +4343,7 @@ async function pollBoardState(force = false) {
     if (typeof ROADMAP_META.plan_approval === "boolean") currentPlanApproval = ROADMAP_META.plan_approval;
     if (typeof ROADMAP_META.mockup_first === "boolean") currentMockupFirst = ROADMAP_META.mockup_first;
     if (typeof ROADMAP_META.auto_push === "boolean") currentAutoPush = ROADMAP_META.auto_push;
+    if (typeof ROADMAP_META.auto_failover === "boolean") currentAutoFailover = ROADMAP_META.auto_failover;
     updateAgentsBtnLabel();
     updateCommitsNavBadge();
     render();

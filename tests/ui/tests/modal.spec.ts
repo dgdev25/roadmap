@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { test, expect, openBoard, card, column, api } from "./fixtures";
 
 test.describe("Ticket modal", () => {
@@ -64,5 +66,32 @@ test.describe("Ticket modal", () => {
     const res = await api(page, "GET", "/api/ticket/AA-05/comments");
     expect(res.status).toBe(200);
     expect(JSON.stringify(res.json)).toContain("Please include CSV export.");
+  });
+
+  test("stopped ticket shows failure stage banner and Resume from Tester action", async ({ page, board, pageErrors }) => {
+    const runsDir = path.join(board.repo, ".roadmap", "runs");
+    mkdirSync(runsDir, { recursive: true });
+    writeFileSync(
+      path.join(runsDir, "AA-02-status.json"),
+      JSON.stringify({
+        id: "AA-02",
+        state: "failed",
+        stage: "tester",
+        agent: "codex",
+        exit_code: 1,
+        message: "Tester exited with code 1",
+        question: "",
+        updated_at: "2026-12-11T14:00:00Z",
+      }),
+      "utf8",
+    );
+    await openBoard(page, board);
+    await card(page, "AA-02").click();
+    await page.locator(".modal-tab", { hasText: /overview/i }).click();
+    await expect(page.locator("#m-body")).toContainText("Stopped on Failure — Tester (codex)");
+    await expect(page.locator("#ov-resume-stage-btn")).toHaveText("Resume from Tester");
+    await expect(page.locator("#ov-restart-fresh-btn")).toHaveText("Restart from Beginning");
+    await expect(page.locator("#m-actions button", { hasText: "Resume from Tester" })).toBeVisible();
+    expect(pageErrors).toEqual([]);
   });
 });

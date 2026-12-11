@@ -27,6 +27,24 @@ test.describe("Toolbar controls", () => {
     expect(pageErrors).toEqual([]);
   });
 
+  test("Agents Auto-Failover toggle persists to server state and across reload", async ({ page, board, pageErrors }) => {
+    await openBoard(page, board);
+    await page.locator("#agents-btn").click();
+    await page.locator('[data-agtab="automation"]').click();
+    const toggle = page.locator("#ag-auto-failover-btn");
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await page.locator("#ag-save").click();
+    await expect.poll(async () => (await api(page, "GET", "/api/state")).json?.meta?.auto_failover).toBe(true);
+    await page.reload();
+    await page.locator("#agents-btn").click();
+    await page.locator('[data-agtab="automation"]').click();
+    await expect(page.locator("#ag-auto-failover-btn")).toHaveAttribute("aria-checked", "true");
+    await page.locator("#ag-close").click();
+    expect(pageErrors).toEqual([]);
+  });
+
   test("Audit dialog opens with scope chips", async ({ page, board, pageErrors }) => {
     await openBoard(page, board);
     await page.locator("#audit-btn").click();

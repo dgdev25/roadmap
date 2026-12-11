@@ -157,10 +157,18 @@ def load_config(roadmap_path: Path) -> dict:
                 out["plan_approval"] = bool(out.get("plan_approval", False))
                 out["mockup_first"] = bool(out.get("mockup_first", True))
                 out["auto_push"] = bool(out.get("auto_push", False))
+                out["auto_failover"] = bool(out.get("auto_failover", False))
                 return out
         except Exception:
             pass
-    return {"auto_start": False, "worktrees": True, "plan_approval": False, "mockup_first": True, "auto_push": False}
+    return {
+        "auto_start": False,
+        "worktrees": True,
+        "plan_approval": False,
+        "mockup_first": True,
+        "auto_push": False,
+        "auto_failover": False,
+    }
 
 
 def save_config(roadmap_path: Path, updates: dict) -> dict:
@@ -172,5 +180,6 @@ def save_config(roadmap_path: Path, updates: dict) -> dict:
     merged["plan_approval"] = bool(merged.get("plan_approval", False))
     merged["mockup_first"] = bool(merged.get("mockup_first", True))
     merged["auto_push"] = bool(merged.get("auto_push", False))
+    merged["auto_failover"] = bool(merged.get("auto_failover", False))
     write_text_atomic(cp, json.dumps(merged, indent=2) + "\n", allowed_root=cp.parent)
     return merged

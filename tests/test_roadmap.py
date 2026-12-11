@@ -1661,5 +1661,160 @@ class DrainUnreadBodyTests(unittest.TestCase):
         self.assertEqual(roadmap.drain_unread_body(short, "1000", 0), 10)
 
 
+class ResumeAndFailoverTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory()
+        self.root = Path(self._td.name)
+        self._state_td = tempfile.TemporaryDirectory()
+        self._prev_state = os.environ.get("ROADMAP_STATE_DIR")
+        os.environ["ROADMAP_STATE_DIR"] = self._state_td.name
+        self.rm = self.root / "ROADMAP.md"
+        self.rm.write_text("# Demo\n\n## Now\n- [~] `RF-01` Resume & failover test\n", encoding="utf-8")
+
+    def tearDown(self) -> None:
+        if self._prev_state is None:
+            os.environ.pop("ROADMAP_STATE_DIR", None)
+        else:
+            os.environ["ROADMAP_STATE_DIR"] = self._prev_state
+        self._td.cleanup()
+        self._state_td.cleanup()
+
+    def test_failover_candidates_prefers_configured_roles_then_installed(self) -> None:
+        roles = {"planner": "agy", "builder": "claude", "tester": "codex"}
+        installed = ["claude", "codex", "agy", "grok"]
+        cands = roadmap.failover_candidates("codex", roles, installed)
+        self.assertEqual(cands, ["claude", "agy", "grok"])
+        cands_after = roadmap.failover_candidates("codex", roles, installed, tried={"codex", "claude"})
+        self.assertEqual(cands_after, ["agy", "grok"])
+
+    def test_restart_resumes_from_last_stopped_stage(self) -> None:
+        roadmap.save_config(
+            self.rm,
+            {
+                "roles": {"planner": "claude", "builder": "agy", "tester": "codex"},
+                "worktrees": False,
+                "auto_failover": False,
+            },
+        )
+        ran_stages: list[tuple[str, str]] = []
+        fail_tester = True
+
+        def fake_cmd(cli: str, prompt: str, model: str | None = None):
+            stage = "planner" if "Role: PLANNER" in prompt else ("tester" if "Role: TESTER" in prompt else "builder")
+            ran_stages.append((stage, cli))
+            if stage == "tester" and fail_tester:
+                return cli, [sys.executable, "-c", "import sys; print('auth expired'); sys.exit(1)"]
+            if stage == "tester":
+                # Simulate tester finishing the ticket
+                code = (
+                    "import pathlib, sys; "
+                    "p = pathlib.Path(sys.argv[1]); "
+                    "p.write_text(p.read_text(encoding='utf-8').replace('- [~]', '- [x]'), encoding='utf-8'); "
+                    "print('tester passed')"
+                )
+                return cli, [sys.executable, "-c", code, str(self.rm)]
+            return cli, [sys.executable, "-c", f"print('{stage} ok')"]
+
+        with mock.patch.object(roadmap, "detect_installed_clis", return_value=["claude", "codex", "agy"]), \
+             mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            rc1 = roadmap.run_ticket_pipeline(self.rm, "RF-01")
+        self.assertEqual(rc1, 1)
+        self.assertEqual(ran_stages, [("planner", "claude"), ("builder", "agy"), ("tester", "codex")])
+        self.assertEqual(roadmap.last_stopped_stage(self.rm, "RF-01"), "tester")
+        rs1 = roadmap.load_run_statuses(self.rm).get("RF-01") or {}
+        self.assertEqual(rs1.get("state"), "failed")
+        self.assertEqual(rs1.get("stage"), "tester")
+        self.assertEqual(rs1.get("agent"), "codex")
+
+        # Now user fixes codex auth and resumes from last stopped stage: planner & builder must be skipped!
+        ran_stages.clear()
+        fail_tester = False
+        stopped = roadmap.last_stopped_stage(self.rm, "RF-01")
+        with mock.patch.object(roadmap, "detect_installed_clis", return_value=["claude", "codex", "agy"]), \
+             mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            rc2 = roadmap.run_ticket_pipeline(self.rm, "RF-01", start_stage=stopped)
+        self.assertEqual(rc2, 0)
+        self.assertEqual(ran_stages, [("tester", "codex")])
+        self.assertEqual(roadmap.load_run_statuses(self.rm).get("RF-01", {}).get("state"), "completed")
+        self.assertIsNone(roadmap.last_stopped_stage(self.rm, "RF-01"))
+        log_txt = (roadmap.runs_dir_for(self.rm) / "RF-01.log").read_text(encoding="utf-8")
+        self.assertIn("skipped (resuming from Tester)", log_txt)
+
+    def test_auto_failover_switches_agent_when_enabled(self) -> None:
+        roadmap.save_config(
+            self.rm,
+            {
+                "roles": {"planner": "none", "builder": "claude", "tester": "codex"},
+                "models": {"planner": "", "builder": "", "tester": "gpt-5.4@high"},
+                "worktrees": False,
+                "auto_failover": True,
+            },
+        )
+        calls: list[tuple[str, str | None]] = []
+
+        def fake_cmd(cli: str, prompt: str, model: str | None = None):
+            calls.append((cli, model))
+            if cli == "codex":
+                return cli, [sys.executable, "-c", "import sys; print('401 re-auth required'); sys.exit(1)"]
+            if "Role: TESTER" in prompt:
+                code = (
+                    "import pathlib, sys; "
+                    "p = pathlib.Path(sys.argv[1]); "
+                    "p.write_text(p.read_text(encoding='utf-8').replace('- [~]', '- [x]'), encoding='utf-8'); "
+                    "print('failover tester passed')"
+                )
+                return cli, [sys.executable, "-c", code, str(self.rm)]
+            return cli, [sys.executable, "-c", "print('builder ok')"]
+
+        with mock.patch.object(roadmap, "detect_installed_clis", return_value=["claude", "codex", "agy"]), \
+             mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            rc = roadmap.run_ticket_pipeline(self.rm, "RF-01")
+        self.assertEqual(rc, 0)
+        # Builder ran on claude, Tester tried codex (with its model), failed, failed over to claude (with default model None)
+        self.assertEqual(calls, [("claude", None), ("codex", "gpt-5.4@high"), ("claude", None)])
+        self.assertEqual(roadmap.load_run_statuses(self.rm).get("RF-01", {}).get("state"), "completed")
+        log_txt = (roadmap.runs_dir_for(self.rm) / "RF-01.log").read_text(encoding="utf-8")
+        self.assertIn("Auto-Failover switching to claude", log_txt)
+        comments = roadmap.load_ticket_comments(self.rm, "RF-01")
+        self.assertTrue(any("Auto-failover: Tester switched from codex to claude" in c.get("body", "") for c in comments))
+
+    def test_auto_failover_exhausted_records_failed_stage(self) -> None:
+        roadmap.save_config(
+            self.rm,
+            {
+                "roles": {"planner": "none", "builder": "claude", "tester": "codex"},
+                "worktrees": False,
+                "auto_failover": True,
+            },
+        )
+        attempted: list[str] = []
+
+        def fake_cmd(cli: str, prompt: str, model: str | None = None):
+            if "Role: TESTER" in prompt:
+                attempted.append(cli)
+                return cli, [sys.executable, "-c", "import sys; sys.exit(2)"]
+            return cli, [sys.executable, "-c", "print('builder ok')"]
+
+        with mock.patch.object(roadmap, "detect_installed_clis", return_value=["claude", "codex"]), \
+             mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            rc = roadmap.run_ticket_pipeline(self.rm, "RF-01")
+        self.assertEqual(rc, 2)
+        self.assertEqual(attempted, ["codex", "claude"])
+        rs = roadmap.load_run_statuses(self.rm).get("RF-01") or {}
+        self.assertEqual(rs.get("state"), "failed")
+        self.assertEqual(rs.get("stage"), "tester")
+        self.assertIn("failed on all agents", rs.get("message", ""))
+
+    def test_config_and_cli_auto_failover_flag(self) -> None:
+        self.assertFalse(roadmap.load_config(self.rm).get("auto_failover"))
+        parser = roadmap.build_parser()
+        args = roadmap.parse_cli_args(parser, ["agents", "--auto-failover", "on", str(self.rm)])
+        self.assertEqual(args.auto_failover, "on")
+        roadmap.save_config(self.rm, {"auto_failover": True})
+        self.assertTrue(roadmap.load_config(self.rm).get("auto_failover"))
+        _, meta, _ = roadmap.build_board_state(roadmap.parse_roadmap(self.rm), "Demo", self.rm)
+        self.assertTrue(meta.get("auto_failover"))
+
+
 if __name__ == "__main__":
     unittest.main()

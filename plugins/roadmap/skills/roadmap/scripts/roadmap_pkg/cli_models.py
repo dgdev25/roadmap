@@ -59,6 +59,40 @@ def effective_roles(cfg: dict, installed: list[str] | None = None) -> dict[str, 
     return out
 
 
+def failover_candidates(
+    failed_cli: str,
+    roles: dict[str, str] | None = None,
+    installed: list[str] | None = None,
+    *,
+    tried: set[str] | None = None,
+) -> list[str]:
+    """Return ordered fallback CLIs when `failed_cli` fails a pipeline stage.
+
+    Prefers other installed CLIs already assigned to another pipeline role (likely already
+    authenticated), then any remaining installed CLIs in SUPPORTED_CLIS order.
+    """
+    avail = list(installed) if installed is not None else detect_installed_clis()
+    excluded = {c.strip().lower() for c in (tried or set()) if c}
+    if failed_cli:
+        excluded.add(failed_cli.strip().lower())
+    excluded.update({"none", "custom", ""})
+
+    ordered: list[str] = []
+    seen: set[str] = set()
+    if roles:
+        for role in ("builder", "planner", "tester"):
+            cand = str(roles.get(role, "")).strip().lower()
+            if cand in avail and cand not in excluded and cand not in seen:
+                seen.add(cand)
+                ordered.append(cand)
+    for cand in avail:
+        c = str(cand).strip().lower()
+        if c not in excluded and c not in seen:
+            seen.add(c)
+            ordered.append(c)
+    return ordered
+
+
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$")
 _EFFORT_LABELS = {
     "low": "Low",

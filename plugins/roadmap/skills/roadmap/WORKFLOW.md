@@ -32,6 +32,7 @@ Run the bundled script located right beside this `WORKFLOW.md` (`scripts/roadmap
     - If blocked on user decision: `python3 scripts/roadmap.py set <ID> blocked --reason "<simple reason>" --resolve "<what it takes to resolve>" ROADMAP.md` (and `set <ID> in_progress` once unblocked)
     - After tests pass & commit lands: `python3 scripts/roadmap.py finish --summary "<what was built>" --detail "<key deliverable 1>" --detail "<key deliverable 2>" --detail "<verification checks passed>" ROADMAP.md` (auto-detects active ticket + HEAD SHA, writes structured completion details into the ticket's **Done** tab, and if **Auto-Start** is enabled, immediately promotes the next ready ticket into `In Progress`!)
     - Toggle Auto-Start via CLI (`python3 scripts/roadmap.py auto-start on|off ROADMAP.md`) or interactively in the UI via `python3 scripts/roadmap.py serve --open ROADMAP.md`.
+    - Failed, cancelled, or stopped tickets automatically resume from the last stage where they stopped (e.g. `tester` without re-running `planner`/`builder`); enable automatic failover to another installed CLI on stage failure via `python3 scripts/roadmap.py agents --auto-failover on ROADMAP.md` or the **Agents → Automation & Gates** toggle.
 
 **Format & dependency-order rules:**
 - If `ROADMAP.md` already exists in a custom format (e.g., Release / Epic / Jira IDs), preserve that structure when appending or ticking items. Only use the default `Now / Next / Later` template below when creating a fresh `ROADMAP.md`.

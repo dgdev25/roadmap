@@ -78,6 +78,7 @@ from .runner import (
     cancel_active_run,
     ensure_auto_started,
     find_ticket_mockups,
+    last_stopped_stage,
     load_run_statuses,
     load_ticket_comments,
     plan_path_for,
@@ -208,6 +209,7 @@ def build_board_state(
         "plan_approval": bool(cfg.get("plan_approval", False)),
         "mockup_first": bool(cfg.get("mockup_first", True)),
         "auto_push": bool(cfg.get("auto_push", False)),
+        "auto_failover": bool(cfg.get("auto_failover", False)),
         "max_parallel": clamp_max_parallel(cfg.get("max_parallel", 1)),
         "active_run": run_info,
         "active_runs": active_runs,
@@ -227,6 +229,7 @@ def build_board_state(
             "auto_start": meta["auto_start"],
             "worktrees": meta["worktrees"],
             "plan_approval": meta["plan_approval"],
+            "auto_failover": meta["auto_failover"],
             "active_run": meta["active_run"],
             "roles": meta["roles"],
             "installed_clis": meta["installed_clis"],
@@ -875,6 +878,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     updates["mockup_first"] = bool(incoming.get("mockup_first"))
                 if "auto_push" in incoming:
                     updates["auto_push"] = bool(incoming.get("auto_push"))
+                if "auto_failover" in incoming:
+                    updates["auto_failover"] = bool(incoming.get("auto_failover"))
                 if "max_parallel" in incoming:
                     updates["max_parallel"] = clamp_max_parallel(incoming.get("max_parallel"))
                 if isinstance(incoming.get("audit"), dict):
@@ -904,6 +909,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "plan_approval": bool(saved.get("plan_approval", False)),
                     "mockup_first": bool(saved.get("mockup_first", True)),
                     "auto_push": bool(saved.get("auto_push", False)),
+                    "auto_failover": bool(saved.get("auto_failover", False)),
                     "installed_clis": installed,
                 })
             elif path == "/api/resequence":
@@ -1091,7 +1097,14 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
                     return
                 was_blocked = item.status == "blocked"
-                skip_planner = was_blocked or bool(incoming.get("skip_planner", False))
+                fresh = bool(incoming.get("fresh", False))
+                req_stage = str(incoming.get("start_stage", "")).strip().lower()
+                if req_stage not in ("planner", "builder", "tester"):
+                    req_stage = ""
+                start_stage: str | None = req_stage or None
+                if not fresh and not start_stage and item.status in ("in_progress", "blocked"):
+                    start_stage = last_stopped_stage(roadmap_path, item.id)
+                skip_planner = (not fresh and was_blocked and not start_stage) or bool(incoming.get("skip_planner", False))
                 if item.status != "in_progress":
                     set_item_status(roadmap_path, item.id, "in_progress", None, None)
                 if was_blocked:
@@ -1110,17 +1123,49 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                                 role="system",
                                 kind="comment",
                             )
+                        resume_note = (
+                            f"Resumed from Blocked → In Progress (resuming from {start_stage.title()})"
+                            if start_stage
+                            else "Resumed from Blocked → In Progress (skipping Planner)"
+                        )
                         add_ticket_comment(
                             roadmap_path,
                             item.id,
-                            "Resumed from Blocked → In Progress (skipping Planner)",
+                            resume_note,
                             author="System",
                             role="system",
                             kind="activity",
                         )
                     except Exception:
                         pass
-                run_info = resolve_override("spawn_agent_for_ticket", spawn_agent_for_ticket)(roadmap_path, item, append_log=was_blocked, skip_planner=skip_planner)
+                elif start_stage:
+                    try:
+                        add_ticket_comment(
+                            roadmap_path,
+                            item.id,
+                            f"Resuming from {start_stage.title()} (last stopped stage)",
+                            author="System",
+                            role="system",
+                            kind="activity",
+                        )
+                    except Exception:
+                        pass
+                _spawn_fn = resolve_override("spawn_agent_for_ticket", spawn_agent_for_ticket)
+                if start_stage:
+                    run_info = _spawn_fn(
+                        roadmap_path,
+                        item,
+                        append_log=True,
+                        skip_planner=skip_planner,
+                        start_stage=start_stage,
+                    )
+                else:
+                    run_info = _spawn_fn(
+                        roadmap_path,
+                        item,
+                        append_log=was_blocked,
+                        skip_planner=skip_planner,
+                    )
                 regenerate()
                 self._send_json(200, {
                     "ok": True,
@@ -1129,6 +1174,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "stage": run_info.get("stage") if run_info else None,
                     "agent": run_info.get("agent") if run_info else None,
                     "skipped_planner": skip_planner,
+                    "resumed_from": start_stage,
                 })
             elif path == "/api/cancel":
                 incoming, _ = self._read_json_body(1024, allow_empty=True)
