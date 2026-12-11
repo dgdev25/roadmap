@@ -2168,5 +2168,147 @@ class ResumeAndFailoverTests(unittest.TestCase):
         self.assertTrue(meta.get("auto_failover"))
 
 
+class AuditLoopTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.state_dir = self.root / "_state"
+        self.orig_state_env = os.environ.get("ROADMAP_STATE_DIR")
+        os.environ["ROADMAP_STATE_DIR"] = str(self.state_dir)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        init_git_repo(self.repo)
+        self.rm = self.repo / "ROADMAP.md"
+        self.rm.write_text("# Roadmap\n\n## Now\n- [ ] **AU-01** Sample ticket\n", encoding="utf-8")
+        commit_all(self.repo, "initial")
+
+    def tearDown(self) -> None:
+        if self.orig_state_env is None:
+            os.environ.pop("ROADMAP_STATE_DIR", None)
+        else:
+            os.environ["ROADMAP_STATE_DIR"] = self.orig_state_env
+        self.tmp.cleanup()
+
+    def test_build_audit_prompt_modes(self) -> None:
+        ro = roadmap.build_audit_prompt(self.repo, scope=["bugs"], depth="quick", mode="readonly")
+        self.assertIn("READ-ONLY codebase audit", ro)
+        self.assertIn("Mode: readonly", ro)
+
+        bl = roadmap.build_audit_prompt(
+            self.repo,
+            scope=["bugs"],
+            depth="deep",
+            mode="bug-loop",
+            pass_num=2,
+            max_passes=10,
+            audit_branch="audit/run-2026-12-11",
+        )
+        self.assertIn("Mode: bug-loop", bl)
+        self.assertIn("pass 2 of 10", bl)
+        self.assertIn("audit/run-2026-12-11", bl)
+        self.assertIn("NEVER run `git push`", bl)
+
+    def test_run_audit_cli_parses_mode_and_max_passes(self) -> None:
+        parser = roadmap.build_parser()
+        args = roadmap.parse_cli_args(
+            parser,
+            ["_run-audit", "--mode", "bug-loop", "--max-passes", "7", str(self.rm)],
+        )
+        self.assertEqual(args.mode, "bug-loop")
+        self.assertEqual(args.max_passes, 7)
+
+    def test_bug_loop_converges_clean_and_creates_audit_branch(self) -> None:
+        import roadmap_pkg.audit as audit_mod
+
+        calls = []
+
+        def fake_cmd(cli: str, prompt: str, model: str | None = None):
+            pass_idx = len(calls) + 1
+            calls.append(pass_idx)
+            audits_dir = self.repo / "docs" / "audits"
+            audits_dir.mkdir(parents=True, exist_ok=True)
+            if pass_idx == 1:
+                content = (
+                    "# Codebase Audit\n\n"
+                    "## Bugs\n\n"
+                    "- [x] **[1] [P1] Bug** — Fix null check in parser\n"
+                    "  Missing null check.\n"
+                    "  Crashes on empty input.\n"
+                    "  📍 `app.py:10`\n"
+                    "  ↳ Fixed: `abc1234` — added guard\n"
+                )
+            else:
+                content = (
+                    "# Codebase Audit\n\n"
+                    "## Bugs\n\n"
+                    "No surviving bugs found.\n"
+                )
+            script = (
+                "import pathlib, sys; "
+                "p = pathlib.Path(sys.argv[1]); "
+                "p.write_text(sys.argv[2], encoding='utf-8'); "
+                "print('Phase 3 complete')"
+            )
+            out_md = audits_dir / f"audit-2026-12-11-pass-{pass_idx}.md"
+            return cli, [sys.executable, "-c", script, str(out_md), content]
+
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            rc = audit_mod.run_audit_task(
+                self.rm,
+                cli="claude",
+                scope=["bugs", "refactor"],
+                depth="quick",
+                mode="bug-loop",
+                max_passes=5,
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [1, 2])
+        branch = subprocess.check_output(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=self.repo, text=True
+        ).strip()
+        self.assertTrue(branch.startswith("audit/run-"), f"Expected audit branch, got {branch}")
+        log_txt = (roadmap.runs_dir_for(self.rm) / "AUDIT.log").read_text(encoding="utf-8")
+        self.assertIn("Converged clean", log_txt)
+
+    def test_bug_loop_stops_on_stagnation(self) -> None:
+        import roadmap_pkg.audit as audit_mod
+
+        calls = []
+
+        def fake_cmd(cli: str, prompt: str, model: str | None = None):
+            pass_idx = len(calls) + 1
+            calls.append(pass_idx)
+            audits_dir = self.repo / "docs" / "audits"
+            audits_dir.mkdir(parents=True, exist_ok=True)
+            content = (
+                "# Codebase Audit\n\n"
+                "## Bugs\n\n"
+                "- [ ] **[1] [P1] Bug** — Unfixable external API bug\n"
+                "  External API returns 500.\n"
+                "  Upstream outage.\n"
+                "  📍 `client.py:42`\n"
+            )
+            script = (
+                "import pathlib, sys; "
+                "p = pathlib.Path(sys.argv[1]); "
+                "p.write_text(sys.argv[2], encoding='utf-8'); "
+                "print('Phase 3 complete')"
+            )
+            out_md = audits_dir / f"audit-2026-12-11-pass-{pass_idx}.md"
+            return cli, [sys.executable, "-c", script, str(out_md), content]
+
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            rc = audit_mod.run_audit_task(
+                self.rm,
+                cli="claude",
+                mode="bug-loop",
+                max_passes=5,
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [1])
+        log_txt = (roadmap.runs_dir_for(self.rm) / "AUDIT.log").read_text(encoding="utf-8")
+        self.assertIn("Stopped on stagnation", log_txt)
+
+
 if __name__ == "__main__":
     unittest.main()

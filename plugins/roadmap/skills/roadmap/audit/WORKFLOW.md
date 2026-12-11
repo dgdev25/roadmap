@@ -1,18 +1,24 @@
 ---
 name: roadmap-audit
-description: Standalone, read-only codebase audit bundled inside /roadmap. Produces a prioritized, self-challenged markdown backlog (docs/audits/audit-YYYY-MM-DD.md) that streams live via SSE and imports selected findings into ROADMAP.md.
+description: Standalone codebase audit bundled inside /roadmap. Supports read-only audits (docs/audits/audit-YYYY-MM-DD.md for ROADMAP.md import) plus atlas:audit convergence loops (bug-loop until 0 bugs remain and multi-pass bugs+refactor sweep loop on an isolated audit/run-YYYY-MM-DD branch).
 ---
 
-# Standalone Codebase Audit (Bundled in `/roadmap`)
+# Codebase Audit (Bundled in `/roadmap`, synced with `atlas:audit`)
 
-You are running a focused, **read-only** codebase audit. Do **not** edit production source files, commit, or push during an audit run — your only output is the datestamped audit backlog under `docs/audits/audit-YYYY-MM-DD.md` so the owner can triage findings and promote selected items into `ROADMAP.md` tickets.
+Supports three execution modes (passed via UI or CLI):
+
+- **`readonly` (default):** Focused, **read-only** codebase audit. Do **not** edit production source files, commit, or push — write only `docs/audits/audit-YYYY-MM-DD.md` so the owner can triage findings and promote selected items into `ROADMAP.md` tickets.
+- **`bug-loop` (`--bug-loop [N]`, default cap 10 passes):** Full-depth **Bugs-only** recursive convergence loop (`Bug`, `Security`, `Performance`, `Dead Code`, `UX`, `Architecture`; Refactoring & Features excluded, Depth forced to `deep`). Works on a single isolated `audit/run-YYYY-MM-DD` branch across passes: audits the repo, fixes and verifies every surviving bug (one item → one commit, marking each item `- [x]` with `↳ Fixed: <summary> (<sha>)` in the audit markdown as it lands), then runs fresh passes until **0 surviving bugs remain**, stagnation/cycle is detected, or the pass cap is reached. Never `git push` automatically.
+- **`loop` (`--loop <N>`, default cap 3 passes):** Multi-pass **Bugs + Refactoring** convergence sweep (Features excluded). Works on an isolated `audit/run-YYYY-MM-DD` branch across passes, fixes and verifies surviving in-scope findings each pass, and stops early if a pass produces 0 surviving findings or hits stagnation/cycle. Never `git push` automatically.
 
 ## Inputs (passed via prompt / UI)
 
-- **Scope:** Any combination of `bugs` (`Bug`, `Security`, `Performance`, `Dead Code`, `UX`, `Architecture`), `refactor` (`Refactor`), and `features` (`Gap`, `Feature`). Default: `bugs,refactor`.
+- **Mode:** `readonly` (default) | `bug-loop` | `loop`
+- **Max Passes:** Hard circuit-breaker cap for loop modes (`1..20`; default `10` for `bug-loop`, `3` for `loop`).
+- **Scope:** Any combination of `bugs` (`Bug`, `Security`, `Performance`, `Dead Code`, `UX`, `Architecture`), `refactor` (`Refactor`), and `features` (`Gap`, `Feature`). Default: `bugs,refactor`. Forced to `bugs` under `bug-loop`, and `bugs,refactor` under `loop`.
 - **Depth:**
-  - `quick` (default): Bounded to hot paths — files changed in the last 50 commits (`git log --name-only --pretty=format: -50 | sort -u`) plus the entry points, routes, and registries they touch. If the directory is not a git repo, has no commits, or is a shallow clone returning an empty/minimal list, fall back to the 50 most recently modified source files (excluding `.git`, `node_modules`, `dist`, `build`, `target`, `.venv`) plus discovered entry points and route/handler registries.
-  - `deep`: Full repository inspection across backend, frontend, tests, schema/migrations, and build/CI config.
+  - `quick` (default for `readonly`): Bounded to hot paths — files changed in the last 50 commits (`git log --name-only --pretty=format: -50 | sort -u`) plus the entry points, routes, and registries they touch. If the directory is not a git repo, has no commits, or is a shallow clone returning an empty/minimal list, fall back to the 50 most recently modified source files (excluding `.git`, `node_modules`, `dist`, `build`, `target`, `.venv`) plus discovered entry points and route/handler registries.
+  - `deep` (forced for `bug-loop`): Full repository inspection across backend, frontend, tests, schema/migrations, and build/CI config.
 - **Focus:** Optional directive biasing reconnaissance and prioritization toward a specific subsystem or concern.
 
 ## Phase 0: Built-In Security Pass (when `bugs` is in scope)
@@ -61,14 +67,14 @@ Scope: <comma-separated scopes>
 
 ## Bugs
 
-- [ ] **[1] [P0] Security** — <Short clear title>
+- [ ] **[1] [P0] Security** — <Short clear title with NO file paths>
       <One sentence: what the issue is>
       <One sentence: why it matters / concrete impact>
       📍 path/to/file.ext:42
 
 ## Refactoring
 
-- [ ] **[2] [P2] Refactor** — <Short clear title>
+- [ ] **[2] [P2] Refactor** — <Short clear title with NO file paths>
       <One sentence: what is duplicated or tangled>
       <One sentence: what it simplifies to with identical behavior>
       📍 path/to/file.ext:18
@@ -79,8 +85,23 @@ Excluded from this run by switch.
 ```
 
 Rules:
-- Write the **title** and the **second sentence (impact)** in short, plain English (avoid raw method-name/code soup in the title and impact so a human can scan findings in seconds; keep specific symbol/method names in the first technical detail line).
+- Keep each finding **title** short and plain English with **no file paths or line numbers** in the title (put paths on the `📍` line).
 - Omit the `Quick run (--quick): ...` line on `deep` runs.
 - Always include all three headings (`## Bugs`, `## Refactoring`, `## Features`). Write `None found.` if examined and clean, or `Excluded from this run by switch.` if out of scope.
 - Supported categories: `Bug`, `Security`, `Performance`, `Dead Code`, `UX`, `Architecture` (under `## Bugs`), `Refactor` (under `## Refactoring`), and `Gap`, `Feature` (under `## Features`).
 - Print a crisp final summary line with the file path and counts (`P0 / P1 / P2 / P3`) and exit `0`. Do NOT prompt for interactive input.
+
+## Phase 4: Autonomous Remediation (ONLY in `bug-loop` or `loop` mode)
+
+Skip this entire phase in `readonly` mode.
+
+When running in `bug-loop` or `loop` mode, after writing the pass's audit markdown file:
+1. If Phase 2 produced **zero surviving in-scope findings**, stop immediately and exit `0` — this signals convergence to the loop controller.
+2. **Branch & commit gate:** Ensure you are on the assigned isolated audit branch (`audit/run-YYYY-MM-DD`, created once on pass 1 and reused across passes `2..N`). Never commit directly to `main` unless explicitly requested, and **never run `git push`**.
+3. **Determine the project's verification command first** (from `CLAUDE.md`, `README.md`, `Makefile`, `package.json`, `pyproject.toml`, or stack conventions).
+4. **Fix findings in priority order (`P0 → P3`, lowest number first):**
+   - Implement the minimal, targeted fix.
+   - Run the project's verification command (for `Refactor` items, run the full test suite).
+   - Commit locally on the audit branch (**one item → one commit**).
+   - Immediately mark that item completed in the pass's `docs/audits/audit-*.md` file by changing `- [ ]` to `- [x]`, wrapping the title in `~~...~~ **COMPLETED YYYY-MM-DD**`, and adding `↳ Fixed: <1-line summary> (<short-sha>)`.
+5. Only skip an item if fixing it would require a destructive/irreversible action, a missing secret, or an unresolvable verification failure — leave it unticked `- [ ]` with a brief `↳ Blocked: <reason>` note so the loop controller's stagnation guard detects it cleanly.

@@ -1410,6 +1410,23 @@
       <div class="modal-box" style="gap:10px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="section-lbl" style="margin:0 4px 0 0;">Mode</span>
+            <button type="button" class="preset-btn active" data-rmode="readonly">Read-Only Audit</button>
+            <button type="button" class="preset-btn" data-rmode="bug-loop" title="Full-depth Bugs-only scan &amp; fix loop until 0 bugs remain (or stagnation/pass cap)">Bug-Fix Loop (Until Clean)</button>
+            <button type="button" class="preset-btn" data-rmode="loop" title="Multi-pass Bugs + Refactoring sweep loop stopping early on convergence">Sweep Loop (Bugs + Refactor)</button>
+          </div>
+          <div id="aud-maxp-wrap" style="display:none;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="section-lbl" style="margin:0 4px 0 0;">Max Passes</span>
+            <button type="button" class="preset-btn" data-rmaxp="3">3</button>
+            <button type="button" class="preset-btn" data-rmaxp="5">5</button>
+            <button type="button" class="preset-btn active" data-rmaxp="10">10</button>
+          </div>
+        </div>
+        <div id="aud-loop-note" style="display:none;font-size:11.5px;color:var(--amber);background:var(--amber-bg);border:1px solid rgba(252,211,77,.35);border-radius:var(--radius-sm);padding:7px 10px;line-height:1.45;">
+          Runs on an isolated <code>audit/run-YYYY-MM-DD</code> branch, verifies &amp; commits each fix locally (never pushes), and stops automatically when 0 findings remain, stagnation/cycle is detected, or Max Passes is reached.
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <span class="section-lbl" style="margin:0 4px 0 0;">Scope</span>
             <button type="button" class="preset-btn active" data-rscope="bugs">Bugs &amp; Security</button>
             <button type="button" class="preset-btn active" data-rscope="refactor">Refactoring</button>
@@ -4944,6 +4961,41 @@ let auditMeta = null;
 let auditPhase = -1;
 let auditRunScope = new Set(currentAuditCfg.scope || ["bugs", "refactor"]);
 let auditRunDepth = currentAuditCfg.depth || "quick";
+let auditRunMode = "readonly";
+let auditRunMaxPasses = 10;
+
+function syncAuditModeUI() {
+  document.querySelectorAll("[data-rmode]").forEach((b) => b.classList.toggle("active", b.dataset.rmode === auditRunMode));
+  const isLoop = auditRunMode !== "readonly";
+  const maxpWrap = document.getElementById("aud-maxp-wrap");
+  const loopNote = document.getElementById("aud-loop-note");
+  const runBtn = document.getElementById("aud-run-btn");
+  if (maxpWrap) maxpWrap.style.display = isLoop ? "flex" : "none";
+  if (loopNote) loopNote.style.display = isLoop ? "block" : "none";
+  if (runBtn) {
+    runBtn.textContent = auditRunMode === "bug-loop"
+      ? "Start Bug-Fix Loop"
+      : (auditRunMode === "loop" ? "Start Sweep Loop" : "Run Audit");
+  }
+  document.querySelectorAll("[data-rmaxp]").forEach((b) => b.classList.toggle("active", Number(b.dataset.rmaxp) === auditRunMaxPasses));
+  if (auditRunMode === "bug-loop") {
+    auditRunScope = new Set(["bugs"]);
+    auditRunDepth = "deep";
+  } else if (auditRunMode === "loop") {
+    auditRunScope = new Set(["bugs", "refactor"]);
+  }
+  document.querySelectorAll("[data-rscope]").forEach((b) => {
+    b.classList.toggle("active", auditRunScope.has(b.dataset.rscope));
+    b.disabled = isLoop;
+    b.style.opacity = isLoop ? "0.55" : "";
+  });
+  document.querySelectorAll("[data-rdepth]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.rdepth === auditRunDepth);
+    b.disabled = auditRunMode === "bug-loop";
+    b.style.opacity = auditRunMode === "bug-loop" ? "0.55" : "";
+  });
+  renderAuditStepper();
+}
 
 function stopAuditStream() {
   if (auditEs) { try { auditEs.close(); } catch (_) {} auditEs = null; }
@@ -4953,7 +5005,10 @@ function stopAuditStream() {
 function renderAuditStepper() {
   const el = document.getElementById("aud-stepper");
   if (!el) return;
-  const labels = ["0. Security", "1. Recon", "2. Synthesis", "3. Report"];
+  const labels = auditRunMode !== "readonly"
+    ? ["0. Security", "1. Recon", "2. Synthesis", "3. Report", "4. Fix & Loop"]
+    : ["0. Security", "1. Recon", "2. Synthesis", "3. Report"];
+  el.style.gridTemplateColumns = `repeat(${labels.length}, 1fr)`;
   el.innerHTML = labels.map((l, i) => {
     const cls = i < auditPhase ? "done" : (i === auditPhase ? "running" : "");
     const icon = i < auditPhase ? "✓ " : (i === auditPhase ? "● " : "○ ");
@@ -5292,8 +5347,17 @@ function connectAuditStream() {
       const live = Boolean(d && d.running);
       syncAuditDeleteButtons(live);
       if (live) {
+        const act = d && d.active ? d.active : {};
+        if (act.mode && act.mode !== auditRunMode) {
+          auditRunMode = act.mode;
+          if (act.max_passes) auditRunMaxPasses = Number(act.max_passes) || auditRunMaxPasses;
+          syncAuditModeUI();
+        }
+        const passTag = act.max_passes && act.max_passes > 1
+          ? `PASS ${act.pass_num || 1}/${act.max_passes} · `
+          : "";
         pill.className = "live-pill";
-        pill.innerHTML = '<span class="pulse-dot"></span>SSE STREAMING';
+        pill.innerHTML = `<span class="pulse-dot"></span>${passTag}SSE STREAMING`;
         runBtn.disabled = true;
         cancelBtn.style.display = "inline-flex";
         if (auditPhase < 0) auditPhase = 0;
@@ -5318,10 +5382,12 @@ function connectAuditStream() {
       if (d && Array.isArray(d.lines)) {
         for (const raw of d.lines) {
           const txt = String(raw);
-          if (/Phase\s*0/i.test(txt)) auditPhase = Math.max(auditPhase, 0);
+          if (/===\s*(?:Loop\s+)?Pass\s+\d+\/\d+/i.test(txt)) auditPhase = 0;
+          else if (/Phase\s*0/i.test(txt)) auditPhase = Math.max(auditPhase, 0);
           else if (/Phase\s*1/i.test(txt)) auditPhase = Math.max(auditPhase, 1);
           else if (/Phase\s*2/i.test(txt)) auditPhase = Math.max(auditPhase, 2);
           else if (/Phase\s*3|Audit complete/i.test(txt)) auditPhase = Math.max(auditPhase, 3);
+          else if (/Phase\s*4|Remediation|Fix & Loop/i.test(txt)) auditPhase = Math.max(auditPhase, 4);
           auditLines.push({ txt, cls: classifyLogLine(txt) });
         }
         if (auditLines.length > 2000) auditLines = auditLines.slice(-2000);
@@ -5332,7 +5398,7 @@ function connectAuditStream() {
   });
   es.addEventListener("done", () => {
     stopAuditStream();
-    if (auditPhase >= 0) auditPhase = 4;
+    if (auditPhase >= 0) auditPhase = auditRunMode !== "readonly" ? 5 : 4;
     pill.className = "live-pill idle";
     pill.textContent = auditLines.length ? "✓ STREAM COMPLETE" : "IDLE";
     runBtn.disabled = false;
@@ -5374,7 +5440,7 @@ function openAuditModal() {
   populateAgentSelect(document.getElementById("aud-cli"), false, currentAuditCfg.cli);
   populateAuditModalModels();
   if (!modelsLoaded) fetchDiscoveredModels(false);
-  renderAuditStepper();
+  syncAuditModeUI();
   document.getElementById("audit-backdrop").classList.add("open");
   loadLatestAudit(true);
   connectAuditStream();
@@ -5460,6 +5526,20 @@ document.getElementById("aud-sel-p01").onclick = () => {
   renderAuditFindings();
 };
 document.getElementById("aud-sel-none").onclick = () => { auditSelected.clear(); renderAuditFindings(); };
+document.querySelectorAll("[data-rmode]").forEach((b) => {
+  b.onclick = () => {
+    auditRunMode = b.dataset.rmode || "readonly";
+    if (auditRunMode === "bug-loop") auditRunMaxPasses = 10;
+    else if (auditRunMode === "loop") auditRunMaxPasses = 3;
+    syncAuditModeUI();
+  };
+});
+document.querySelectorAll("[data-rmaxp]").forEach((b) => {
+  b.onclick = () => {
+    auditRunMaxPasses = Math.max(1, Math.min(20, Number(b.dataset.rmaxp) || 10));
+    syncAuditModeUI();
+  };
+});
 document.getElementById("aud-run-btn").onclick = async () => {
   if (location.protocol !== "http:" && location.protocol !== "https:") {
     showToast("Start the local board server (roadmap.py serve) to run a live audit.");
@@ -5475,12 +5555,15 @@ document.getElementById("aud-run-btn").onclick = async () => {
       model: document.getElementById("aud-model").value,
       scope: [...auditRunScope],
       depth: auditRunDepth,
+      mode: auditRunMode,
+      max_passes: auditRunMaxPasses,
       focus: document.getElementById("aud-focus").value.trim(),
     }),
   });
   const d = await res.json().catch(() => ({}));
   if (res.ok && d.ok) {
-    showToast(`Started standalone audit (${d.active.cli} · ${d.active.depth}).`);
+    const modeTag = d.active.mode && d.active.mode !== "readonly" ? ` · ${d.active.mode} (max ${d.active.max_passes || auditRunMaxPasses})` : "";
+    showToast(`Started audit (${d.active.cli} · ${d.active.depth}${modeTag}).`);
     connectAuditStream();
   } else {
     showToast((d && d.error) || "Could not start audit.", "danger");

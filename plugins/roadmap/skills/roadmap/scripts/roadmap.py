@@ -267,6 +267,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_run_audit.add_argument("--model", default=None)
     p_run_audit.add_argument("--scope", default="bugs,refactor")
     p_run_audit.add_argument("--depth", default="quick")
+    p_run_audit.add_argument("--mode", default="readonly")
+    p_run_audit.add_argument("--max-passes", dest="max_passes", type=int, default=None)
     p_run_audit.add_argument("--focus", default="")
 
     p_serve = sub.add_parser("serve", help="Run lightweight local HTTP bridge so the UI Auto-Start toggle writes to disk")
@@ -452,6 +454,8 @@ def main() -> int:
             scope=sc,
             depth=getattr(args, "depth", "quick"),
             focus=getattr(args, "focus", ""),
+            mode=getattr(args, "mode", "readonly"),
+            max_passes=getattr(args, "max_passes", None),
         )
     elif cmd == "serve":
         return serve_board(roadmap_path, args.port, args.open)

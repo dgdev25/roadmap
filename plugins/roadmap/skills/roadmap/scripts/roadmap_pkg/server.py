@@ -1102,6 +1102,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     scope=scope,
                     depth=str(incoming.get("depth", "")).strip().lower() or None,
                     focus=str(incoming.get("focus", "")).strip(),
+                    mode=str(incoming.get("mode", "readonly")).strip().lower() or "readonly",
+                    max_passes=incoming.get("max_passes"),
                 )
                 if not run_info:
                     self._send_json(400, {"ok": False, "error": "No supported coding CLI available for audit."})

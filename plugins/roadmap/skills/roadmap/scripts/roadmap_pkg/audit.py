@@ -84,11 +84,68 @@ def _audit_renderer_path() -> Path:
     return SKILL_ROOT / "audit" / "scripts" / "render_audit_html.py"
 
 
+def _normalize_audit_mode(mode: str | None) -> str:
+    m = str(mode or "readonly").strip().lower()
+    return m if m in ("readonly", "bug-loop", "loop") else "readonly"
+
+
+def _clamp_audit_max_passes(val: object, mode: str) -> int:
+    if mode == "readonly":
+        return 1
+    default = 10 if mode == "bug-loop" else 3
+    try:
+        n = int(val) if val is not None and str(val).strip() != "" else default
+    except (TypeError, ValueError):
+        n = default
+    return max(1, min(20, n))
+
+
+def _ensure_audit_loop_branch(repo_root: Path) -> str | None:
+    if not is_git_repo(repo_root):
+        return None
+    today = datetime.date.today().isoformat()
+    base = f"audit/run-{today}"
+    candidate = base
+    suffix = 2
+    while subprocess.run(
+        ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{candidate}"],
+        check=False,
+    ).returncode == 0:
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+    res = subprocess.run(
+        ["git", "-C", str(repo_root), "checkout", "-b", candidate],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return candidate if res.returncode == 0 else None
+
+
+def _audit_finding_signature(findings: list[dict], *, only_open: bool = False) -> tuple[tuple[str, str, str], ...]:
+    rows = []
+    for f in findings:
+        if only_open and f.get("done"):
+            continue
+        rows.append((
+            str(f.get("category") or "").strip().lower(),
+            str(f.get("location") or "").strip().lower(),
+            re.sub(r"\s+", " ", str(f.get("title") or "").strip().lower()),
+        ))
+    rows.sort()
+    return tuple(rows)
+
+
 def build_audit_prompt(
     roadmap_path: Path,
     scope: list[str],
     depth: str,
     focus: str = "",
+    *,
+    mode: str = "readonly",
+    pass_num: int = 1,
+    max_passes: int = 1,
+    audit_branch: str | None = None,
 ) -> str:
     repo_root = roadmap_path.resolve().parent
     wf_path = _audit_workflow_path()
@@ -101,23 +158,46 @@ def build_audit_prompt(
         target_file = out_dir / f"audit-{today}-{suffix}.md"
         suffix += 1
     rel_target = target_file.relative_to(repo_root)
+    norm_mode = _normalize_audit_mode(mode)
     scope_csv = ", ".join(scope) if scope else "bugs, refactor"
     focus_line = focus.strip() or "full audit"
-    return (
-        f"You are running a standalone READ-ONLY codebase audit on: {repo_root}\n"
-        f"Scope: {scope_csv}\n"
-        f"Depth: {depth}\n"
-        f"Focus: {focus_line}\n"
-        f"Output file: {rel_target} (absolute: {target_file})\n\n"
-        "STRICT RULES:\n"
-        "- Do NOT edit any production source files, do NOT run git commit or git push.\n"
-        "- Write ONLY the audit markdown file at the Output file path above using the exact checklist format below.\n"
-        "- Keep each finding title concise and human-readable with NO file paths or line numbers in the title (put paths on the 📍 line instead).\n"
-        "- Under each finding, optionally include `Story: As a <user>, I want <goal> so I can <outcome>.`, `Verify: <repro or test command>`, and `Guardrails: <invariant not to break>`.\n"
-        "- Print clear phase progress lines (=== Phase 0: Security ===, === Phase 1: Reconnaissance ===, === Phase 2: Synthesis ===, === Phase 3: Report ===) as you work.\n"
-        "- Do NOT ask interactive questions; complete autonomously and exit 0.\n\n"
-        + wf_text
-    )
+
+    if norm_mode == "readonly":
+        header = (
+            f"You are running a standalone READ-ONLY codebase audit on: {repo_root}\n"
+            f"Mode: readonly\n"
+            f"Scope: {scope_csv}\n"
+            f"Depth: {depth}\n"
+            f"Focus: {focus_line}\n"
+            f"Output file: {rel_target} (absolute: {target_file})\n\n"
+            "STRICT RULES:\n"
+            "- Do NOT edit any production source files, do NOT run git commit or git push.\n"
+            "- Write ONLY the audit markdown file at the Output file path above using the exact checklist format below.\n"
+            "- Keep each finding title concise and human-readable with NO file paths or line numbers in the title (put paths on the 📍 line instead).\n"
+            "- Under each finding, optionally include `Story: As a <user>, I want <goal> so I can <outcome>.`, `Verify: <repro or test command>`, and `Guardrails: <invariant not to break>`.\n"
+            "- Print clear phase progress lines (=== Phase 0: Security ===, === Phase 1: Reconnaissance ===, === Phase 2: Synthesis ===, === Phase 3: Report ===) as you work.\n"
+            "- Do NOT ask interactive questions; complete autonomously and exit 0.\n\n"
+        )
+    else:
+        branch_line = f"Audit branch: {audit_branch}\n" if audit_branch else ""
+        header = (
+            f"You are running pass {pass_num} of {max_passes} of an autonomous codebase audit convergence loop on: {repo_root}\n"
+            f"Mode: {norm_mode}\n"
+            f"Scope: {scope_csv}\n"
+            f"Depth: {depth}\n"
+            f"Focus: {focus_line}\n"
+            + branch_line
+            + f"Output file: {rel_target} (absolute: {target_file})\n\n"
+            "STRICT LOOP RULES:\n"
+            "- Run fresh Phases 0-3 reconnaissance on the CURRENT codebase state and write the pass audit markdown file at the Output file path above.\n"
+            "- If Phase 2 finds ZERO surviving in-scope findings, write `None found.` under the in-scope section and exit 0 immediately (signals convergence).\n"
+            "- Otherwise execute Phase 4: fix every surviving in-scope finding in priority order (P0 -> P3), verify with the project's test/lint/build command, make one local git commit per finding on the audit branch, and immediately mark each fixed finding `- [x]` with `↳ Fixed: <summary> (<sha>)` in the Output file.\n"
+            "- NEVER run `git push`. Leave commits local on the audit branch for human review.\n"
+            "- Keep each finding title concise and human-readable with NO file paths or line numbers in the title.\n"
+            "- Print clear phase progress lines (=== Phase 0: Security ===, === Phase 1: Reconnaissance ===, === Phase 2: Synthesis ===, === Phase 3: Report ===, === Phase 4: Remediation ===) as you work.\n"
+            "- Do NOT ask interactive questions; complete this pass autonomously and exit 0.\n\n"
+        )
+    return header + wf_text
 
 
 _AUDIT_ITEM_RE = re.compile(
@@ -1627,82 +1707,128 @@ def run_audit_task(
     scope: list[str] | None = None,
     depth: str | None = None,
     focus: str = "",
+    mode: str = "readonly",
+    max_passes: int | None = None,
 ) -> int:
     cfg = load_config(roadmap_path)
     acfg = effective_audit_config(cfg)
+    norm_mode = _normalize_audit_mode(mode)
+    total_passes = _clamp_audit_max_passes(max_passes, norm_mode)
     chosen_cli = (cli or acfg["cli"] or "").strip().lower()
     chosen_model = _sanitize_model_id(model if model is not None else acfg["model"])
-    chosen_scope = scope if scope else acfg["scope"]
-    chosen_depth = depth if depth in ("quick", "deep") else acfg["depth"]
+    if norm_mode == "bug-loop":
+        chosen_scope = ["bugs"]
+        chosen_depth = "deep"
+    elif norm_mode == "loop":
+        chosen_scope = ["bugs", "refactor"]
+        chosen_depth = depth if depth in ("quick", "deep") else acfg["depth"]
+    else:
+        chosen_scope = scope if scope else acfg["scope"]
+        chosen_depth = depth if depth in ("quick", "deep") else acfg["depth"]
 
     rdir = runs_dir_for(roadmap_path)
     rdir.mkdir(parents=True, exist_ok=True)
     log_path = audit_log_path_for(roadmap_path)
     ap = audit_active_path_for(roadmap_path)
     repo_root = roadmap_path.resolve().parent
-
-    prompt = build_audit_prompt(roadmap_path, chosen_scope, chosen_depth, focus)
-    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-    resolved = (
-        _cmd_fn(chosen_cli, prompt, model=chosen_model)
-        if chosen_model
-        else _cmd_fn(chosen_cli, prompt)
-    )
     _ensure_safe_target(log_path, rdir)
-    if not resolved:
-        with open(log_path, "ab") as lf:
-            lf.write(f"\n=== Audit CLI '{chosen_cli}' unavailable ===\n".encode("utf-8"))
-        return 1
 
-    actual_cli, cmd = resolved
-    info = {
-        "pid": os.getpid(),
-        "cli": actual_cli,
-        "model": chosen_model,
-        "scope": chosen_scope,
-        "depth": chosen_depth,
-        "focus": focus.strip(),
-        "started_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
-    write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=rdir)
+    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
+    audit_branch = _ensure_audit_loop_branch(repo_root) if norm_mode in ("bug-loop", "loop") else None
+    started_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    seen_sigs: set[tuple[tuple[str, str, str], ...]] = set()
+    prev_pass_md: Path | None = None
+
     try:
         with open(log_path, "ab") as lf:
             model_tag = f" · {chosen_model}" if chosen_model else ""
-            lf.write(f"=== Running Audit ({actual_cli}{model_tag} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
-            lf.flush()
-            env = os.environ.copy()
-            env["PYTHONUNBUFFERED"] = "1"
-            env["NO_COLOR"] = "1"
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(repo_root),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                env=env,
-                bufsize=1,
-            )
-            assert proc.stdout is not None
-            delta_buf: list[str] = []
-            for raw_line in proc.stdout:
-                decoded = raw_line.decode("utf-8", errors="replace")
-                for formatted in _format_stream_line(actual_cli, decoded, delta_buf):
-                    lf.write((formatted + "\n").encode("utf-8"))
+            if norm_mode != "readonly":
+                br_tag = f" · branch {audit_branch}" if audit_branch else ""
+                lf.write(f"=== Starting Audit Loop ({norm_mode} · max {total_passes} passes{br_tag}) ===\n".encode("utf-8"))
+                lf.flush()
+
+            last_rc = 0
+            for pass_num in range(1, total_passes + 1):
+                prompt = build_audit_prompt(
+                    roadmap_path,
+                    chosen_scope,
+                    chosen_depth,
+                    focus,
+                    mode=norm_mode,
+                    pass_num=pass_num,
+                    max_passes=total_passes,
+                    audit_branch=audit_branch,
+                )
+                resolved = (
+                    _cmd_fn(chosen_cli, prompt, model=chosen_model)
+                    if chosen_model
+                    else _cmd_fn(chosen_cli, prompt)
+                )
+                if not resolved:
+                    lf.write(f"\n=== Audit CLI '{chosen_cli}' unavailable ===\n".encode("utf-8"))
                     lf.flush()
-            if delta_buf:
-                rem = "".join(delta_buf).strip()
-                if rem:
-                    lf.write((rem + "\n").encode("utf-8"))
+                    return 1
+
+                actual_cli, cmd = resolved
+                info = {
+                    "pid": os.getpid(),
+                    "cli": actual_cli,
+                    "model": chosen_model,
+                    "scope": chosen_scope,
+                    "depth": chosen_depth,
+                    "mode": norm_mode,
+                    "pass_num": pass_num,
+                    "max_passes": total_passes,
+                    "branch": audit_branch or "",
+                    "focus": focus.strip(),
+                    "started_at": started_at,
+                }
+                write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=rdir)
+
+                if norm_mode == "readonly":
+                    lf.write(f"=== Running Audit ({actual_cli}{model_tag} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
+                else:
+                    lf.write(f"\n=== Loop Pass {pass_num}/{total_passes} ({norm_mode} · {actual_cli}{model_tag} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
+                lf.flush()
+
+                env = os.environ.copy()
+                env["PYTHONUNBUFFERED"] = "1"
+                env["NO_COLOR"] = "1"
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(repo_root),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    env=env,
+                    bufsize=1,
+                )
+                assert proc.stdout is not None
+                delta_buf: list[str] = []
+                for raw_line in proc.stdout:
+                    decoded = raw_line.decode("utf-8", errors="replace")
+                    for formatted in _format_stream_line(actual_cli, decoded, delta_buf):
+                        lf.write((formatted + "\n").encode("utf-8"))
+                        lf.flush()
+                if delta_buf:
+                    rem = "".join(delta_buf).strip()
+                    if rem:
+                        lf.write((rem + "\n").encode("utf-8"))
+                        lf.flush()
+                rc = proc.wait()
+                last_rc = rc
+                if rc != 0:
+                    lf.write(f"\n=== Audit failed on pass {pass_num} (exit {rc}) ===\n".encode("utf-8"))
                     lf.flush()
-            rc = proc.wait()
-            if rc == 0:
+                    return rc
+
                 latest_md = latest_audit_md_path(roadmap_path)
                 renderer = _audit_renderer_path()
                 if latest_md and renderer.exists():
                     render_cmd = [sys.executable, "-B", str(renderer), str(latest_md)]
-                    prev_md = previous_audit_md_path(roadmap_path, exclude=latest_md)
-                    if prev_md:
-                        render_cmd.extend(["--compare", str(prev_md)])
+                    compare_md = prev_pass_md if (norm_mode != "readonly" and prev_pass_md and prev_pass_md != latest_md) else previous_audit_md_path(roadmap_path, exclude=latest_md)
+                    if compare_md:
+                        render_cmd.extend(["--compare", str(compare_md)])
                     subprocess.run(
                         render_cmd,
                         cwd=str(repo_root),
@@ -1710,11 +1836,46 @@ def run_audit_task(
                         stderr=subprocess.DEVNULL,
                         check=False,
                     )
-                lf.write(f"\n=== Audit complete ({latest_md.name if latest_md else 'done'}) ===\n".encode("utf-8"))
-            else:
-                lf.write(f"\n=== Audit failed (exit {rc}) ===\n".encode("utf-8"))
-            lf.flush()
-            return rc
+
+                if norm_mode == "readonly":
+                    lf.write(f"\n=== Audit complete ({latest_md.name if latest_md else 'done'}) ===\n".encode("utf-8"))
+                    lf.flush()
+                    return 0
+
+                # Evaluate convergence / stagnation / cycle guard for loop modes
+                parsed = parse_audit_markdown_file(latest_md, repo_root) if latest_md else {"findings": []}
+                findings = parsed.get("findings") or []
+                total_f = len(findings)
+                fixed_f = sum(1 for f in findings if f.get("done"))
+                open_f = total_f - fixed_f
+                lf.write(
+                    f"=== Pass {pass_num}/{total_passes} summary: {total_f} found, {fixed_f} fixed, {open_f} open ({latest_md.name if latest_md else 'no file'}) ===\n".encode("utf-8")
+                )
+                lf.flush()
+                prev_pass_md = latest_md
+
+                if total_f == 0:
+                    lf.write(f"\n=== Converged clean on pass {pass_num}/{total_passes} (0 surviving findings) ===\n".encode("utf-8"))
+                    lf.flush()
+                    return 0
+
+                pass_sig = _audit_finding_signature(findings, only_open=False)
+                if pass_sig in seen_sigs:
+                    lf.write(f"\n=== Stopped on cycle guard (pass {pass_num} repeated an earlier finding set) ===\n".encode("utf-8"))
+                    lf.flush()
+                    return 0
+                seen_sigs.add(pass_sig)
+
+                if fixed_f == 0:
+                    lf.write(f"\n=== Stopped on stagnation (pass {pass_num} landed 0 fixes; {open_f} remaining) ===\n".encode("utf-8"))
+                    lf.flush()
+                    return 0
+
+                if pass_num == total_passes:
+                    lf.write(f"\n=== Audit loop reached pass cap ({total_passes}/{total_passes}) ===\n".encode("utf-8"))
+                    lf.flush()
+                    return 0
+            return last_rc
     finally:
         if ap.exists() and not ap.is_symlink():
             try:
@@ -1733,6 +1894,8 @@ def spawn_audit_task(
     scope: list[str] | None = None,
     depth: str | None = None,
     focus: str = "",
+    mode: str = "readonly",
+    max_passes: int | None = None,
 ) -> dict | None:
     running = active_audit_info(roadmap_path)
     if running:
@@ -1742,16 +1905,26 @@ def spawn_audit_task(
     chosen_cli = (cli or acfg["cli"] or "").strip().lower()
     if not chosen_cli or chosen_cli == "none":
         return None
+    norm_mode = _normalize_audit_mode(mode)
+    total_passes = _clamp_audit_max_passes(max_passes, norm_mode)
     chosen_model = _sanitize_model_id(model if model is not None else acfg["model"])
-    chosen_scope = scope if scope else acfg["scope"]
-    chosen_depth = depth if depth in ("quick", "deep") else acfg["depth"]
+    if norm_mode == "bug-loop":
+        chosen_scope = ["bugs"]
+        chosen_depth = "deep"
+    elif norm_mode == "loop":
+        chosen_scope = ["bugs", "refactor"]
+        chosen_depth = depth if depth in ("quick", "deep") else acfg["depth"]
+    else:
+        chosen_scope = scope if scope else acfg["scope"]
+        chosen_depth = depth if depth in ("quick", "deep") else acfg["depth"]
 
     rdir = runs_dir_for(roadmap_path)
     rdir.mkdir(parents=True, exist_ok=True)
     log_path = audit_log_path_for(roadmap_path)
     _ensure_safe_target(log_path, rdir)
+    mode_lbl = f"{norm_mode} (max {total_passes})" if norm_mode != "readonly" else "readonly"
     with open(log_path, "wb") as lf:
-        lf.write(f"=== Starting Standalone Audit ({chosen_cli} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
+        lf.write(f"=== Starting Audit ({mode_lbl} · {chosen_cli} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
 
     cmd = [
         sys.executable,
@@ -1762,6 +1935,8 @@ def spawn_audit_task(
         "--cli", chosen_cli,
         "--depth", chosen_depth,
         "--scope", ",".join(chosen_scope),
+        "--mode", norm_mode,
+        "--max-passes", str(total_passes),
     ]
     if chosen_model:
         cmd.extend(["--model", chosen_model])
@@ -1781,6 +1956,9 @@ def spawn_audit_task(
         "model": chosen_model,
         "scope": chosen_scope,
         "depth": chosen_depth,
+        "mode": norm_mode,
+        "pass_num": 1,
+        "max_passes": total_passes,
         "focus": focus.strip(),
         "started_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
