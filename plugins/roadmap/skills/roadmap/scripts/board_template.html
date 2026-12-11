@@ -4588,21 +4588,25 @@ function openModal(id, preferredTab) {
   const prevBtn = document.getElementById("m-prev");
   const nextBtn = document.getElementById("m-next");
   if (navInChain) {
-    const prevChain = navPrereqs[0] || null;
+    const prevChain = navPrereqs.find((p) => p.status !== "done") || null;
     const nextChain = navNextDeps[0] || null;
+    prevBtn.hidden = !prevChain;
     prevBtn.textContent = prevChain ? `← ${prevChain.id}` : "Previous";
     prevBtn.disabled = !prevChain;
-    prevBtn.title = prevChain ? `Previous in dependency chain: ${prevChain.id}` : "Start of dependency chain";
+    prevBtn.title = prevChain ? `Previous open ticket in dependency chain: ${prevChain.id}` : "";
     prevBtn.onclick = () => prevChain && openModal(prevChain.id);
+    nextBtn.hidden = !nextChain;
     nextBtn.textContent = nextChain ? `Next: ${nextChain.id} →` : "End of Chain";
     nextBtn.disabled = !nextChain;
     nextBtn.title = nextChain ? `Next in dependency chain: ${nextChain.id}` : "End of dependency chain";
     nextBtn.onclick = () => nextChain && openModal(nextChain.id);
   } else {
+    prevBtn.hidden = false;
     prevBtn.textContent = "Previous";
     prevBtn.title = "";
     prevBtn.disabled = idx === 0;
     prevBtn.onclick = () => idx > 0 && openModal(ITEMS[idx - 1].id);
+    nextBtn.hidden = false;
     nextBtn.textContent = "Next in Dev Order";
     nextBtn.title = "";
     nextBtn.disabled = idx === ITEMS.length - 1;
