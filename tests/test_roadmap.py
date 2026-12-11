@@ -1418,6 +1418,73 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIn("ST-06", by_id_llm)
         self.assertTrue(any(s["kind"] == "llm_review" for s in by_id_llm["ST-06"]["signals"]))
 
+    def test_clean_title_structured_sections_and_prompt_wiring(self) -> None:
+        # 1. Trailing file:line paths (including multi-line specs like :49,213) are stripped cleanly
+        raw_title = (
+            "Double-stacked containers pack fine but get no loading order or guide PDF "
+            "(src/load-planner/loading-order.ts:160, src/load-planner/engine/pack.ts:49,213, src/load-planner/loading-guide.ts:97)"
+        )
+        clean, files = roadmap._clean_display_title(raw_title)
+        self.assertEqual(clean, "Double-stacked containers pack fine but get no loading order or guide PDF")
+        self.assertEqual(
+            files,
+            [
+                "src/load-planner/loading-order.ts:160",
+                "src/load-planner/engine/pack.ts:49,213",
+                "src/load-planner/loading-guide.ts:97",
+            ],
+        )
+        # Non-path parentheticals are preserved untouched
+        kept, no_files = roadmap._clean_display_title("Add billing webhook (Phase 2)")
+        self.assertEqual(kept, "Add billing webhook (Phase 2)")
+        self.assertEqual(no_files, [])
+
+        # 2. Legacy ticket without **Story:** does not mislabel technical prose as User Story
+        legacy_details = [
+            "  - The engine (allowedOrientations, packPass) limits a stack by inside height only, while buildLoadingOrder rejects any package whose top is above doorHeight (repro: 20 ft dry, 20 Euro pallets 1150 mm high, maxLayers: 2 -> DOOR_POSITION errors).",
+        ]
+        leg = roadmap._extract_structured_sections(raw_title, legacy_details)
+        self.assertEqual(leg["display_title"], clean)
+        self.assertFalse(leg["is_user_story"])
+        self.assertEqual(leg["story"], "")
+        self.assertEqual(len(leg["technical_context"]), 1)
+        self.assertIn("20 ft dry", leg["repro"])
+        self.assertEqual(len(leg["files"]), 3)
+
+        # 3. Full structured ticket parses every section and feeds runner._stage_prompts
+        rm = self.root / "ROADMAP_STRUCT.md"
+        rm.write_text(
+            "# Demo\n\n## Now\n"
+            "- [ ] `LP-14` [P1 Bug] Double-stacked containers pack fine but get no loading order or guide PDF\n"
+            "  - **Story:** As a warehouse load planner, I want double-stacked containers to produce a valid loading order so I can ship stacked loads.\n"
+            "  - **Technical Context:** The engine limits a stack by inside height only, while buildLoadingOrder rejects p.z + p.height > doorHeight (repro: 20 ft dry, 20 Euro pallets).\n"
+            "  - **Files:** `src/load-planner/loading-order.ts:160`, `src/load-planner/engine/pack.ts:49,213`\n"
+            "  - **Verify:** `npm test -- loading-order.test.ts`\n"
+            "  - **Guardrails:** Keep rejecting single packages taller than `doorHeight`.\n"
+            "  - Regression test covers stacked-valid and over-door-height cases.\n",
+            encoding="utf-8",
+        )
+        it = roadmap.parse_roadmap(rm)[0]
+        sec = roadmap._extract_structured_sections(it.title, it.details)
+        self.assertTrue(sec["is_user_story"])
+        self.assertTrue(sec["story"].startswith("As a warehouse load planner"))
+        self.assertIn("20 ft dry", sec["repro"])
+        self.assertEqual(sec["files"], ["src/load-planner/loading-order.ts:160", "src/load-planner/engine/pack.ts:49,213"])
+        self.assertIn("loading-order.test.ts", sec["verify"])
+        self.assertIn("doorHeight", sec["guardrails"])
+        self.assertEqual(len(sec["criteria"]), 1)
+
+        prompts = roadmap._stage_prompts(it, rm, self.root / "plan.md", has_planner=True, has_tester=True)
+        for needle in (
+            "Story: As a warehouse load planner",
+            "Technical Context:",
+            "Repro: 20 ft dry",
+            "Files: src/load-planner/loading-order.ts:160, src/load-planner/engine/pack.ts:49,213",
+            "Verify (must pass): `npm test -- loading-order.test.ts`",
+            "Guardrails (do not break): Keep rejecting single packages taller than `doorHeight`.",
+        ):
+            self.assertIn(needle, prompts["builder"])
+
     def test_check_stale_http_endpoints_and_startup_hook(self) -> None:
         repo = self.root / "stale_srv_repo"
         repo.mkdir()

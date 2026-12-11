@@ -34,7 +34,7 @@ from .git_ops import (
     worktree_branch_for,
     worktree_path_for,
 )
-from .parser import RoadmapItem, parse_roadmap, set_item_status
+from .parser import RoadmapItem, _extract_structured_sections, parse_roadmap, set_item_status
 from .storage import (
     _ensure_safe_target,
     _is_safe_contained_path,
@@ -612,10 +612,30 @@ def _stage_prompts(
         "- Routine features, UI screens, refactors, bugfixes, docs, and tests MUST run end-to-end without pausing for approval.\n"
         "- Whenever human approval IS genuinely required, end with one plain-English line: Question: <simple question> (never a wall of text).\n\n"
     )
+    structured = _extract_structured_sections(item.title, item.details)
+    header_parts = [
+        f"Roadmap ticket {item.id}: {structured['display_title']}",
+        f"Section: {item.section}",
+    ]
+    if structured["story"]:
+        header_parts.append(f"Story: {structured['story']}")
+    if structured["technical_context"]:
+        header_parts.append("Technical Context:\n" + "\n".join(f"- {ln}" for ln in structured["technical_context"]))
+    if structured["repro"]:
+        header_parts.append(f"Repro: {structured['repro']}")
+    if structured["files"]:
+        header_parts.append("Files: " + ", ".join(structured["files"]))
+    if structured["verify"]:
+        header_parts.append(f"Verify (must pass): {structured['verify']}")
+    if structured["guardrails"]:
+        header_parts.append(f"Guardrails (do not break): {structured['guardrails']}")
+    if structured["criteria"]:
+        header_parts.append("Details & Acceptance Criteria:\n" + "\n".join(f"- {ln}" for ln in structured["criteria"]))
+    elif len(header_parts) == 2:
+        header_parts.append(f"Details:\n{details_txt}")
     header = (
-        f"Roadmap ticket {item.id}: {item.title}\n"
-        f"Section: {item.section}\n"
-        f"Details:\n{details_txt}\n\n"
+        "\n".join(header_parts)
+        + "\n\n"
         + fb_block
         + comments_block
         + autonomy_policy

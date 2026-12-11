@@ -67,6 +67,7 @@ from .parser import (
     _extract_completed_block,
     _extract_completed_sha,
     _extract_story,
+    _extract_structured_sections,
     analyze_dependencies,
     parse_roadmap,
     set_item_status,
@@ -175,7 +176,16 @@ def build_board_state(
         row["epic"] = epic_id
         row["epicLabel"] = epic_label
         row["details"] = overview_details
-        row["story"] = _extract_story(overview_details)
+        structured = _extract_structured_sections(it.title, overview_details)
+        row["display_title"] = structured["display_title"]
+        row["story"] = structured["story"] if structured["is_user_story"] else _extract_story(overview_details)
+        row["is_user_story"] = structured["is_user_story"]
+        row["technical_context"] = structured["technical_context"]
+        row["repro"] = structured["repro"]
+        row["files"] = structured["files"]
+        row["verify"] = structured["verify"]
+        row["guardrails"] = structured["guardrails"]
+        row["criteria"] = structured["criteria"]
         row["completed_summary"] = comp_sum
         row["completed_details"] = comp_bullets
         row["blocked_reason"] = blk_reason

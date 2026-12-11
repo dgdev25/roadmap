@@ -22,7 +22,14 @@ from .cli_models import (
     effective_roles,
 )
 from .git_ops import is_git_repo, worktree_branch_for, worktree_path_for
-from .parser import RoadmapItem, analyze_dependencies, derive_project_prefix, parse_roadmap
+from .parser import (
+    RoadmapItem,
+    _clean_display_title,
+    _split_file_loc_list,
+    analyze_dependencies,
+    derive_project_prefix,
+    parse_roadmap,
+)
 from .runner import (
     _detached_popen_kwargs,
     _format_stream_line,
@@ -101,6 +108,8 @@ def build_audit_prompt(
         "STRICT RULES:\n"
         "- Do NOT edit any production source files, do NOT run git commit or git push.\n"
         "- Write ONLY the audit markdown file at the Output file path above using the exact checklist format below.\n"
+        "- Keep each finding title concise and human-readable with NO file paths or line numbers in the title (put paths on the 📍 line instead).\n"
+        "- Under each finding, optionally include `Story: As a <user>, I want <goal> so I can <outcome>.`, `Verify: <repro or test command>`, and `Guardrails: <invariant not to break>`.\n"
         "- Print clear phase progress lines (=== Phase 0: Security ===, === Phase 1: Reconnaissance ===, === Phase 2: Synthesis ===, === Phase 3: Report ===) as you work.\n"
         "- Do NOT ask interactive questions; complete autonomously and exit 0.\n\n"
         + wf_text
@@ -167,8 +176,11 @@ def parse_audit_markdown_file(md_path: Path, repo_root: Path) -> dict:
                 "category": m.group("cat").strip(),
                 "title": m.group("title").strip(),
                 "done": m.group("done").lower() == "x",
+                "story": "",
                 "what": "",
                 "why": "",
+                "verify": "",
+                "guardrails": "",
                 "location": "",
             }
             continue
@@ -177,6 +189,12 @@ def parse_audit_markdown_file(md_path: Path, repo_root: Path) -> dict:
                 current_item["location"] = s.lstrip("📍").strip()
             elif s.startswith("↳"):
                 pass
+            elif re.match(r"^(?:\*\*)?Story:(?:\*\*)?\s*", s, re.IGNORECASE):
+                current_item["story"] = re.sub(r"^(?:\*\*)?Story:(?:\*\*)?\s*", "", s, flags=re.IGNORECASE).strip()
+            elif re.match(r"^(?:\*\*)?Verify:(?:\*\*)?\s*", s, re.IGNORECASE):
+                current_item["verify"] = re.sub(r"^(?:\*\*)?Verify:(?:\*\*)?\s*", "", s, flags=re.IGNORECASE).strip()
+            elif re.match(r"^(?:\*\*)?(?:Guardrails?|Do Not Break):(?:\*\*)?\s*", s, re.IGNORECASE):
+                current_item["guardrails"] = re.sub(r"^(?:\*\*)?(?:Guardrails?|Do Not Break):(?:\*\*)?\s*", "", s, flags=re.IGNORECASE).strip()
             else:
                 clean = s[2:-2].strip() if (s.startswith("~~") and s.endswith("~~") and len(s) >= 4) else s
                 explainers.append(clean)
@@ -1204,12 +1222,26 @@ def import_audit_findings_to_roadmap(
             max_num += 1
             nid = f"{prefix}-{max_num:0{pad}d}"
             new_ids.append(nid)
-            loc = f" (`{f['location']}`)" if f.get("location") else ""
-            out.append(f"- [ ] `{nid}` [{f['sev']} {f['category']}]{audit_date_tag} {f['title']}{loc}")
+            clean_title, title_locs = _clean_display_title(f["title"])
+            out.append(f"- [ ] `{nid}` [{f['sev']} {f['category']}]{audit_date_tag} {clean_title}")
+            if f.get("story"):
+                out.append(f"  - **Story:** {f['story']}")
             if f.get("what"):
-                out.append(f"  - {f['what']}")
+                out.append(f"  - **Technical Context:** {f['what']}")
             if f.get("why"):
                 out.append(f"  - Impact: {f['why']}")
+            all_locs: list[str] = []
+            seen_locs: set[str] = set()
+            for loc_tok in _split_file_loc_list(f.get("location") or "") + title_locs:
+                if loc_tok.lower() not in seen_locs:
+                    all_locs.append(loc_tok)
+                    seen_locs.add(loc_tok.lower())
+            if all_locs:
+                out.append("  - **Files:** " + ", ".join(f"`{loc_tok}`" for loc_tok in all_locs))
+            if f.get("verify"):
+                out.append(f"  - **Verify:** {f['verify']}")
+            if f.get("guardrails"):
+                out.append(f"  - **Guardrails:** {f['guardrails']}")
         return out
 
     if now_selected:

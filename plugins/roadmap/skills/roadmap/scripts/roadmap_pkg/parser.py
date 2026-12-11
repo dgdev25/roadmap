@@ -614,3 +614,141 @@ def _extract_story(details: list[str]) -> str:
             return s
     return ""
 
+
+_FILE_LOC_TOKEN_RE = re.compile(
+    r"^(?:\./)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8}(?::\d+(?:(?:,|-)\d+)*)?$"
+)
+_USER_STORY_RE = re.compile(r"^as\s+(?:a|an)\s+.+,\s*i\s+want\b", re.IGNORECASE)
+_INLINE_REPRO_RE = re.compile(r"\s*\(repro:\s*([^)]+)\)\.?\s*$", re.IGNORECASE)
+
+
+def _split_file_loc_list(raw: str) -> list[str]:
+    """Split a comma/semicolon list of file[:line[,line]] references while keeping `file.ts:49,213` intact."""
+    cleaned = raw.strip().strip("`").strip()
+    if not cleaned:
+        return []
+    parts = re.split(r"\s*;\s*|\s*,\s*(?=`?(?:\./)?[A-Za-z0-9_.-]+/)", cleaned)
+    out: list[str] = []
+    for p in parts:
+        tok = p.strip().strip("`").strip()
+        if tok:
+            out.append(tok)
+    return out
+
+
+def _clean_display_title(title: str) -> tuple[str, list[str]]:
+    """Strip trailing `(path/to/file.ext:line, ...)` code locations from a ticket title for clean display."""
+    t = (title or "").strip()
+    m = re.search(r"\s*\(([^()]+)\)\s*$", t)
+    if not m:
+        return t, []
+    tokens = _split_file_loc_list(m.group(1))
+    if not tokens or not all(_FILE_LOC_TOKEN_RE.match(tok) for tok in tokens):
+        return t, []
+    clean = t[:m.start()].rstrip(" —-:")
+    if not clean:
+        return t, []
+    return clean, tokens
+
+
+def _extract_structured_sections(title: str, details: list[str]) -> dict:
+    """Parse a ticket's title and overview detail bullets into structured display & LLM sections."""
+    display_title, title_files = _clean_display_title(title)
+    story = ""
+    is_user_story = False
+    technical_context: list[str] = []
+    repro = ""
+    files: list[str] = list(title_files)
+    verify = ""
+    guardrails = ""
+    criteria: list[str] = []
+
+    def add_files(raw_list: list[str]) -> None:
+        seen = {f.lower() for f in files}
+        for fp in raw_list:
+            if fp and fp.lower() not in seen:
+                files.append(fp)
+                seen.add(fp.lower())
+
+    def peel_inline_repro(text: str) -> str:
+        nonlocal repro
+        m_rep = _INLINE_REPRO_RE.search(text)
+        if m_rep:
+            if not repro:
+                repro = m_rep.group(1).strip()
+            stripped = text[:m_rep.start()].rstrip()
+            if stripped and stripped[-1] not in ".!?":
+                stripped += "."
+            return stripped
+        return text
+
+    for raw_line in details:
+        if re.match(r"^\s*-\s*\*\*Completed:\*\*", raw_line, re.IGNORECASE):
+            continue
+        if re.match(r"^\s*-\s*\*\*Blocked\b", raw_line, re.IGNORECASE):
+            continue
+        s = re.sub(r"^\s*-\s*", "", raw_line).strip()
+        if not s:
+            continue
+        if re.match(r"^\*\*Acceptance Criteria:?\*\*$", s, re.IGNORECASE):
+            continue
+
+        m_story = re.match(r"^\*\*Story:\*\*\s*(.+)$", s, re.IGNORECASE)
+        if m_story:
+            story = m_story.group(1).strip()
+            is_user_story = True
+            continue
+
+        m_tech = re.match(r"^\*\*(?:Technical Context|Root Cause|Context|What):\*\*\s*(.+)$", s, re.IGNORECASE)
+        if m_tech:
+            technical_context.append(peel_inline_repro(m_tech.group(1).strip()))
+            continue
+
+        m_repro = re.match(r"^\*\*Repro(?:duction)?:\*\*\s*(.+)$", s, re.IGNORECASE)
+        if m_repro:
+            repro = m_repro.group(1).strip()
+            continue
+
+        m_files = re.match(r"^\*\*(?:Files|Code Locations|Locations?):\*\*\s*(.+)$", s, re.IGNORECASE)
+        if m_files:
+            add_files(_split_file_loc_list(m_files.group(1)))
+            continue
+
+        m_verify = re.match(r"^\*\*(?:Verify|Verification|Test):\*\*\s*(.+)$", s, re.IGNORECASE)
+        if m_verify:
+            verify = m_verify.group(1).strip()
+            continue
+
+        m_guard = re.match(r"^\*\*(?:Guardrails?|Do Not Break|Invariants?):\*\*\s*(.+)$", s, re.IGNORECASE)
+        if m_guard:
+            guardrails = m_guard.group(1).strip()
+            continue
+
+        if not story and _USER_STORY_RE.match(s):
+            story = s
+            is_user_story = True
+            continue
+
+        # Legacy audit / technical prose bullets (e.g. "Impact: ...", inline "(repro: ...)", or first prose bullet when title had file paths)
+        if (
+            re.match(r"^(?:Impact|Root cause|Why|What):\s*", s, re.IGNORECASE)
+            or _INLINE_REPRO_RE.search(s)
+            or (title_files and not technical_context and not criteria)
+        ):
+            technical_context.append(peel_inline_repro(s))
+            continue
+
+        criteria.append(s)
+
+    return {
+        "display_title": display_title,
+        "story": story,
+        "is_user_story": is_user_story,
+        "technical_context": technical_context,
+        "repro": repro,
+        "files": files,
+        "verify": verify,
+        "guardrails": guardrails,
+        "criteria": criteria,
+    }
+
