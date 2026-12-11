@@ -53,8 +53,13 @@ plugins/*/evals/results/
 .roadmap/
 # Ad-hoc HTML mockups produced for [UI: HTML Mockup First] tickets.
 /mockups/
+/docs/mockups/
 # Dated reports from "Audit Repo"; regenerated on demand.
 /docs/audits/
+# Local agent runtime state.
+.claude-flow/
+.skilvault/
+.swarm/
 
 # -----------------------------------------------------------------------------
 # Operating system and editor clutter
