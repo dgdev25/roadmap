@@ -1533,6 +1533,9 @@ class PlanApprovalGateTests(unittest.TestCase):
         llm_json = json.dumps({
             "enriched": [{
                 "id": "EN-01",
+                "status_check": "needed",
+                "stale_reason": "",
+                "stale_sha": "",
                 "title": "Sync issued invoices to Xero",
                 "story": "As an exporter, I want issued invoices synced to Xero so I avoid manual re-keying.",
                 "technical_context": "OAuth2 connection per org with queued sync worker.",
@@ -1550,6 +1553,7 @@ class PlanApprovalGateTests(unittest.TestCase):
                 drafted = roadmap.draft_ticket_enrichments(rm, ["EN-01"])
         self.assertTrue(drafted["ok"])
         self.assertEqual(drafted["count"], 1)
+        self.assertEqual(drafted["drafts"][0]["status_check"], "needed")
 
         applied = roadmap.apply_ticket_enrichments(rm, drafted["drafts"])
         self.assertTrue(applied["ok"])

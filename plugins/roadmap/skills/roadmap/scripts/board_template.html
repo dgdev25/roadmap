@@ -2158,26 +2158,42 @@ function renderEnrichModalBody() {
   }
   body.innerHTML = `<div class="stale-list">${enrichDrafts.map((d) => {
     const uid = d.id.toUpperCase();
+    const isStale = d.status_check === "already_shipped" || d.status_check === "obsolete";
     const checked = enrichAccept.has(uid) ? "checked" : "";
+    const statusBadge = d.status_check === "already_shipped"
+      ? `<span class="badge badge-green">Already Shipped</span>`
+      : (d.status_check === "obsolete"
+        ? `<span class="badge badge-amber">Obsolete / Stale</span>`
+        : `<span class="badge badge-green">Draft Ready</span>`);
     const filesHtml = (d.files || []).length
       ? `<div class="file-chips" style="border-top:none;padding-top:0;">${d.files.map((fp) => `<span class="file-chip">${esc(fp)}</span>`).join("")}</div>`
+      : "";
+    const staleBox = isStale
+      ? `<div class="modal-box" style="padding:9px 11px;border-color:rgba(252,211,77,.42);background:var(--amber-bg);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:12px;color:var(--amber);">${d.status_check === "already_shipped" ? "Already built in codebase — enrichment skipped" : "Looks obsolete / superseded — enrichment skipped"}</strong>
+            <button type="button" class="btn btn-done" data-en-mark-done="${esc(uid)}" style="padding:4px 10px;font-size:11.5px;">Mark Done</button>
+          </div>
+          ${d.stale_reason ? `<div style="font-size:12px;color:var(--ink-2);">${formatInline(d.stale_reason)}</div>` : ""}
+        </div>`
       : "";
     return `
       <div class="enrich-draft">
         <div class="enrich-draft-head">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-            <input type="checkbox" data-en-accept="${esc(uid)}" ${checked} style="width:15px;height:15px;" />
+            ${isStale ? "" : `<input type="checkbox" data-en-accept="${esc(uid)}" ${checked} style="width:15px;height:15px;" />`}
             <span class="cid">${esc(d.id)}</span>
-            <span style="font-weight:700;font-size:13px;color:var(--ink);">${esc(d.title)}</span>
+            <span style="font-weight:700;font-size:13px;color:var(--ink);">${esc(isStale ? (d.before_title || d.title) : d.title)}</span>
           </label>
-          <span class="badge badge-green">Draft Ready</span>
+          ${statusBadge}
         </div>
         <div class="enrich-draft-body">
-          <div class="enrich-before"><strong>Before:</strong> ${esc(d.before_title || d.title)}</div>
-          ${d.story ? `<div class="modal-box story-card" style="padding:9px 11px;"><div class="story-text" style="font-size:12.5px;">${formatInline(d.story)}</div></div>` : ""}
-          ${d.technical_context ? `<div class="tech-prose"><strong>Technical Context:</strong> ${formatInline(d.technical_context)}</div>` : ""}
-          ${filesHtml}
-          ${(d.verify || d.guardrails) ? `<div class="llm-grid">
+          ${staleBox}
+          ${!isStale ? `<div class="enrich-before"><strong>Before:</strong> ${esc(d.before_title || d.title)}</div>` : ""}
+          ${!isStale && d.story ? `<div class="modal-box story-card" style="padding:9px 11px;"><div class="story-text" style="font-size:12.5px;">${formatInline(d.story)}</div></div>` : ""}
+          ${!isStale && d.technical_context ? `<div class="tech-prose"><strong>Technical Context:</strong> ${formatInline(d.technical_context)}</div>` : ""}
+          ${!isStale ? filesHtml : ""}
+          ${!isStale && (d.verify || d.guardrails) ? `<div class="llm-grid">
             ${d.verify ? `<div class="verify-box" style="padding:8px 10px;"><span class="box-lbl" style="color:var(--green);">Verify</span><div class="verify-cmd">${formatInline(d.verify)}</div></div>` : ""}
             ${d.guardrails ? `<div class="guard-box" style="padding:8px 10px;"><span class="box-lbl" style="color:var(--amber);">Guardrails</span><div class="guard-text">${formatInline(d.guardrails)}</div></div>` : ""}
           </div>` : ""}
@@ -2191,6 +2207,48 @@ function renderEnrichModalBody() {
       if (chk.checked) enrichAccept.add(uid);
       else enrichAccept.delete(uid);
       syncEnrichFooter();
+    });
+  });
+  body.querySelectorAll("[data-en-mark-done]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const uid = btn.dataset.enMarkDone;
+      const d = enrichDrafts.find((x) => x.id.toUpperCase() === uid);
+      if (!d) return;
+      btn.disabled = true;
+      btn.textContent = "Marking Done...";
+      try {
+        const res = await fetch("/api/check-stale/apply", {
+          method: "POST",
+          headers: apiHeaders(),
+          body: JSON.stringify({
+            tickets: [{
+              id: d.id,
+              sha: d.stale_sha || "",
+              summary: d.stale_reason
+                ? `Marked done during enrichment check: ${d.stale_reason}`
+                : "Marked done during enrichment check (already shipped/obsolete).",
+            }],
+          }),
+        });
+        const resp = await res.json().catch(() => ({}));
+        if (res.ok && resp && resp.ok && Array.isArray(resp.marked) && resp.marked.length) {
+          enrichDrafts = enrichDrafts.filter((x) => x.id.toUpperCase() !== uid);
+          enrichAccept.delete(uid);
+          await pollBoardState(true);
+          updateEnrichToolbarBadge();
+          showToast(`Marked ${d.id} Done.`);
+          if (!enrichDrafts.length) closeEnrichModal();
+          else renderEnrichModalBody();
+        } else {
+          btn.disabled = false;
+          btn.textContent = "Mark Done";
+          showToast((resp && resp.error) || `Could not mark ${d.id} done.`, "danger");
+        }
+      } catch (_) {
+        btn.disabled = false;
+        btn.textContent = "Mark Done";
+        showToast("Network error while marking ticket done.", "danger");
+      }
     });
   });
   syncEnrichFooter();
@@ -2263,7 +2321,11 @@ async function runEnrichDraft(idsOverride = null) {
     if (res.ok && d && d.ok) {
       enrichDrafts = Array.isArray(d.drafts) ? d.drafts : [];
       enrichCliName = d.cli || enrichCliName;
-      enrichAccept = new Set(enrichDrafts.map((x) => x.id.toUpperCase()));
+      enrichAccept = new Set(
+        enrichDrafts
+          .filter((x) => x.status_check !== "already_shipped" && x.status_check !== "obsolete")
+          .map((x) => x.id.toUpperCase())
+      );
     } else {
       enrichError = (d && d.error) || `Could not draft enrichments (HTTP ${res.status}).`;
       showToast(enrichError, "danger");

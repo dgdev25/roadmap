@@ -1272,26 +1272,42 @@ def draft_ticket_enrichments(roadmap_path: Path, item_ids: list[str] | None = No
         return {"ok": False, "error": "No coding CLI available for enrichment.", "drafts": [], "count": 0}
 
     ticket_blocks: list[str] = []
+    det_stale_by_id: dict[str, dict] = {}
+    try:
+        det_report = check_stale_tickets(resolved_rm)
+        for entry in det_report.get("stale") or []:
+            det_stale_by_id[str(entry.get("id", "")).upper()] = entry
+    except Exception:
+        pass
     for it in wanted:
         details_snip = (" | ".join(d.strip() for d in it.details[:4])) if it.details else "(no details yet)"
-        ticket_blocks.append(f"- {it.id} ({it.section}, status={it.status}): {it.title}\n  Existing notes: {details_snip}")
+        det_hint = ""
+        det_entry = det_stale_by_id.get(it.id.upper())
+        if det_entry:
+            det_hint = "\n  Deterministic stale signals: " + "; ".join(s.get("summary", "") for s in det_entry.get("signals", []))
+        ticket_blocks.append(f"- {it.id} ({it.section}, status={it.status}): {it.title}\n  Existing notes: {details_snip}{det_hint}")
 
     repo_ctx = _repo_context_snippet(repo_root)
     prompt = (
-        "You are a senior product engineer enriching basic ROADMAP.md tickets into a crisp, high-signal format "
-        "that both humans and coding agents can act on.\n"
-        "Inspect the repository context below (and files in the repo if needed) and enrich ONLY the listed tickets.\n"
+        "You are a senior product engineer reviewing and enriching basic ROADMAP.md tickets.\n"
+        "For EACH ticket below, FIRST inspect the codebase and git history to check whether the ticket is STILL REQUIRED "
+        "or whether it has ALREADY BEEN BUILT/SHIPPED or is OBSOLETE/SUPERSEDED.\n"
         "Rules:\n"
-        "- `title`: concise human-readable title with NO file paths or line numbers.\n"
-        "- `story`: MUST use the exact format `As a <user type>, I want <goal> so I can <outcome>.`\n"
-        "- `technical_context`: 1-2 crisp sentences of root cause, architecture, or scope grounded in this repo.\n"
-        "- `files`: list of concrete repo-relative file paths (with optional `:line`) relevant to this ticket, or [] if greenfield/unknown.\n"
-        "- `verify`: concrete test/lint/repro command for Builder & Tester.\n"
-        "- `guardrails`: 1 crisp invariant not to break.\n\n"
+        "- `status_check`: set to `\"already_shipped\"` if the work is already implemented in the repo, `\"obsolete\"` if superseded/no longer relevant, or `\"needed\"` if it still needs to be built.\n"
+        "- `stale_reason`: if `already_shipped` or `obsolete`, give 1 concise sentence citing concrete files/functions/commits proving it; otherwise `\"\"`.\n"
+        "- `stale_sha`: optional short commit SHA if `already_shipped`, else `\"\"`.\n"
+        "- If `status_check` is `\"needed\"`, populate ALL enrichment fields from the title and repo context:\n"
+        "  - `title`: concise human-readable title with NO file paths or line numbers.\n"
+        "  - `story`: MUST use `As a <user type>, I want <goal> so I can <outcome>.`\n"
+        "  - `technical_context`: 1-2 crisp sentences of root cause, architecture, or scope grounded in this repo.\n"
+        "  - `files`: list of concrete repo-relative file paths (with optional `:line`) relevant to this ticket, or [] if greenfield.\n"
+        "  - `verify`: concrete test/lint/repro command for Builder & Tester.\n"
+        "  - `guardrails`: 1 crisp invariant not to break.\n\n"
         + (f"REPO CONTEXT:\n{repo_ctx}\n\n" if repo_ctx else "")
-        + "TICKETS TO ENRICH:\n" + "\n".join(ticket_blocks) + "\n\n"
+        + "TICKETS TO CHECK & ENRICH:\n" + "\n".join(ticket_blocks) + "\n\n"
         + "Respond with ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:\n"
-        '{"enriched": [{"id": "ID", "title": "...", "story": "As a ..., I want ... so I can ...", '
+        '{"enriched": [{"id": "ID", "status_check": "needed|already_shipped|obsolete", "stale_reason": "", "stale_sha": "", '
+        '"title": "...", "story": "As a ..., I want ... so I can ...", '
         '"technical_context": "...", "files": ["path/file.ext"], "verify": "...", "guardrails": "..."}]}'
     )
     _cmd_fn = resolve_override("command_for_cli", command_for_cli)
@@ -1370,9 +1386,18 @@ def draft_ticket_enrichments(roadmap_path: Path, item_ids: list[str] | None = No
             if s_fp and s_fp.lower() not in seen_f:
                 files.append(s_fp)
                 seen_f.add(s_fp.lower())
+        status_chk = str(raw.get("status_check") or "needed").strip().lower()
+        if status_chk not in ("needed", "already_shipped", "obsolete"):
+            status_chk = "needed"
+        stale_reason = " ".join(str(raw.get("stale_reason") or "").strip().split())
+        sha_raw = str(raw.get("stale_sha") or "").strip()
+        stale_sha = sha_raw if re.fullmatch(r"[0-9a-fA-F]{6,40}", sha_raw) else ""
         drafts.append({
             "id": orig.id,
             "before_title": orig.title,
+            "status_check": status_chk,
+            "stale_reason": stale_reason,
+            "stale_sha": stale_sha,
             "title": clean_t,
             "story": " ".join(str(raw.get("story") or "").strip().split()),
             "technical_context": " ".join(str(raw.get("technical_context") or "").strip().split()),
