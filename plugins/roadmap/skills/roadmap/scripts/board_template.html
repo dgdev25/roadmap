@@ -822,6 +822,7 @@
   .btn-done { background: #1868DB; border-color: #1868DB; color: #fff; }
   .btn-done:hover:not(:disabled) { background: #1458BA; border-color: #1458BA; color: #fff; }
   .btn:disabled, .jira-status-sel:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn[hidden] { display: none; }
   /* Tabbed Settings & Standalone Audit modal */
   .btn-audit-entry { border-color: rgba(252,211,77,0.45); background: var(--amber-bg); color: var(--amber); }
   .btn-audit-entry:hover { border-color: var(--amber); color: #FEF3C7; }
@@ -971,6 +972,18 @@
   .map-tray-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; background: var(--surface-2, var(--surface)); border-bottom: 1px solid var(--ink-border); cursor: pointer; }
   .map-tray-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; padding: 12px 14px; }
   .map-tray-grid[hidden] { display: none; }
+  .btn-enrich { border-color: rgba(139, 92, 246, .45); background: var(--park-bg); color: var(--park); }
+  .btn-enrich:hover:not(:disabled) { border-color: var(--park); color: var(--ink); }
+  .enrich-pill { font-family: var(--mono); font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--surface); color: var(--park); border: 1px solid rgba(139, 92, 246, .35); }
+  .enrich-modal { width: min(820px, 95vw); max-height: 88vh; display: flex; flex-direction: column; }
+  .enrich-stepper { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }
+  .enrich-step { font-size: 11px; font-weight: 700; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--ink-border); color: var(--ink-muted); background: var(--surface-2, var(--surface)); }
+  .enrich-step.active { border-color: var(--park); background: var(--park-bg); color: var(--park); }
+  .enrich-step.done { border-color: rgba(134, 239, 172, .40); background: var(--green-bg); color: var(--green); }
+  .enrich-draft { border: 1px solid rgba(139, 92, 246, .36); border-radius: var(--radius-sm); background: var(--surface-2, var(--surface)); overflow: hidden; }
+  .enrich-draft-head { padding: 9px 12px; border-bottom: 1px solid var(--ink-border); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; background: linear-gradient(90deg, var(--park-bg), transparent 70%); }
+  .enrich-draft-body { padding: 11px 13px; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+  .enrich-before { font-size: 11.5px; color: var(--ink-muted); padding: 6px 9px; border-radius: var(--radius-sm); background: var(--ink-bg); border: 1px dashed var(--ink-border); }
 </style>
 </head>
 <body>
@@ -1037,6 +1050,10 @@
     </button>
     <button type="button" class="btn" id="stale-btn" title="Scan open tickets against git history and repo files for already-shipped or obsolete items (Shift+Click to also run Planner LLM review)">
       <span id="stale-btn-lbl">Check Stale</span>
+    </button>
+    <button type="button" class="btn btn-enrich" id="enrich-btn" title="Select basic open tickets and enrich them into User Story, Technical Context, Files, Verify, and Guardrails via the Planner LLM">
+      <span id="enrich-btn-lbl">✦ Enrich</span>
+      <span class="enrich-pill" id="enrich-cnt-pill" hidden>0</span>
     </button>
     <button type="button" class="btn btn-agents" id="agents-btn" title="Configure Planner, Builder, Tester, and Auditor settings">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/></svg>
@@ -1339,6 +1356,37 @@
       <div style="display:flex;gap:8px;align-items:center;">
         <button class="btn" id="stale-cancel" type="button">Dismiss</button>
         <button class="btn btn-primary" id="stale-apply" type="button" disabled>Mark Selected Done (0)</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Enrich Basic Tickets Modal -->
+<div class="modal-backdrop" id="enrich-backdrop" role="dialog" aria-modal="true" aria-labelledby="enrich-title">
+  <div class="modal enrich-modal">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title" id="enrich-title">
+          <span>✦ Enrich Basic Tickets</span>
+          <span class="enrich-stepper">
+            <span class="enrich-step active" id="en-step-1">1. Select</span>
+            <span class="enrich-step" id="en-step-2">2. Preview &amp; Apply</span>
+          </span>
+        </div>
+        <div id="enrich-subtitle" style="font-size:12px;color:var(--ink-muted);margin-top:2px;">Select basic open tickets to upgrade into the structured User Story &amp; Technical Context format.</div>
+      </div>
+      <button class="btn" id="enrich-close" type="button">Close</button>
+    </div>
+    <div class="modal-body" id="enrich-body"></div>
+    <div class="modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <button class="btn" id="enrich-back" type="button" hidden>← Back</button>
+        <button class="btn" id="enrich-select-all" type="button" hidden>Select All</button>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button class="btn" id="enrich-cancel" type="button">Cancel</button>
+        <button class="btn btn-primary" id="enrich-run" type="button" disabled>Enrich Selected (0)</button>
+        <button class="btn btn-primary" id="enrich-apply" type="button" hidden disabled>Apply to ROADMAP.md (0)</button>
       </div>
     </div>
   </div>
@@ -1971,6 +2019,301 @@ async function applySelectedStale() {
   const applyBtn = document.getElementById("stale-apply");
   if (applyBtn) applyBtn.onclick = applySelectedStale;
   renderStaleBanner();
+})();
+
+/* Enrich Basic Tickets Modal (Unified Select -> LLM Draft Preview -> Apply) */
+let enrichOpen = false;
+let enrichBusy = false;
+let enrichStep = 1; // 1 = select thin tickets, 2 = preview drafts
+let enrichThinList = [];
+let enrichSelected = new Set();
+let enrichDrafts = [];
+let enrichAccept = new Set();
+let enrichCliName = "";
+
+function updateEnrichToolbarBadge() {
+  const pill = document.getElementById("enrich-cnt-pill");
+  if (!pill) return;
+  const n = ITEMS.filter((i) => i && i.needs_enrichment && i.status !== "done").length;
+  if (n > 0) {
+    pill.textContent = String(n);
+    pill.hidden = false;
+  } else {
+    pill.hidden = true;
+  }
+}
+
+function syncEnrichFooter() {
+  const st1 = document.getElementById("en-step-1");
+  const st2 = document.getElementById("en-step-2");
+  const backBtn = document.getElementById("enrich-back");
+  const selAllBtn = document.getElementById("enrich-select-all");
+  const runBtn = document.getElementById("enrich-run");
+  const applyBtn = document.getElementById("enrich-apply");
+
+  if (st1) st1.className = "enrich-step " + (enrichStep === 1 ? "active" : "done");
+  if (st2) st2.className = "enrich-step " + (enrichStep === 2 ? "active" : "");
+
+  if (enrichStep === 1) {
+    if (backBtn) backBtn.hidden = true;
+    if (runBtn) {
+      runBtn.hidden = false;
+      runBtn.disabled = enrichBusy || enrichSelected.size === 0;
+      runBtn.textContent = enrichBusy ? "Enriching..." : `Enrich Selected (${enrichSelected.size})`;
+    }
+    if (applyBtn) applyBtn.hidden = true;
+    if (selAllBtn) {
+      selAllBtn.hidden = enrichBusy || enrichThinList.length === 0;
+      selAllBtn.textContent = enrichSelected.size === enrichThinList.length && enrichThinList.length > 0 ? "Select None" : "Select All";
+    }
+  } else {
+    if (backBtn) backBtn.hidden = enrichBusy;
+    if (runBtn) runBtn.hidden = true;
+    if (applyBtn) {
+      applyBtn.hidden = false;
+      applyBtn.disabled = enrichBusy || enrichAccept.size === 0;
+      applyBtn.textContent = enrichBusy ? "Applying..." : `Apply to ROADMAP.md (${enrichAccept.size})`;
+    }
+    if (selAllBtn) {
+      selAllBtn.hidden = enrichBusy || enrichDrafts.length === 0;
+      selAllBtn.textContent = enrichAccept.size === enrichDrafts.length && enrichDrafts.length > 0 ? "Select None" : "Select All";
+    }
+  }
+}
+
+function renderEnrichModalBody() {
+  const body = document.getElementById("enrich-body");
+  const sub = document.getElementById("enrich-subtitle");
+  if (!body) return;
+  if (enrichBusy) {
+    body.innerHTML = `<div class="audit-empty">${enrichStep === 1 ? "Scanning open tickets..." : "Running Planner LLM against repository to draft structured ticket sections…"}</div>`;
+    syncEnrichFooter();
+    return;
+  }
+  if (enrichStep === 1) {
+    if (sub) {
+      sub.textContent = enrichThinList.length
+        ? `Found ${enrichThinList.length} basic open ticket${enrichThinList.length === 1 ? "" : "s"} missing Story, Technical Context, Files, or Verify. Select the ones you want to enrich.`
+        : "All open tickets already have structured details.";
+    }
+    if (!enrichThinList.length) {
+      body.innerHTML = `<div class="audit-empty">Every open ticket already has a User Story and structured context.</div>`;
+      syncEnrichFooter();
+      return;
+    }
+    body.innerHTML = `<div class="stale-list">${enrichThinList.map((t) => {
+      const uid = t.id.toUpperCase();
+      const checked = enrichSelected.has(uid) ? "checked" : "";
+      const [stLbl, stCls] = STATUS_BADGE[t.status] || [t.status, "badge-gray"];
+      const missPills = (t.missing || []).map((m) => `<span class="badge badge-amber">Missing ${esc(m)}</span>`).join("");
+      return `
+        <div class="stale-card">
+          <input type="checkbox" data-en-chk="${esc(uid)}" aria-label="Select ${esc(t.id)}" ${checked} style="margin-top:3px;width:15px;height:15px;cursor:pointer;" />
+          <div class="stale-card-body">
+            <div class="stale-card-head">
+              <span class="cid">${esc(t.id)}</span>
+              <span class="badge ${stCls}">${stLbl}</span>
+              <span class="stale-card-title">${esc(t.title)}</span>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">${missPills}</div>
+          </div>
+        </div>
+      `;
+    }).join("")}</div>`;
+    body.querySelectorAll("[data-en-chk]").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        const uid = chk.dataset.enChk;
+        if (chk.checked) enrichSelected.add(uid);
+        else enrichSelected.delete(uid);
+        syncEnrichFooter();
+      });
+    });
+    syncEnrichFooter();
+    return;
+  }
+
+  // Step 2: Preview drafted structured sections
+  if (sub) {
+    sub.textContent = `Drafted ${enrichDrafts.length} ticket${enrichDrafts.length === 1 ? "" : "s"}${enrichCliName ? ` via ${enrichCliName}` : ""}. Uncheck any you want to skip before saving to ROADMAP.md.`;
+  }
+  if (!enrichDrafts.length) {
+    body.innerHTML = `<div class="audit-empty">No drafts were returned. Go back and try again.</div>`;
+    syncEnrichFooter();
+    return;
+  }
+  body.innerHTML = `<div class="stale-list">${enrichDrafts.map((d) => {
+    const uid = d.id.toUpperCase();
+    const checked = enrichAccept.has(uid) ? "checked" : "";
+    const filesHtml = (d.files || []).length
+      ? `<div class="file-chips" style="border-top:none;padding-top:0;">${d.files.map((fp) => `<span class="file-chip">${esc(fp)}</span>`).join("")}</div>`
+      : "";
+    return `
+      <div class="enrich-draft">
+        <div class="enrich-draft-head">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" data-en-accept="${esc(uid)}" ${checked} style="width:15px;height:15px;" />
+            <span class="cid">${esc(d.id)}</span>
+            <span style="font-weight:700;font-size:13px;color:var(--ink);">${esc(d.title)}</span>
+          </label>
+          <span class="badge badge-green">Draft Ready</span>
+        </div>
+        <div class="enrich-draft-body">
+          <div class="enrich-before"><strong>Before:</strong> ${esc(d.before_title || d.title)}</div>
+          ${d.story ? `<div class="modal-box story-card" style="padding:9px 11px;"><div class="story-text" style="font-size:12.5px;">${formatInline(d.story)}</div></div>` : ""}
+          ${d.technical_context ? `<div class="tech-prose"><strong>Technical Context:</strong> ${formatInline(d.technical_context)}</div>` : ""}
+          ${filesHtml}
+          ${(d.verify || d.guardrails) ? `<div class="llm-grid">
+            ${d.verify ? `<div class="verify-box" style="padding:8px 10px;"><span class="box-lbl" style="color:var(--green);">Verify</span><div class="verify-cmd">${formatInline(d.verify)}</div></div>` : ""}
+            ${d.guardrails ? `<div class="guard-box" style="padding:8px 10px;"><span class="box-lbl" style="color:var(--amber);">Guardrails</span><div class="guard-text">${formatInline(d.guardrails)}</div></div>` : ""}
+          </div>` : ""}
+        </div>
+      </div>
+    `;
+  }).join("")}</div>`;
+  body.querySelectorAll("[data-en-accept]").forEach((chk) => {
+    chk.addEventListener("change", () => {
+      const uid = chk.dataset.enAccept;
+      if (chk.checked) enrichAccept.add(uid);
+      else enrichAccept.delete(uid);
+      syncEnrichFooter();
+    });
+  });
+  syncEnrichFooter();
+}
+
+function closeEnrichModal() {
+  enrichOpen = false;
+  document.getElementById("enrich-backdrop").classList.remove("open");
+}
+
+async function openEnrichModal(preselectIds = null) {
+  if (location.protocol !== "http:" && location.protocol !== "https:") {
+    showToast("Start the local board server (roadmap.py serve) to enrich tickets.");
+    return;
+  }
+  enrichOpen = true;
+  enrichStep = 1;
+  enrichBusy = true;
+  enrichDrafts = [];
+  enrichAccept = new Set();
+  document.getElementById("enrich-backdrop").classList.add("open");
+  renderEnrichModalBody();
+  document.getElementById("enrich-close").focus();
+  try {
+    const res = await fetch("/api/enrich/scan", { method: "POST", headers: apiHeaders(), body: "{}" });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d && d.ok) {
+      enrichThinList = Array.isArray(d.thin) ? d.thin : [];
+      enrichCliName = d.planner_cli || "";
+      if (Array.isArray(preselectIds) && preselectIds.length) {
+        const want = new Set(preselectIds.map((x) => String(x).toUpperCase()));
+        enrichSelected = new Set(enrichThinList.filter((t) => want.has(t.id.toUpperCase())).map((t) => t.id.toUpperCase()));
+      } else {
+        enrichSelected = new Set(enrichThinList.slice(0, 10).map((t) => t.id.toUpperCase()));
+      }
+    } else {
+      showToast((d && d.error) || "Could not scan tickets for enrichment.", "danger");
+    }
+  } catch (_) {
+    showToast("Network error while scanning tickets.", "danger");
+  } finally {
+    enrichBusy = false;
+    renderEnrichModalBody();
+  }
+}
+
+async function runEnrichDraft(idsOverride = null) {
+  const ids = Array.isArray(idsOverride) && idsOverride.length
+    ? idsOverride
+    : enrichThinList.filter((t) => enrichSelected.has(t.id.toUpperCase())).map((t) => t.id);
+  if (!ids.length) return;
+  enrichOpen = true;
+  enrichStep = 2;
+  enrichBusy = true;
+  document.getElementById("enrich-backdrop").classList.add("open");
+  renderEnrichModalBody();
+  try {
+    const res = await fetch("/api/enrich/draft", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({ ids }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d && d.ok) {
+      enrichDrafts = Array.isArray(d.drafts) ? d.drafts : [];
+      enrichCliName = d.cli || enrichCliName;
+      enrichAccept = new Set(enrichDrafts.map((x) => x.id.toUpperCase()));
+    } else {
+      enrichStep = 1;
+      showToast((d && d.error) || "Could not draft enrichments.", "danger");
+    }
+  } catch (_) {
+    enrichStep = 1;
+    showToast("Network error while drafting enrichments.", "danger");
+  } finally {
+    enrichBusy = false;
+    renderEnrichModalBody();
+  }
+}
+
+async function applyEnrichDrafts() {
+  const chosen = enrichDrafts.filter((d) => enrichAccept.has(d.id.toUpperCase()));
+  if (!chosen.length) return;
+  enrichBusy = true;
+  syncEnrichFooter();
+  try {
+    const res = await fetch("/api/enrich/apply", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({ drafts: chosen }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d && d.ok) {
+      const applied = Array.isArray(d.applied) ? d.applied : [];
+      await pollBoardState(true);
+      updateEnrichToolbarBadge();
+      closeEnrichModal();
+      showToast(`Enriched ${applied.length} ticket${applied.length === 1 ? "" : "s"} in ROADMAP.md: ${applied.join(", ")}.`);
+    } else {
+      showToast((d && d.error) || "Could not apply enrichments.", "danger");
+    }
+  } catch (_) {
+    showToast("Network error while saving enrichments.", "danger");
+  } finally {
+    enrichBusy = false;
+    syncEnrichFooter();
+  }
+}
+
+(function initEnrichUI() {
+  const btn = document.getElementById("enrich-btn");
+  if (btn) btn.onclick = () => openEnrichModal();
+  const closeBtn = document.getElementById("enrich-close");
+  if (closeBtn) closeBtn.onclick = closeEnrichModal;
+  const cancelBtn = document.getElementById("enrich-cancel");
+  if (cancelBtn) cancelBtn.onclick = closeEnrichModal;
+  const backdrop = document.getElementById("enrich-backdrop");
+  if (backdrop) backdrop.onclick = (e) => { if (e.target.id === "enrich-backdrop") closeEnrichModal(); };
+  const backBtn = document.getElementById("enrich-back");
+  if (backBtn) backBtn.onclick = () => { enrichStep = 1; renderEnrichModalBody(); };
+  const selAllBtn = document.getElementById("enrich-select-all");
+  if (selAllBtn) {
+    selAllBtn.onclick = () => {
+      if (enrichStep === 1) {
+        if (enrichSelected.size === enrichThinList.length) enrichSelected.clear();
+        else enrichSelected = new Set(enrichThinList.map((t) => t.id.toUpperCase()));
+      } else {
+        if (enrichAccept.size === enrichDrafts.length) enrichAccept.clear();
+        else enrichAccept = new Set(enrichDrafts.map((d) => d.id.toUpperCase()));
+      }
+      renderEnrichModalBody();
+    };
+  }
+  const runBtn = document.getElementById("enrich-run");
+  if (runBtn) runBtn.onclick = () => runEnrichDraft();
+  const applyBtn = document.getElementById("enrich-apply");
+  if (applyBtn) applyBtn.onclick = applyEnrichDrafts;
+  updateEnrichToolbarBadge();
 })();
 (function initRestartBtn() {
   const btn = document.getElementById("restart-btn");
@@ -4015,6 +4358,12 @@ function openModal(id, preferredTab) {
         });
       }
       if (it.status === "blocked") addAction("In Progress", "", () => setStatus("in_progress", "In Progress"), runningLock);
+      if (it.needs_enrichment && it.status !== "done" && !isRunningHere) {
+        addAction("✦ Enrich", "btn-enrich", async () => {
+          closeModal();
+          await runEnrichDraft([it.id]);
+        });
+      }
       if (it.status === "parked") addAction("Unpark", "", () => setStatus("todo", "To Do"), runningLock);
       else if (it.status !== "done") addAction("Park", "", () => setStatus("parked", "Parked"), runningLock);
       if (it.status !== "blocked" && it.status !== "done") addAction("Block", "btn-block", showBlockForm, runningLock);
@@ -5109,7 +5458,8 @@ document.getElementById("aud-import-btn").onclick = async () => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    if (staleOpen) closeStaleModal();
+    if (enrichOpen) closeEnrichModal();
+    else if (staleOpen) closeStaleModal();
     else if (auditOpen) closeAuditModal();
     else if (agentsOpen) closeAgentsModal();
     else if (activeId) closeModal();
@@ -5152,7 +5502,7 @@ window.addEventListener("scroll", () => {
 }, { passive: true });
 async function pollBoardState(force = false) {
   if (!force && (paused || activeId || agentsOpen || auditOpen || canvasDragging)) return;
-  if (!force && staleOpen) return;
+  if (!force && (staleOpen || enrichOpen)) return;
   const focused = document.activeElement;
   if (!force && focused && (focused.id === "search" || focused.id === "epic-select")) return;
   if (location.protocol !== "http:" && location.protocol !== "https:") {
@@ -5187,6 +5537,7 @@ async function pollBoardState(force = false) {
     }
     updateAgentsBtnLabel();
     updateCommitsNavBadge();
+    updateEnrichToolbarBadge();
     renderStaleBanner();
     render();
   } catch (_) {}

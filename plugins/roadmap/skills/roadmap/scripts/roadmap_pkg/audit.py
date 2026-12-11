@@ -23,8 +23,12 @@ from .cli_models import (
 )
 from .git_ops import is_git_repo, worktree_branch_for, worktree_path_for
 from .parser import (
+    CHECKBOX_RE,
     RoadmapItem,
     _clean_display_title,
+    _extract_blocked_block,
+    _extract_completed_block,
+    _extract_structured_sections,
     _split_file_loc_list,
     analyze_dependencies,
     derive_project_prefix,
@@ -1162,6 +1166,337 @@ def check_stale_tickets_llm(roadmap_path: Path) -> dict:
         "checked_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "message": msg,
     }
+
+
+def _choose_enrichment_cli(roadmap_path: Path) -> tuple[str, str]:
+    cfg = load_config(roadmap_path)
+    installed = detect_installed_clis()
+    roles = effective_roles(cfg, installed)
+    models = effective_models(cfg)
+    cli = (roles.get("planner") or "").strip().lower()
+    model = _sanitize_model_id(models.get("planner", ""))
+    if not cli or cli == "none":
+        cli = (roles.get("builder") or "").strip().lower()
+        model = _sanitize_model_id(models.get("builder", ""))
+    return (cli if cli != "none" else ""), model
+
+
+def find_thin_tickets(roadmap_path: Path) -> dict:
+    """Deterministically detect open tickets that lack User Story, Technical Context, Files, or Verify."""
+    resolved_rm = roadmap_path.resolve()
+    items = parse_roadmap(resolved_rm)
+    open_items = [it for it in items if it.status != "done"]
+    thin: list[dict] = []
+    for it in open_items:
+        _, _, overview = _extract_completed_block(it.details)
+        _, _, overview = _extract_blocked_block(overview)
+        sec = _extract_structured_sections(it.title, overview)
+        missing: list[str] = []
+        if not sec["is_user_story"]:
+            missing.append("Story")
+        if not sec["technical_context"]:
+            missing.append("Technical Context")
+        if not sec["files"]:
+            missing.append("Files")
+        if not sec["verify"]:
+            missing.append("Verify")
+        if "Story" in missing or len(missing) >= 2:
+            thin.append({
+                "id": it.id,
+                "title": sec["display_title"],
+                "raw_title": it.title,
+                "status": it.status,
+                "section": it.section,
+                "missing": missing,
+            })
+    cli, _ = _choose_enrichment_cli(resolved_rm)
+    return {
+        "ok": True,
+        "open_count": len(open_items),
+        "thin": thin,
+        "thin_count": len(thin),
+        "planner_cli": cli,
+        "message": (
+            f"Found {len(thin)} basic ticket(s) out of {len(open_items)} open."
+            if thin
+            else f"All {len(open_items)} open ticket(s) already have structured details."
+        ),
+    }
+
+
+def _repo_context_snippet(repo_root: Path) -> str:
+    parts: list[str] = []
+    try:
+        top = sorted(
+            p.name + ("/" if p.is_dir() else "")
+            for p in repo_root.iterdir()
+            if not p.name.startswith(".") and p.name not in ("node_modules", "__pycache__", "dist", "build", "venv")
+        )[:30]
+        if top:
+            parts.append("TOP-LEVEL ENTRIES: " + ", ".join(top))
+    except OSError:
+        pass
+    pkg = repo_root / "package.json"
+    if pkg.exists() and pkg.is_file():
+        try:
+            data = json.loads(pkg.read_text(encoding="utf-8", errors="replace"))
+            scripts = data.get("scripts")
+            if isinstance(scripts, dict) and scripts:
+                parts.append("PACKAGE.JSON SCRIPTS: " + ", ".join(f"{k}={v}" for k, v in list(scripts.items())[:12]))
+        except Exception:
+            pass
+    if is_git_repo(repo_root):
+        log = _git_output(repo_root, ["log", "-n", "15", "--oneline"]).strip()
+        if log:
+            parts.append("RECENT GIT LOG:\n" + log)
+    return "\n".join(parts)
+
+
+def draft_ticket_enrichments(roadmap_path: Path, item_ids: list[str] | None = None) -> dict:
+    """Use the configured Planner CLI to draft structured ticket fields for selected open tickets."""
+    resolved_rm = roadmap_path.resolve()
+    repo_root = resolved_rm.parent
+    items = parse_roadmap(resolved_rm)
+    open_by_id = {it.id.upper(): it for it in items if it.status != "done"}
+    if item_ids:
+        wanted = [open_by_id[i.strip().upper()] for i in item_ids if i.strip().upper() in open_by_id]
+    else:
+        thin_ids = [t["id"].upper() for t in find_thin_tickets(resolved_rm)["thin"]]
+        wanted = [open_by_id[u] for u in thin_ids if u in open_by_id]
+    wanted = wanted[:15]
+    if not wanted:
+        return {"ok": True, "cli": "", "drafts": [], "count": 0, "message": "No matching open tickets to enrich."}
+
+    cli, model = _choose_enrichment_cli(resolved_rm)
+    if not cli:
+        return {"ok": False, "error": "No coding CLI available for enrichment.", "drafts": [], "count": 0}
+
+    ticket_blocks: list[str] = []
+    for it in wanted:
+        details_snip = (" | ".join(d.strip() for d in it.details[:4])) if it.details else "(no details yet)"
+        ticket_blocks.append(f"- {it.id} ({it.section}, status={it.status}): {it.title}\n  Existing notes: {details_snip}")
+
+    repo_ctx = _repo_context_snippet(repo_root)
+    prompt = (
+        "You are a senior product engineer enriching basic ROADMAP.md tickets into a crisp, high-signal format "
+        "that both humans and coding agents can act on.\n"
+        "Inspect the repository context below (and files in the repo if needed) and enrich ONLY the listed tickets.\n"
+        "Rules:\n"
+        "- `title`: concise human-readable title with NO file paths or line numbers.\n"
+        "- `story`: MUST use the exact format `As a <user type>, I want <goal> so I can <outcome>.`\n"
+        "- `technical_context`: 1-2 crisp sentences of root cause, architecture, or scope grounded in this repo.\n"
+        "- `files`: list of concrete repo-relative file paths (with optional `:line`) relevant to this ticket, or [] if greenfield/unknown.\n"
+        "- `verify`: concrete test/lint/repro command for Builder & Tester.\n"
+        "- `guardrails`: 1 crisp invariant not to break.\n\n"
+        + (f"REPO CONTEXT:\n{repo_ctx}\n\n" if repo_ctx else "")
+        + "TICKETS TO ENRICH:\n" + "\n".join(ticket_blocks) + "\n\n"
+        + "Respond with ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:\n"
+        '{"enriched": [{"id": "ID", "title": "...", "story": "As a ..., I want ... so I can ...", '
+        '"technical_context": "...", "files": ["path/file.ext"], "verify": "...", "guardrails": "..."}]}'
+    )
+    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
+    resolved = _cmd_fn(cli, prompt, model=model) if model else _cmd_fn(cli, prompt)
+    if not resolved:
+        return {"ok": False, "error": f"CLI '{cli}' unavailable for enrichment.", "drafts": [], "count": 0}
+    _, cmd = resolved
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(repo_root),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=120,
+            check=False,
+        )
+        raw_out = proc.stdout.decode("utf-8", errors="replace")
+    except Exception as exc:
+        return {"ok": False, "error": f"Enrichment CLI failed: {exc}", "drafts": [], "count": 0}
+
+    parsed_obj: dict | None = None
+    candidates = [raw_out]
+    for line in raw_out.splitlines():
+        s = line.strip()
+        if s.startswith("{") and s.endswith("}"):
+            try:
+                ev = json.loads(s)
+                if isinstance(ev, dict):
+                    if "enriched" in ev and isinstance(ev["enriched"], list):
+                        parsed_obj = ev
+                        break
+                    txt = ev.get("result") or ev.get("text") or ""
+                    if isinstance(txt, str) and "{" in txt:
+                        candidates.append(txt)
+            except Exception:
+                pass
+    if parsed_obj is None:
+        for cand in reversed(candidates):
+            m = re.search(r"\{[\s\S]*\"enriched\"[\s\S]*\}", cand)
+            if m:
+                try:
+                    obj = json.loads(m.group(0))
+                    if isinstance(obj, dict) and isinstance(obj.get("enriched"), list):
+                        parsed_obj = obj
+                        break
+                except Exception:
+                    continue
+
+    if not parsed_obj:
+        return {
+            "ok": False,
+            "cli": cli,
+            "error": "Planner LLM did not return structured enrichment JSON.",
+            "drafts": [],
+            "count": 0,
+        }
+
+    wanted_map = {it.id.upper(): it for it in wanted}
+    drafts: list[dict] = []
+    for raw in parsed_obj.get("enriched") or []:
+        if not isinstance(raw, dict):
+            continue
+        tid = str(raw.get("id", "")).strip().upper()
+        if tid not in wanted_map:
+            continue
+        orig = wanted_map[tid]
+        clean_t, extra_f = _clean_display_title(str(raw.get("title") or orig.title).strip() or orig.title)
+        raw_files = raw.get("files") or []
+        if isinstance(raw_files, str):
+            raw_files = _split_file_loc_list(raw_files)
+        files: list[str] = []
+        seen_f: set[str] = set()
+        for fp in list(raw_files) + extra_f:
+            s_fp = str(fp).strip().strip("`")
+            if s_fp and s_fp.lower() not in seen_f:
+                files.append(s_fp)
+                seen_f.add(s_fp.lower())
+        drafts.append({
+            "id": orig.id,
+            "before_title": orig.title,
+            "title": clean_t,
+            "story": " ".join(str(raw.get("story") or "").strip().split()),
+            "technical_context": " ".join(str(raw.get("technical_context") or "").strip().split()),
+            "files": files,
+            "verify": " ".join(str(raw.get("verify") or "").strip().split()),
+            "guardrails": " ".join(str(raw.get("guardrails") or "").strip().split()),
+        })
+
+    return {
+        "ok": True,
+        "cli": cli,
+        "drafts": drafts,
+        "count": len(drafts),
+        "message": f"Drafted enrichment for {len(drafts)} ticket(s) via {cli}.",
+    }
+
+
+_ENRICH_MANAGED_RE = re.compile(
+    r"^\s*-\s*\*\*(?:Story|Technical Context|Root Cause|Files|Code Locations|Verify|Verification|Guardrails?|Do Not Break):\*\*",
+    re.IGNORECASE,
+)
+
+
+def apply_ticket_enrichments(roadmap_path: Path, drafts: list[dict]) -> dict:
+    """Safely write approved enriched ticket sections into ROADMAP.md while preserving IDs, tags, and depends."""
+    if not drafts:
+        return {"ok": True, "applied": [], "count": 0, "errors": []}
+    resolved_rm = roadmap_path.resolve()
+    applied: list[str] = []
+    errors: list[dict] = []
+
+    with roadmap_lock(resolved_rm):
+        items = parse_roadmap(resolved_rm)
+        by_id = {it.id.upper(): it for it in items}
+        lines = resolved_rm.read_text(encoding="utf-8").splitlines()
+
+        # Process from bottom of file to top so line indices never shift for earlier tickets
+        ordered_drafts: list[tuple[int, RoadmapItem, dict]] = []
+        for d in drafts:
+            if not isinstance(d, dict):
+                continue
+            tid = str(d.get("id", "")).strip().upper()
+            match = by_id.get(tid)
+            if not match:
+                errors.append({"id": tid or "?", "error": "Ticket not found"})
+                continue
+            if match.status == "done":
+                continue
+            ordered_drafts.append((match.line - 1, match, d))
+
+        ordered_drafts.sort(key=lambda x: x[0], reverse=True)
+
+        for idx, match, d in ordered_drafts:
+            if not (0 <= idx < len(lines)):
+                continue
+            orig_line = lines[idx]
+            base_indent = len(orig_line) - len(orig_line.lstrip(" "))
+            child_indent = " " * (base_indent + 2) if match.kind == "checkbox" else ""
+
+            # Update title cleanly on checkbox line while preserving ID, tags, and [depends: ...]
+            new_title = str(d.get("title") or "").strip()
+            if match.kind == "checkbox" and new_title:
+                cm = CHECKBOX_RE.match(orig_line)
+                if cm:
+                    mark_prefix = f"{cm.group(1)}[{cm.group(2)}] "
+                    body = cm.group(3).strip()
+                    # Preserve existing tags (including [depends: ...]) and explicit ID token
+                    tags = re.findall(r"\[[^\]]+\]", body)
+                    id_prefix = f"`{match.id}` " if re.match(rf"^`?{re.escape(match.id)}`?[\s:—–-]+", body) else ""
+                    dep_tags = [t for t in tags if re.match(r"^\[(?:depends|blocked-by|requires|after)\s*:", t, re.IGNORECASE)]
+                    other_tags = [t for t in tags if t not in dep_tags]
+                    lead_tags = (" ".join(other_tags) + " ") if other_tags else ""
+                    tail_deps = (" " + " ".join(dep_tags)) if dep_tags else ""
+                    lines[idx] = f"{mark_prefix}{id_prefix}{lead_tags}{new_title}{tail_deps}".rstrip()
+
+            # Locate existing child detail block
+            end = idx + 1
+            while end < len(lines):
+                nxt = lines[end]
+                nxt_s = nxt.strip()
+                if nxt_s.startswith("#") or nxt_s == "---":
+                    break
+                if match.kind == "checkbox" and nxt_s:
+                    nxt_indent = len(nxt) - len(nxt.lstrip(" "))
+                    if nxt_indent <= base_indent or CHECKBOX_RE.match(nxt):
+                        break
+                end += 1
+
+            # Keep non-managed bullets (e.g. **Blocked:**, custom criteria) while replacing managed enrichment bullets
+            preserved: list[str] = []
+            for ln in lines[idx + 1:end]:
+                if not ln.strip():
+                    continue
+                if _ENRICH_MANAGED_RE.match(ln):
+                    continue
+                preserved.append(ln)
+
+            new_bullets: list[str] = []
+            story = str(d.get("story") or "").strip()
+            tech = str(d.get("technical_context") or "").strip()
+            files_list = [str(f).strip().strip("`") for f in (d.get("files") or []) if str(f).strip()]
+            verify = str(d.get("verify") or "").strip()
+            guardrails = str(d.get("guardrails") or "").strip()
+
+            if story:
+                new_bullets.append(f"{child_indent}- **Story:** {story}")
+            if tech:
+                new_bullets.append(f"{child_indent}- **Technical Context:** {tech}")
+            if files_list:
+                new_bullets.append(f"{child_indent}- **Files:** " + ", ".join(f"`{fp}`" for fp in files_list))
+            if verify:
+                new_bullets.append(f"{child_indent}- **Verify:** {verify}")
+            if guardrails:
+                new_bullets.append(f"{child_indent}- **Guardrails:** {guardrails}")
+
+            replacement_block = new_bullets + preserved
+            lines[idx + 1:end] = replacement_block
+            applied.append(match.id)
+
+        if applied:
+            write_text_atomic(resolved_rm, "\n".join(lines) + "\n")
+
+    applied.reverse()
+    return {"ok": True, "applied": applied, "count": len(applied), "errors": errors}
 
 
 def _insert_block_before_heading(lines: list[str], block_lines: list[str], heading_re: str) -> None:

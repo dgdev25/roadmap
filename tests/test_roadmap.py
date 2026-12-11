@@ -1512,6 +1512,64 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(refreshed["PK-01"].status, "todo")
         self.assertEqual(refreshed["PK-02"].status, "parked")
 
+    def test_enrich_scan_draft_and_apply_preserves_tags_and_deps(self) -> None:
+        rm = self.root / "ROADMAP_ENRICH.md"
+        rm.write_text(
+            "# Enrich Test\n\n## Now\n"
+            "- [ ] `EN-01` [P2 Feature] Xero integration [depends: EN-02]\n"
+            "- [ ] `EN-02` Already enriched task\n"
+            "  - **Story:** As an admin, I want billing sync so invoices stay accurate.\n"
+            "  - **Technical Context:** Syncs via webhook.\n"
+            "  - **Files:** `src/billing/sync.ts`\n"
+            "  - **Verify:** `npm test -- sync`\n"
+            "- [x] `EN-03` Already done one-liner\n",
+            encoding="utf-8",
+        )
+        scan = roadmap.find_thin_tickets(rm)
+        self.assertTrue(scan["ok"])
+        self.assertEqual([t["id"] for t in scan["thin"]], ["EN-01"])
+        self.assertIn("Story", scan["thin"][0]["missing"])
+
+        llm_json = json.dumps({
+            "enriched": [{
+                "id": "EN-01",
+                "title": "Sync issued invoices to Xero",
+                "story": "As an exporter, I want issued invoices synced to Xero so I avoid manual re-keying.",
+                "technical_context": "OAuth2 connection per org with queued sync worker.",
+                "files": ["src/integrations/xero.ts", "src/worker/queue.ts"],
+                "verify": "npm test -- xero-sync",
+                "guardrails": "Never block invoice issuing when Xero is down.",
+            }]
+        })
+
+        def fake_planner(cli: str, prompt: str, model: str | None = None):
+            return cli, [sys.executable, "-c", f"print({llm_json!r})"]
+
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_planner):
+            with mock.patch("roadmap_pkg.audit.detect_installed_clis", return_value=["claude"]):
+                drafted = roadmap.draft_ticket_enrichments(rm, ["EN-01"])
+        self.assertTrue(drafted["ok"])
+        self.assertEqual(drafted["count"], 1)
+
+        applied = roadmap.apply_ticket_enrichments(rm, drafted["drafts"])
+        self.assertTrue(applied["ok"])
+        self.assertEqual(applied["applied"], ["EN-01"])
+
+        # Verify tags, [depends: EN-02], and structured fields are all preserved/written cleanly
+        en1 = next(it for it in roadmap.parse_roadmap(rm) if it.id == "EN-01")
+        self.assertEqual(en1.title, "Sync issued invoices to Xero")
+        self.assertIn("P2 Feature", en1.tags)
+        self.assertEqual(en1.depends_on, ["EN-02"])
+        sec = roadmap._extract_structured_sections(en1.title, en1.details)
+        self.assertTrue(sec["is_user_story"])
+        self.assertEqual(sec["files"], ["src/integrations/xero.ts", "src/worker/queue.ts"])
+        self.assertEqual(sec["verify"], "npm test -- xero-sync")
+        self.assertIn("Never block invoice issuing", sec["guardrails"])
+
+        # After enrichment, EN-01 is no longer flagged as thin
+        scan_after = roadmap.find_thin_tickets(rm)
+        self.assertEqual(scan_after["thin_count"], 0)
+
     def test_check_stale_http_endpoints_and_startup_hook(self) -> None:
         repo = self.root / "stale_srv_repo"
         repo.mkdir()

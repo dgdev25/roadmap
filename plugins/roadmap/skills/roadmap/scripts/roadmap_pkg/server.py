@@ -26,12 +26,15 @@ from . import ROADMAP_SCRIPT, SCRIPTS_DIR, resolve_override
 from .audit import (
     _audit_renderer_path,
     active_audit_info,
+    apply_ticket_enrichments,
     audit_log_path_for,
     cancel_active_audit,
     check_stale_tickets,
     check_stale_tickets_llm,
     delete_all_audit_reports,
     delete_audit_report,
+    draft_ticket_enrichments,
+    find_thin_tickets,
     import_audit_findings_to_roadmap,
     latest_audit_md_path,
     parse_latest_audit,
@@ -186,6 +189,18 @@ def build_board_state(
         row["verify"] = structured["verify"]
         row["guardrails"] = structured["guardrails"]
         row["criteria"] = structured["criteria"]
+        miss_fields = []
+        if it.status != "done":
+            if not structured["is_user_story"]:
+                miss_fields.append("Story")
+            if not structured["technical_context"]:
+                miss_fields.append("Technical Context")
+            if not structured["files"]:
+                miss_fields.append("Files")
+            if not structured["verify"]:
+                miss_fields.append("Verify")
+        row["missing_fields"] = miss_fields
+        row["needs_enrichment"] = bool(it.status != "done" and ("Story" in miss_fields or len(miss_fields) >= 2))
         row["completed_summary"] = comp_sum
         row["completed_details"] = comp_bullets
         row["blocked_reason"] = blk_reason
@@ -1056,6 +1071,25 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 if marked:
                     regenerate()
                 self._send_json(200, {"ok": True, "marked": marked, "count": len(marked), "errors": errors})
+            elif path == "/api/enrich/scan":
+                self._read_json_body(2048, allow_empty=True)
+                self._send_json(200, find_thin_tickets(roadmap_path))
+            elif path == "/api/enrich/draft":
+                incoming, ok = self._read_json_body(16384, allow_empty=True)
+                incoming = incoming or {}
+                raw_ids = incoming.get("ids")
+                ids = [str(x).strip() for x in raw_ids if str(x).strip()] if isinstance(raw_ids, list) else None
+                res = draft_ticket_enrichments(roadmap_path, ids)
+                self._send_json(200 if res.get("ok") else 400, res)
+            elif path == "/api/enrich/apply":
+                incoming, ok = self._read_json_body(131072)
+                if not ok or not isinstance(incoming, dict) or not isinstance(incoming.get("drafts"), list):
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body; expected {\"drafts\": [...]}"})
+                    return
+                res = apply_ticket_enrichments(roadmap_path, incoming["drafts"])
+                if res.get("applied"):
+                    regenerate()
+                self._send_json(200 if res.get("ok") else 400, res)
             elif path == "/api/audit/run":
                 incoming, _ = self._read_json_body(4096, allow_empty=True)
                 incoming = incoming or {}

@@ -165,6 +165,7 @@ from roadmap_pkg.audit import (  # noqa: E402,F401
     _audit_renderer_path,
     _audit_workflow_path,
     active_audit_info,
+    apply_ticket_enrichments,
     audit_active_path_for,
     audit_log_path_for,
     build_audit_prompt,
@@ -173,6 +174,8 @@ from roadmap_pkg.audit import (  # noqa: E402,F401
     check_stale_tickets_llm,
     delete_all_audit_reports,
     delete_audit_report,
+    draft_ticket_enrichments,
+    find_thin_tickets,
     import_audit_findings_to_roadmap,
     latest_audit_md_path,
     list_audit_reports,
@@ -290,6 +293,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_stale.add_argument("file", nargs="?", default="ROADMAP.md")
     p_stale.add_argument("--llm", action="store_true", help="Also run a Planner LLM pass to detect semantically shipped or obsolete tickets")
     p_stale.add_argument("--json", action="store_true", help="Print the stale-ticket report as JSON")
+
+    p_enrich = sub.add_parser("enrich", help="Find basic open tickets and enrich them into the structured User Story / Technical Context format via the Planner LLM")
+    p_enrich.add_argument("file", nargs="?", default="ROADMAP.md")
+    p_enrich.add_argument("--id", action="append", default=[], help="Specific ticket ID to enrich (repeatable; default scans all basic open tickets)")
+    p_enrich.add_argument("--apply", action="store_true", help="Run the Planner LLM and write enriched sections into ROADMAP.md (without --apply, lists basic tickets needing enrichment)")
+    p_enrich.add_argument("--json", action="store_true", help="Print output as JSON")
 
     p_doctor = sub.add_parser("doctor", help="Check prerequisites (Python, git, agent CLIs) and recommend OS-specific installs")
     p_doctor.add_argument("--json", action="store_true", help="Print the report as JSON")
@@ -476,6 +485,36 @@ def main() -> int:
             print(f"  [{conf}] {entry['id']} ({entry['status']}): {entry['title']}")
             for sig in entry.get("signals", []):
                 print(f"      - {sig.get('summary', '')}")
+        return 0
+    elif cmd == "enrich":
+        req_ids = [x.strip() for x in (getattr(args, "id", None) or []) if x.strip()]
+        if not getattr(args, "apply", False):
+            res = find_thin_tickets(roadmap_path)
+            if req_ids:
+                want = {i.upper() for i in req_ids}
+                res["thin"] = [t for t in res["thin"] if t["id"].upper() in want]
+                res["thin_count"] = len(res["thin"])
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+                return 0
+            print(res.get("message", "Done."))
+            for t in res.get("thin", []):
+                miss = ", ".join(t.get("missing", []))
+                print(f"  {t['id']} ({t['status']}): {t['title']}  [missing: {miss}]")
+            return 0
+        draft_res = draft_ticket_enrichments(roadmap_path, req_ids or None)
+        if not draft_res.get("ok"):
+            if getattr(args, "json", False):
+                print(json.dumps(draft_res, indent=2))
+            else:
+                print(draft_res.get("error", "Enrichment failed."), file=sys.stderr)
+            return 1
+        apply_res = apply_ticket_enrichments(roadmap_path, draft_res.get("drafts", []))
+        combined = {**draft_res, "applied": apply_res.get("applied", []), "errors": apply_res.get("errors", [])}
+        if getattr(args, "json", False):
+            print(json.dumps(combined, indent=2))
+            return 0
+        print(f"Enriched {len(combined['applied'])} ticket(s) via {draft_res.get('cli', 'llm')}: {', '.join(combined['applied']) or '(none)'}")
         return 0
     elif cmd == "prune-worktrees":
         pruned = prune_orphan_worktrees(roadmap_path, force=getattr(args, "force", False))
