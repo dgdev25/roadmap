@@ -12,8 +12,8 @@ import socket
 import subprocess
 import sys
 import threading
+import http.client
 import time
-import urllib.request
 from pathlib import Path
 
 from . import ROADMAP_SCRIPT, resolve_override
@@ -51,16 +51,21 @@ def server_state_path(roadmap_path: Path) -> Path:
 
 
 def _server_alive(port: int, expected_roadmap: Path | None = None) -> bool:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.4)
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=0.4) as r:
-            if r.status != 200:
-                return False
-            if expected_roadmap is None:
-                return True
-            data = json.loads(r.read().decode("utf-8", errors="replace"))
-            return isinstance(data, dict) and data.get("roadmap") == str(expected_roadmap.resolve())
+        conn.request("GET", "/health")
+        r = conn.getresponse()
+        body = r.read()
+        if r.status != 200:
+            return False
+        if expected_roadmap is None:
+            return True
+        data = json.loads(body.decode("utf-8", errors="replace"))
+        return isinstance(data, dict) and data.get("roadmap") == str(expected_roadmap.resolve())
     except Exception:
         return False
+    finally:
+        conn.close()
 
 
 def _pick_free_port(preferred: int = 47950) -> int:
