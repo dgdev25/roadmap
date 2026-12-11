@@ -1386,7 +1386,8 @@
       <div style="display:flex;gap:8px;align-items:center;">
         <button class="btn" id="enrich-cancel" type="button">Cancel</button>
         <button class="btn btn-primary" id="enrich-run" type="button" disabled>Enrich Selected (0)</button>
-        <button class="btn btn-primary" id="enrich-apply" type="button" hidden disabled>Apply to ROADMAP.md (0)</button>
+        <button class="btn btn-primary" id="enrich-apply" type="button" hidden disabled>Add to Backlog (0)</button>
+        <button class="btn btn-approve" id="enrich-run-now" type="button" hidden disabled title="Save enriched ticket(s) to ROADMAP.md and immediately start running">Run Now</button>
       </div>
     </div>
   </div>
@@ -2052,6 +2053,7 @@ function syncEnrichFooter() {
   const selAllBtn = document.getElementById("enrich-select-all");
   const runBtn = document.getElementById("enrich-run");
   const applyBtn = document.getElementById("enrich-apply");
+  const runNowBtn = document.getElementById("enrich-run-now");
 
   if (st1) st1.className = "enrich-step " + (enrichStep === 1 ? "active" : "done");
   if (st2) st2.className = "enrich-step " + (enrichStep === 2 ? "active" : "");
@@ -2064,6 +2066,7 @@ function syncEnrichFooter() {
       runBtn.textContent = enrichBusy ? "Enriching..." : `Enrich Selected (${enrichSelected.size})`;
     }
     if (applyBtn) applyBtn.hidden = true;
+    if (runNowBtn) runNowBtn.hidden = true;
     if (selAllBtn) {
       selAllBtn.hidden = enrichBusy || enrichThinList.length === 0;
       selAllBtn.textContent = enrichSelected.size === enrichThinList.length && enrichThinList.length > 0 ? "Select None" : "Select All";
@@ -2074,7 +2077,12 @@ function syncEnrichFooter() {
     if (applyBtn) {
       applyBtn.hidden = false;
       applyBtn.disabled = enrichBusy || enrichAccept.size === 0;
-      applyBtn.textContent = enrichBusy ? "Applying..." : `Apply to ROADMAP.md (${enrichAccept.size})`;
+      applyBtn.textContent = enrichBusy ? "Saving..." : `Add to Backlog (${enrichAccept.size})`;
+    }
+    if (runNowBtn) {
+      runNowBtn.hidden = false;
+      runNowBtn.disabled = enrichBusy || enrichAccept.size === 0;
+      runNowBtn.textContent = enrichBusy ? "Starting..." : (enrichAccept.size > 1 ? "Run Now (First)" : "Run Now");
     }
     if (selAllBtn) {
       selAllBtn.hidden = enrichBusy || enrichDrafts.length === 0;
@@ -2339,7 +2347,7 @@ async function runEnrichDraft(idsOverride = null) {
   }
 }
 
-async function applyEnrichDrafts() {
+async function applyEnrichDrafts({ runNow = false } = {}) {
   const chosen = enrichDrafts.filter((d) => enrichAccept.has(d.id.toUpperCase()));
   if (!chosen.length) return;
   enrichBusy = true;
@@ -2356,9 +2364,26 @@ async function applyEnrichDrafts() {
       await pollBoardState(true);
       updateEnrichToolbarBadge();
       closeEnrichModal();
-      showToast(`Enriched ${applied.length} ticket${applied.length === 1 ? "" : "s"} in ROADMAP.md: ${applied.join(", ")}.`);
+      if (runNow && applied.length) {
+        const targetId = applied[0];
+        const sRes = await fetch(`/api/ticket/${encodeURIComponent(targetId)}/start`, {
+          method: "POST",
+          headers: apiHeaders(),
+          body: JSON.stringify({}),
+        });
+        const sData = await sRes.json().catch(() => ({}));
+        await pollBoardState(true);
+        if (sRes.ok) {
+          showToast(sData.started ? `Enriched & started ${targetId} (${sData.stage}: ${sData.agent}).` : `Enriched & moved ${targetId} In Progress.`);
+          openModal(targetId, sData.started ? "agent" : undefined);
+        } else {
+          showToast((sData && sData.error) || `Enriched ${targetId}, but could not start pipeline.`, "danger");
+        }
+      } else {
+        showToast(`Added ${applied.length} enriched ticket${applied.length === 1 ? "" : "s"} to backlog: ${applied.join(", ")}.`);
+      }
     } else {
-      showToast((d && d.error) || "Could not apply enrichments.", "danger");
+      showToast((d && d.error) || "Could not save enrichments.", "danger");
     }
   } catch (_) {
     showToast("Network error while saving enrichments.", "danger");
@@ -2395,7 +2420,9 @@ async function applyEnrichDrafts() {
   const runBtn = document.getElementById("enrich-run");
   if (runBtn) runBtn.onclick = () => runEnrichDraft();
   const applyBtn = document.getElementById("enrich-apply");
-  if (applyBtn) applyBtn.onclick = applyEnrichDrafts;
+  if (applyBtn) applyBtn.onclick = () => applyEnrichDrafts({ runNow: false });
+  const runNowBtn = document.getElementById("enrich-run-now");
+  if (runNowBtn) runNowBtn.onclick = () => applyEnrichDrafts({ runNow: true });
   updateEnrichToolbarBadge();
 })();
 (function initRestartBtn() {
