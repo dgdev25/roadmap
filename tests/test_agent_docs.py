@@ -76,6 +76,12 @@ class ReadmeLandingPageTests(unittest.TestCase):
         self.assertIn("](LICENSE)", badges)
         self.assertTrue((REPO_ROOT / "LICENSE").is_file())
 
+    def test_readme_credits_the_original_author(self) -> None:
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("## Credits", readme)
+        self.assertIn("[Lyle De Groot](https://github.com/dgdev25)", readme)
+        self.assertIn("https://github.com/dgdev25/roadmap", readme)
+
     def test_readme_links_every_docs_page(self) -> None:
         index = (REPO_ROOT / "docs" / "README.md").read_text(encoding="utf-8")
         for page in sorted((REPO_ROOT / "docs").glob("*.md")):

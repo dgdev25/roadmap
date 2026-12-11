@@ -1,0 +1,55 @@
+name: Agent CLI lifecycle
+
+# For each supported agent CLI on each OS: install its latest release from the official channel,
+# install the skill, check the CLI discovers it exactly once, check every flag the pipeline passes
+# still exists, discover models, use the skill, upgrade, uninstall the skill, uninstall the CLI.
+# No sign-in and no model calls. See tests/test_agent_lifecycle.py.
+#
+# The weekly run catches a new CLI release that breaks the skill before users hit it.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 7 * * 1" # Mondays 07:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agents-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_COLOR: "1"
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  lifecycle:
+    name: ${{ matrix.agent }} · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        agent: [claude, codex, agy, grok]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Configure git for the demo repository
+        run: |
+          git config --global user.name "Roadmap CI"
+          git config --global user.email "ci@example.invalid"
+          git config --global init.defaultBranch main
+      - name: Lifecycle (install, discover, use, upgrade, uninstall)
+        env:
+          ROADMAP_AGENT_LIFECYCLE: ${{ matrix.agent }}
+        run: python -m unittest discover -s tests -p test_agent_lifecycle.py -v

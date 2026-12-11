@@ -4,12 +4,15 @@
 .DESCRIPTION
   Claude Code: when the `claude` CLI is on PATH, registers this repository's
   plugin marketplace and installs the `roadmap` plugin (disable with
-  -NoClaudePlugin). Other coding CLIs (Codex, AGY/Agents, Antigravity, Grok)
-  get a copy of the standalone skill directory
-  (plugins\roadmap\skills\roadmap) in each detected skills directory.
+  -NoClaudePlugin). Codex, AGY/Antigravity and Grok all read user skills from
+  the shared ~\.agents\skills directory, so the standalone skill directory
+  (plugins\roadmap\skills\roadmap) is copied there once. Copies that older
+  versions of this installer put in ~\.codex\skills, ~\.grok\skills or
+  ~\.gemini\antigravity-cli\skills are removed, because a CLI that reads two
+  roots would list the skill twice.
 .EXAMPLE
   .\install.ps1
-  .\install.ps1 -Targets "$HOME\.codex\skills,$HOME\.agents\skills"
+  .\install.ps1 -Targets "$HOME\.agents\skills"
   .\install.ps1 -NoClaudePlugin
   .\install.ps1 -SkipPythonCheck
 .NOTES
@@ -93,21 +96,36 @@ if (-not [string]::IsNullOrWhiteSpace($Targets)) {
   if (-not $UseClaudePlugin -and ($HasClaude -or (Test-Path (Join-Path $UserHome ".claude")))) {
     Add-TargetRoot (Join-Path $UserHome ".claude\skills")
   }
-  if ((Get-Command codex -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $UserHome ".codex"))) {
-    Add-TargetRoot (Join-Path $UserHome ".codex\skills")
+  # Codex, AGY/Antigravity and Grok all read the shared ~\.agents\skills root.
+  $HasOtherCli = [bool]((Get-Command codex -ErrorAction SilentlyContinue) -or (Get-Command agy -ErrorAction SilentlyContinue) -or (Get-Command grok -ErrorAction SilentlyContinue))
+  foreach ($d in @(".codex", ".agents", ".grok", ".gemini\antigravity-cli")) {
+    if (Test-Path (Join-Path $UserHome $d)) { $HasOtherCli = $true }
   }
-  if ((Get-Command agy -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $UserHome ".agents"))) {
+  if ($HasOtherCli) {
     Add-TargetRoot (Join-Path $UserHome ".agents\skills")
-  }
-  if (Test-Path (Join-Path $UserHome ".gemini\antigravity-cli")) {
-    Add-TargetRoot (Join-Path $UserHome ".gemini\antigravity-cli\skills")
-  }
-  if ((Get-Command grok -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $UserHome ".grok"))) {
-    Add-TargetRoot (Join-Path $UserHome ".grok\skills")
   }
   if ($TargetRoots.Count -eq 0 -and -not $UseClaudePlugin) {
     Add-TargetRoot (Join-Path $UserHome ".agents\skills")
   }
+}
+
+# Per-CLI roots used by earlier versions of this installer. Our copy is removed
+# from them on install and uninstall (auto-detect mode only).
+$LegacyRoots = @()
+if ([string]::IsNullOrWhiteSpace($Targets)) {
+  $LegacyRoots = @(
+    (Join-Path $UserHome ".codex\skills"),
+    (Join-Path $UserHome ".grok\skills"),
+    (Join-Path $UserHome ".gemini\antigravity-cli\skills")
+  )
+}
+
+# Only ever delete a directory this installer created: a copy whose SKILL.md
+# declares `name: roadmap`.
+function Test-OurSkill([string]$Dest) {
+  $skillMd = Join-Path $Dest "SKILL.md"
+  if (-not (Test-Path $skillMd)) { return $false }
+  return [bool](Select-String -Path $skillMd -Pattern '^name:\s*roadmap\s*$' -Quiet)
 }
 
 function Test-SameDir([string]$A, [string]$B) {
@@ -160,6 +178,18 @@ foreach ($root in $TargetRoots) {
   Get-ChildItem -Path $dest -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
     Remove-Item -Recurse -Force
   Write-Host "  [copied]   $dest"
+}
+
+foreach ($root in $LegacyRoots) {
+  $dest = Join-Path $root $SkillName
+  if (-not (Test-Path $dest)) { continue }
+  if (Test-SameDir $dest $SrcDir) { continue }
+  if (Test-OurSkill $dest) {
+    Remove-Item -Recurse -Force $dest
+    Write-Host "  [legacy]   removed $dest (the skill now lives in ~\.agents\skills)"
+  } else {
+    Write-Host "  [legacy]   left $dest alone (not installed by this script)"
+  }
 }
 
 if (-not $Uninstall) {

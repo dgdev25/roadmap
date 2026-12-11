@@ -218,10 +218,11 @@ jobs:
         run: |
           mkdir -p "$HOME/.codex"
           ./install.sh --copy
-          test -f "$HOME/.codex/skills/roadmap/SKILL.md"
+          test -f "$HOME/.agents/skills/roadmap/SKILL.md"
+          test ! -e "$HOME/.codex/skills/roadmap"
           claude plugin list --json | grep -q "\"$PLUGIN_ID\""
           ./install.sh --uninstall
-          test ! -e "$HOME/.codex/skills/roadmap"
+          test ! -e "$HOME/.agents/skills/roadmap"
           ! claude plugin list --json | grep -q "\"$PLUGIN_ID\""
       - name: install.ps1 round trip (Windows)
         if: runner.os == 'Windows'
@@ -229,10 +230,11 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force (Join-Path $env:ROADMAP_INSTALL_HOME ".codex") | Out-Null
           ./install.ps1
-          if (-not (Test-Path (Join-Path $env:ROADMAP_INSTALL_HOME ".codex\skills\roadmap\SKILL.md"))) { throw "codex skill missing" }
+          if (-not (Test-Path (Join-Path $env:ROADMAP_INSTALL_HOME ".agents\skills\roadmap\SKILL.md"))) { throw "shared ~/.agents skill missing" }
+          if (Test-Path (Join-Path $env:ROADMAP_INSTALL_HOME ".codex\skills\roadmap")) { throw "duplicate copy in ~/.codex/skills" }
           if (-not ((claude plugin list --json) -match [regex]::Escape($env:PLUGIN_ID))) { throw "plugin not installed" }
           ./install.ps1 -Uninstall
-          if (Test-Path (Join-Path $env:ROADMAP_INSTALL_HOME ".codex\skills\roadmap")) { throw "codex skill not removed" }
+          if (Test-Path (Join-Path $env:ROADMAP_INSTALL_HOME ".agents\skills\roadmap")) { throw "skill not removed" }
       - name: install.ps1 under Windows PowerShell 5.1
         if: runner.os == 'Windows'
         shell: powershell

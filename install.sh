@@ -8,10 +8,12 @@ set -euo pipefail
 # PATH, this script registers the marketplace and installs the plugin with
 # `claude plugin ...` (disable with --no-claude-plugin).
 #
-# Other coding CLIs (Codex, AGY/Agents, Antigravity, Grok) have no plugin
-# marketplace, so the standalone skill directory
-# (plugins/roadmap/skills/roadmap) is linked or copied into each detected
-# CLI's skills directory.
+# Other coding CLIs (Codex, AGY/Antigravity, Grok) have no plugin marketplace.
+# All three read user skills from the shared ~/.agents/skills directory, so the
+# standalone skill directory (plugins/roadmap/skills/roadmap) is linked or
+# copied there once. Copies that older versions of this installer put in
+# ~/.codex/skills, ~/.grok/skills or ~/.gemini/antigravity-cli/skills are
+# removed, because a CLI that reads two roots would list the skill twice.
 
 SKILL_NAME="roadmap"
 PLUGIN_NAME="roadmap"
@@ -130,25 +132,22 @@ else
   if [[ "$USE_CLAUDE_PLUGIN" -eq 0 ]] && { command -v claude >/dev/null 2>&1 || [[ -d "$HOME/.claude" ]]; }; then
     add_target "$HOME/.claude/skills"
   fi
-  # OpenAI Codex CLI
-  if command -v codex >/dev/null 2>&1 || [[ -d "$HOME/.codex" ]]; then
-    add_target "$HOME/.codex/skills"
-  fi
-  # AGY / universal ~/.agents
-  if command -v agy >/dev/null 2>&1 || [[ -d "$HOME/.agents" ]]; then
+  # Codex, AGY/Antigravity and Grok all read the shared ~/.agents/skills root.
+  if command -v codex >/dev/null 2>&1 || command -v agy >/dev/null 2>&1 || command -v grok >/dev/null 2>&1 \
+    || [[ -d "$HOME/.codex" || -d "$HOME/.agents" || -d "$HOME/.grok" || -d "$HOME/.gemini/antigravity-cli" ]]; then
     add_target "$HOME/.agents/skills"
-  fi
-  if [[ -d "$HOME/.gemini/antigravity-cli" ]]; then
-    add_target "$HOME/.gemini/antigravity-cli/skills"
-  fi
-  # Grok CLI
-  if command -v grok >/dev/null 2>&1 || [[ -d "$HOME/.grok" ]]; then
-    add_target "$HOME/.grok/skills"
   fi
   # Fallback if no CLI directory exists yet
   if [[ ${#TARGETS[@]} -eq 0 && "$USE_CLAUDE_PLUGIN" -eq 0 ]]; then
     add_target "$HOME/.agents/skills"
   fi
+fi
+
+# Per-CLI roots used by earlier versions of this installer. Our copy is removed
+# from them on install and uninstall (auto-detect mode only).
+LEGACY_ROOTS=()
+if [[ -z "$CUSTOM_TARGETS" ]]; then
+  LEGACY_ROOTS=("$HOME/.codex/skills" "$HOME/.grok/skills" "$HOME/.gemini/antigravity-cli/skills")
 fi
 
 same_real_dir() {
@@ -195,6 +194,32 @@ uninstall_one() {
   fi
 }
 
+# Only ever delete a directory this installer created: a link to our skill, or
+# a copy whose SKILL.md declares `name: roadmap`.
+is_our_skill() {
+  local dest="$1"
+  if [[ -L "$dest" ]]; then
+    [[ "$(readlink "$dest")" == "$SRC_DIR" ]] && return 0
+    [[ -f "$dest/SKILL.md" ]] || return 1
+  fi
+  [[ -f "$dest/SKILL.md" ]] && grep -Eq '^name:[[:space:]]*roadmap[[:space:]]*$' "$dest/SKILL.md"
+}
+
+remove_legacy_one() {
+  local root="$1"
+  local dest="$root/$SKILL_NAME"
+  [[ -L "$dest" || -e "$dest" ]] || return 0
+  if [[ ! -L "$dest" ]] && same_real_dir "$dest" "$SRC_DIR"; then
+    return 0
+  fi
+  if is_our_skill "$dest"; then
+    rm -rf "$dest"
+    echo "  [legacy]   removed $dest (the skill now lives in ~/.agents/skills)"
+  else
+    echo "  [legacy]   left $dest alone (not installed by this script)"
+  fi
+}
+
 claude_plugin_install() {
   echo "  [claude]   registering marketplace $MARKETPLACE_NAME from $REPO_DIR"
   claude plugin marketplace add "$REPO_DIR"
@@ -225,6 +250,11 @@ for root in "${TARGETS[@]:-}"; do
   else
     install_one "$root"
   fi
+done
+
+for root in "${LEGACY_ROOTS[@]:-}"; do
+  [[ -n "$root" ]] || continue
+  remove_legacy_one "$root"
 done
 
 if [[ "$ACTION" == "install" ]]; then

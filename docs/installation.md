@@ -49,7 +49,9 @@ claude plugin list
 
 ### Codex, AGY / Antigravity, and Grok (script installers)
 
-These CLIs have no plugin marketplace. The installers copy (or symlink) the standalone skill directory, `plugins/roadmap/skills/roadmap`, into each CLI they detect: `~/.codex/skills`, `~/.agents/skills`, `~/.gemini/antigravity-cli/skills` and `~/.grok/skills`.
+These CLIs have no plugin marketplace, but all three read user skills from the shared `~/.agents/skills` directory. When the installers detect any of them, they copy (or symlink) the standalone skill directory, `plugins/roadmap/skills/roadmap`, there once.
+
+Earlier versions of the installers also put copies in `~/.codex/skills`, `~/.grok/skills` and `~/.gemini/antigravity-cli/skills`. A CLI that reads two of those roots then listed `/roadmap` twice. Installing or uninstalling now removes those old copies, but only when their `SKILL.md` says `name: roadmap`; any other skill in those folders is left alone.
 
 If the `claude` CLI is on your PATH, the installers also register the marketplace and install the plugin for Claude Code. Pass `--no-claude-plugin` / `-NoClaudePlugin` to copy the skill into `~/.claude/skills` instead.
 
@@ -107,6 +109,7 @@ Upgrades don't affect your boards. Per-repo state lives in each repository's `.r
 
 - **Symlink installs** (the default on Linux/macOS) follow your clone, so `git pull` in the clone is the whole upgrade.
 - **Copy installs** (`--copy`, and always on Windows): run `git pull`, then run the installer again (`./install.sh --copy` or `.\install.ps1`). It replaces the old copy.
+- Either way, run the installer once after upgrading from a version that used per-CLI folders. That moves the skill to `~/.agents/skills` and removes the duplicate listings.
 
 ## Uninstall
 

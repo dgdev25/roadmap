@@ -119,6 +119,14 @@ def home_env(home: Path, path: str | None = None) -> dict[str, str]:
 # --------------------------------------------------------------------------- #
 # Claude Code plugin marketplace
 # --------------------------------------------------------------------------- #
+SKILL_ROOTS = (".claude/skills", ".agents/skills", ".codex/skills", ".grok/skills", ".gemini/antigravity-cli/skills")
+
+
+def installed_copies(home: Path) -> list[Path]:
+    """Every user-level skill root that holds a /roadmap copy (each would be a separate listing)."""
+    return [home / r / "roadmap" for r in SKILL_ROOTS if (home / r / "roadmap").exists() or (home / r / "roadmap").is_symlink()]
+
+
 @unittest.skipUnless(shutil.which("claude"), "claude CLI not installed")
 class ClaudePluginInstallTests(unittest.TestCase):
     """Real `claude plugin ...` round trip in an isolated HOME (no network, no auth needed)."""
@@ -318,14 +326,43 @@ class InstallShTests(unittest.TestCase):
         self.assertIn("refusing to delete", out)
         self.assertTrue((SKILL_DIR / "SKILL.md").is_file())
 
-    def test_autodetects_other_cli_skill_dirs(self) -> None:
+    def test_autodetects_other_clis_into_one_shared_root(self) -> None:
+        # Codex, AGY/Antigravity and Grok all read ~/.agents/skills. A second copy in a per-CLI
+        # root makes the CLI list /roadmap twice (seen with codex 0.177 and grok 1.0).
         for d in (".codex", ".grok", ".gemini/antigravity-cli"):
             (self.home / d).mkdir(parents=True)
         self.run_sh("--copy")
+        self.assertTrue((self.home / ".agents" / "skills" / "roadmap" / "SKILL.md").is_file())
         for d in (".codex/skills", ".grok/skills", ".gemini/antigravity-cli/skills"):
-            self.assertTrue((self.home / d / "roadmap" / "SKILL.md").is_file(), d)
+            self.assertFalse((self.home / d / "roadmap").exists(), d)
         self.assertFalse((self.home / ".claude").exists())
-        self.assertFalse((self.home / ".agents").exists(), "fallback dir only used when nothing was detected")
+        self.assertEqual(len(installed_copies(self.home)), 1, installed_copies(self.home))
+
+    def test_upgrade_removes_copies_left_by_older_installers(self) -> None:
+        for d in (".codex/skills", ".grok/skills", ".gemini/antigravity-cli/skills"):
+            shutil.copytree(SKILL_DIR, self.home / d / "roadmap", ignore=shutil.ignore_patterns("__pycache__"))
+        foreign = self.home / ".codex" / "skills" / "other"
+        foreign.mkdir()
+        (foreign / "SKILL.md").write_text("---\nname: other\n---\n", encoding="utf-8")
+        out = self.run_sh("--copy").stdout
+        self.assertIn("[legacy]", out)
+        self.assertEqual(installed_copies(self.home), [self.home / ".agents" / "skills" / "roadmap"])
+        self.assertTrue((foreign / "SKILL.md").is_file(), "never touch another skill")
+
+    def test_legacy_cleanup_keeps_a_same_named_skill_it_did_not_install(self) -> None:
+        stranger = self.home / ".grok" / "skills" / "roadmap"
+        stranger.mkdir(parents=True)
+        (stranger / "SKILL.md").write_text("---\nname: someone-elses-roadmap\n---\n", encoding="utf-8")
+        out = self.run_sh("--copy").stdout
+        self.assertIn("left", out)
+        self.assertTrue((stranger / "SKILL.md").is_file())
+
+    def test_uninstall_also_removes_legacy_copies(self) -> None:
+        (self.home / ".codex").mkdir()
+        self.run_sh("--copy")
+        shutil.copytree(SKILL_DIR, self.home / ".codex" / "skills" / "roadmap", ignore=shutil.ignore_patterns("__pycache__"))
+        self.run_sh("--uninstall")
+        self.assertEqual(installed_copies(self.home), [])
 
     def test_fallback_to_agents_dir_when_nothing_detected(self) -> None:
         self.run_sh("--copy")
@@ -344,14 +381,14 @@ class InstallShTests(unittest.TestCase):
         self.assertEqual(calls[1], f"plugin install {PLUGIN_ID}")
         self.assertFalse((self.home / ".claude" / "skills" / "roadmap").exists(),
                          "with the plugin installed, a second ~/.claude/skills copy would duplicate /roadmap")
-        self.assertTrue((self.home / ".codex" / "skills" / "roadmap" / "SKILL.md").is_file())
+        self.assertTrue((self.home / ".agents" / "skills" / "roadmap" / "SKILL.md").is_file())
 
         log.unlink()
         self.run_sh("--uninstall", env=env)
         calls = log.read_text(encoding="utf-8").splitlines()
         self.assertIn(f"plugin uninstall {PLUGIN_ID}", calls)
         self.assertIn(f"plugin marketplace remove {MARKETPLACE}", calls)
-        self.assertFalse((self.home / ".codex" / "skills" / "roadmap").exists())
+        self.assertEqual(installed_copies(self.home), [])
 
     def test_no_claude_plugin_flag_uses_skills_dir(self) -> None:
         log = self.base / "claude-calls.log"
@@ -478,14 +515,27 @@ class InstallPs1Tests(unittest.TestCase):
         calls = [c.strip() for c in log.read_text(encoding="utf-8").splitlines() if c.strip()]
         self.assertTrue(any(re.match(r"plugin marketplace add .+", c) for c in calls), calls)
         self.assertIn(f"plugin install {PLUGIN_ID}", calls)
-        self.assertTrue((self.home / ".codex" / "skills" / "roadmap" / "SKILL.md").is_file())
-        self.assertFalse((self.home / ".claude" / "skills" / "roadmap").exists())
+        self.assertEqual(installed_copies(self.home), [self.home / ".agents" / "skills" / "roadmap"])
 
         log.unlink()
         self.run_ps("-Uninstall", env=env)
         calls = [c.strip() for c in log.read_text(encoding="utf-8").splitlines() if c.strip()]
         self.assertIn(f"plugin uninstall {PLUGIN_ID}", calls)
-        self.assertFalse((self.home / ".codex" / "skills" / "roadmap").exists())
+        self.assertEqual(installed_copies(self.home), [])
+
+    def test_shared_root_and_legacy_cleanup(self) -> None:
+        for d in (".codex", ".grok", ".gemini/antigravity-cli"):
+            (self.home / d).mkdir(parents=True)
+        shutil.copytree(SKILL_DIR, self.home / ".grok" / "skills" / "roadmap", ignore=shutil.ignore_patterns("__pycache__"))
+        stranger = self.home / ".codex" / "skills" / "roadmap"
+        stranger.mkdir(parents=True)
+        (stranger / "SKILL.md").write_text("---\nname: someone-elses-roadmap\n---\n", encoding="utf-8")
+        env = home_env(self.home, clean_path())
+        self.run_ps(env=env)
+        self.assertEqual(installed_copies(self.home),
+                         [self.home / ".agents" / "skills" / "roadmap", stranger])
+        self.run_ps("-Uninstall", env=env)
+        self.assertEqual(installed_copies(self.home), [stranger])
 
     def test_no_claude_plugin_switch(self) -> None:
         log = self.base / "claude-calls.log"

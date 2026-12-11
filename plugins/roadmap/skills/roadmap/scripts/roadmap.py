@@ -229,9 +229,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_auto.add_argument("file", nargs="?", default="ROADMAP.md")
 
     p_agents = sub.add_parser("agents", help="Show or configure Planner/Builder/Tester CLI roles and worktree isolation")
-    p_agents.add_argument("--planner", default=None, help="CLI for Planner stage (claude|codex|agy|none)")
-    p_agents.add_argument("--builder", default=None, help="CLI for Builder stage (claude|codex|agy)")
-    p_agents.add_argument("--tester", default=None, help="CLI for Tester stage (claude|codex|agy|none)")
+    p_agents.add_argument("--planner", default=None, help="CLI for Planner stage (claude|codex|agy|grok|none)")
+    p_agents.add_argument("--builder", default=None, help="CLI for Builder stage (claude|codex|agy|grok)")
+    p_agents.add_argument("--tester", default=None, help="CLI for Tester stage (claude|codex|agy|grok|none)")
     p_agents.add_argument("--planner-model", dest="planner_model", default=None, help="Model ID for Planner stage (or 'default')")
     p_agents.add_argument("--builder-model", dest="builder_model", default=None, help="Model ID for Builder stage (or 'default')")
     p_agents.add_argument("--tester-model", dest="tester_model", default=None, help="Model ID for Tester stage (or 'default')")

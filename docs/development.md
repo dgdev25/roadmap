@@ -26,10 +26,18 @@ Always use `discover -s tests`: the suites import the shared helpers in `tests/_
 | `tests/test_skill_contract.py` | Every `roadmap.py …` command shown in SKILL.md, WORKFLOW.md, the README, and `docs/` must parse with the real CLI; prose rules (blocked needs `--reason`/`--resolve`, `Question:` lines, gate tags) are backed by code |
 | `tests/test_plugin_manifest.py` | Marketplace and plugin manifests, skill frontmatter, portable paths, links; runs `claude plugin validate --strict` when `claude` is installed |
 | `tests/test_install.py` | Install checks: real `claude plugin` install, upgrade, project scope, and uninstall in an isolated home; `install.sh` (copy, symlink, detection, Claude delegation, piped install, Python 3.13+ gate); `install.ps1` (Windows, and PowerShell 7 on Linux/macOS). Each install is smoke-tested by running the installed script |
+| `tests/test_agent_models.py` | Model discovery with faked CLIs (for example, Codex on a fresh install with no model cache yet); the `agents` command documents every supported CLI |
+| `tests/test_agent_lifecycle.py` | Opt-in, downloads real CLIs: for each agent (claude, codex, agy, grok), install the latest release, install the skill, check the CLI discovers it exactly once (also with other agents on the machine), check every flag the pipeline passes still exists, discover models, use the skill, upgrade, uninstall the skill and the CLI. No sign-in and no model calls |
 | `tests/test_doctor.py` | Platform and distro detection, package-manager choice, and recommendations for macOS, Windows, and seven Linux families; Python/git/Node minimums; `--fix` confirmation behaviour |
 | `tests/test_version_policy.py` | Python 3.13+ and Node.js 22+ minimums agree across the runtime guard, `doctor`, both installers, `tests/ui`, `pyproject.toml`, the CI matrices, and the docs |
 | `tests/test_agent_docs.py` | AGENTS.md exists and CLAUDE.md / GEMINI.md import it |
 | `tests/test_evals.py` | Structure of the LLM eval suite; every grader regex is checked against matching and non-matching tool calls; scaffolds build working repos |
+
+The agent lifecycle suite is skipped unless you name the agents to test (`all` for every one). It installs them into a throwaway home directory, never your own:
+
+```bash
+ROADMAP_AGENT_LIFECYCLE=codex,grok python3 -m unittest discover -s tests -p test_agent_lifecycle.py -v
+```
 
 Lint with [ruff](https://docs.astral.sh/ruff/) (`pip install -r requirements-dev.txt`, then `ruff check .`).
 
@@ -78,6 +86,8 @@ cd plugins/roadmap && claude plugin eval . --trust-plugin --scaffold --allow-too
 - **UI:** the Playwright suite on Ubuntu, macOS and Windows × Node.js 22, 24 and 26.
 
 Every action is pinned to a full commit SHA, with the release tag in a trailing comment.
+
+`.github/workflows/agents.yml` runs the agent lifecycle suite for claude, codex, agy and grok on Ubuntu, macOS and Windows. It runs on every push and pull request, and weekly so that a new CLI release that breaks the skill is caught before users hit it.
 
 `.github/workflows/skill-evals.yml` runs the LLM evals weekly and on demand, when an `ANTHROPIC_API_KEY` repository secret is set.
 

@@ -48,6 +48,10 @@ python3 plugins/roadmap/skills/roadmap/scripts/roadmap.py doctor
 
 If you're contributing with a coding agent, [AGENTS.md](AGENTS.md) has the repository's working rules.
 
+## Credits
+
+`/roadmap` was created by [Lyle De Groot](https://github.com/dgdev25). This repository is a fork of the original project, [dgdev25/roadmap](https://github.com/dgdev25/roadmap), which it extends with plugin-marketplace packaging, cross-platform installers, `doctor`, and the test and CI suites.
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), © 2026 Lyle De Groot ([dgdev25](https://github.com/dgdev25)).

@@ -128,7 +128,8 @@ def _discover_agy_models() -> list[dict[str, str]]:
     if not exe:
         return []
     try:
-        res = subprocess.run([exe, "models"], capture_output=True, text=True, timeout=8, check=False)
+        res = subprocess.run([exe, "models"], capture_output=True, text=True, timeout=8,
+                             stdin=subprocess.DEVNULL, check=False)
     except Exception:
         return []
     out: list[dict[str, str]] = []
@@ -152,7 +153,8 @@ def _discover_grok_models() -> list[dict[str, str]]:
     if not exe:
         return []
     try:
-        res = subprocess.run([exe, "models"], capture_output=True, text=True, timeout=8, check=False)
+        res = subprocess.run([exe, "models"], capture_output=True, text=True, timeout=8,
+                             stdin=subprocess.DEVNULL, check=False)
     except Exception:
         return []
     out: list[dict[str, str]] = []
@@ -170,9 +172,35 @@ def _discover_grok_models() -> list[dict[str, str]]:
     return out
 
 
-def _discover_codex_models() -> list[dict[str, str]]:
+def _codex_models_from_catalog(data: object) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     seen: set[str] = set()
+    entries = data.get("models", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get("visibility", "list")).lower() == "hide":
+            continue
+        mid = _sanitize_model_id(entry.get("slug") or entry.get("id") or "")
+        if not mid or mid in seen:
+            continue
+        label = str(entry.get("display_name") or entry.get("name") or mid).strip() or mid
+        seen.add(mid)
+        levels = [
+            str(lvl.get("effort", "")).strip().lower()
+            for lvl in (entry.get("supported_reasoning_levels") or [])
+            if isinstance(lvl, dict) and str(lvl.get("effort", "")).strip()
+        ]
+        if levels:
+            for eff in levels:
+                out.append({"id": f"{mid}@{eff}", "label": f"{label} ({_effort_label(eff)})"})
+        else:
+            out.append({"id": mid, "label": label})
+    return out
+
+
+def _discover_codex_models() -> list[dict[str, str]]:
+    # Codex writes models_cache.json only after its first signed-in run.
     for p in (Path.home() / ".codex" / "models_cache.json", Path.home() / ".codex" / "models.json"):
         if not p.exists() or p.is_symlink():
             continue
@@ -180,30 +208,21 @@ def _discover_codex_models() -> list[dict[str, str]]:
             data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
         except Exception:
             continue
-        entries = data.get("models", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            if str(entry.get("visibility", "list")).lower() == "hide":
-                continue
-            mid = _sanitize_model_id(entry.get("slug") or entry.get("id") or "")
-            if not mid or mid in seen:
-                continue
-            label = str(entry.get("display_name") or entry.get("name") or mid).strip() or mid
-            seen.add(mid)
-            levels = [
-                str(lvl.get("effort", "")).strip().lower()
-                for lvl in (entry.get("supported_reasoning_levels") or [])
-                if isinstance(lvl, dict) and str(lvl.get("effort", "")).strip()
-            ]
-            if levels:
-                for eff in levels:
-                    out.append({"id": f"{mid}@{eff}", "label": f"{label} ({_effort_label(eff)})"})
-            else:
-                out.append({"id": mid, "label": label})
+        out = _codex_models_from_catalog(data)
         if out:
-            break
-    return out
+            return out
+    # Before that (a fresh install), `codex debug models` prints the same catalog, signed in or not.
+    exe = shutil.which("codex")
+    if not exe:
+        return []
+    try:
+        res = subprocess.run([exe, "debug", "models"], capture_output=True, text=True, timeout=15,
+                             stdin=subprocess.DEVNULL, check=False)
+        if res.returncode != 0:
+            return []
+        return _codex_models_from_catalog(json.loads(res.stdout or "null"))
+    except Exception:
+        return []
 
 
 def _discover_claude_efforts() -> list[str]:
@@ -212,7 +231,8 @@ def _discover_claude_efforts() -> list[str]:
     if not exe:
         return default_efforts
     try:
-        res = subprocess.run([exe, "--help"], capture_output=True, text=True, timeout=5, check=False)
+        res = subprocess.run([exe, "--help"], capture_output=True, text=True, timeout=5,
+                             stdin=subprocess.DEVNULL, check=False)
         txt = (res.stdout or "") + "\n" + (res.stderr or "")
         m = re.search(r"--effort\s+<[^>]+>.*?\(([a-z0-9_,\s-]+)\)", txt, re.IGNORECASE | re.DOTALL)
         if m:
