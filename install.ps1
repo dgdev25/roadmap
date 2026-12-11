@@ -2,35 +2,86 @@
 .SYNOPSIS
   Native Windows PowerShell installer for the /roadmap skill.
 .DESCRIPTION
-  Auto-detects installed coding CLIs (Claude Code, Codex, AGY/Agents, Grok)
-  and copies the standalone /roadmap skill into each detected skills directory.
+  Claude Code: when the `claude` CLI is on PATH, registers this repository's
+  plugin marketplace and installs the `roadmap` plugin (disable with
+  -NoClaudePlugin). Other coding CLIs (Codex, AGY/Agents, Antigravity, Grok)
+  get a copy of the standalone skill directory
+  (plugins\roadmap\skills\roadmap) in each detected skills directory.
 .EXAMPLE
   .\install.ps1
-  .\install.ps1 -Targets "$HOME\.claude\skills,$HOME\.codex\skills"
+  .\install.ps1 -Targets "$HOME\.codex\skills,$HOME\.agents\skills"
+  .\install.ps1 -NoClaudePlugin
+  .\install.ps1 -SkipPythonCheck
+.NOTES
+  Requires Python 3.13+ (the three newest in-support lines: 3.13, 3.14, 3.15)
+  and git 2.20+. The installer stops if no supported Python is found unless
+  -SkipPythonCheck is given.
   .\install.ps1 -Uninstall
 #>
 [CmdletBinding()]
 param(
   [switch]$Uninstall,
-  [string]$Targets = ""
+  [string]$Targets = "",
+  [switch]$NoClaudePlugin,
+  [switch]$SkipPythonCheck
 )
 
 $ErrorActionPreference = "Stop"
 $SkillName = "roadmap"
-$SrcDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$PluginName = "roadmap"
+$MarketplaceName = "roadmap-marketplace"
+$MinPython = [version]"3.13"
+# ROADMAP_INSTALL_HOME overrides the home directory (used by the install tests,
+# because $HOME on Windows ignores the USERPROFILE environment variable).
+$UserHome = if ($env:ROADMAP_INSTALL_HOME) { $env:ROADMAP_INSTALL_HOME } else { $HOME }
+$RepoDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$SrcDir = Join-Path $RepoDir "plugins\roadmap\skills\roadmap"
 
 if (-not (Test-Path (Join-Path $SrcDir "SKILL.md")) -or -not (Test-Path (Join-Path $SrcDir "scripts\roadmap.py"))) {
-  throw "Run install.ps1 from inside the cloned roadmap repository."
+  throw "Run install.ps1 from inside the cloned roadmap repository (expected plugins\roadmap\skills\roadmap)."
 }
 
-if (-not (Get-Command python -ErrorAction SilentlyContinue) -and -not (Get-Command py -ErrorAction SilentlyContinue)) {
-  Write-Warning "Python 3.10+ was not found on PATH. Install Python 3.10+ to run scripts\roadmap.py."
+# Find a Python that meets the minimum. Each candidate is probed, because
+# `python` on Windows can be the Microsoft Store alias that only prints a hint.
+function Find-SupportedPython {
+  $candidates = @(@("python"), @("python3"), @("py", "-3"))
+  foreach ($c in $candidates) {
+    $cmd = Get-Command $c[0] -ErrorAction SilentlyContinue
+    if (-not $cmd) { continue }
+    $extra = @($c | Select-Object -Skip 1)
+    try {
+      $out = & $cmd.Source @extra -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
+    } catch { continue }
+    if ($LASTEXITCODE -ne 0 -or -not $out) { continue }
+    try { $ver = [version]("$out".Trim()) } catch { continue }
+    if ($ver -ge $MinPython) { return @{ Path = $cmd.Source; Args = $extra; Version = $ver } }
+  }
+  $global:LASTEXITCODE = 0
+  return $null
 }
+
+$Python = $null
+if (-not $Uninstall) {
+  $Python = Find-SupportedPython
+  if (-not $Python) {
+    if ($SkipPythonCheck) {
+      Write-Warning "Python $MinPython+ was not found; continuing because of -SkipPythonCheck. The skill will not run until a supported Python is installed."
+    } else {
+      Write-Host "Error: Python $MinPython+ is required but was not found on PATH." -ForegroundColor Red
+      Write-Host "Install it with: winget install --id Python.Python.3.15 --exact   (or: scoop install python / choco install python)"
+      Write-Host "then re-run, or pass -SkipPythonCheck to install anyway."
+      exit 1
+    }
+  }
+}
+
+$HasClaude = [bool](Get-Command claude -ErrorAction SilentlyContinue)
+$UseClaudePlugin = $HasClaude -and -not $NoClaudePlugin -and [string]::IsNullOrWhiteSpace($Targets)
 
 $TargetRoots = New-Object System.Collections.Generic.List[string]
 function Add-TargetRoot([string]$PathStr) {
   if ([string]::IsNullOrWhiteSpace($PathStr)) { return }
-  $expanded = $PathStr -replace '^~', $HOME
+  $expanded = $PathStr -replace '^~', $UserHome
   if (-not $TargetRoots.Contains($expanded)) {
     $TargetRoots.Add($expanded)
   }
@@ -39,23 +90,23 @@ function Add-TargetRoot([string]$PathStr) {
 if (-not [string]::IsNullOrWhiteSpace($Targets)) {
   foreach ($t in ($Targets -split ",")) { Add-TargetRoot $t.Trim() }
 } else {
-  if ((Get-Command claude -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $HOME ".claude"))) {
-    Add-TargetRoot (Join-Path $HOME ".claude\skills")
+  if (-not $UseClaudePlugin -and ($HasClaude -or (Test-Path (Join-Path $UserHome ".claude")))) {
+    Add-TargetRoot (Join-Path $UserHome ".claude\skills")
   }
-  if ((Get-Command codex -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $HOME ".codex"))) {
-    Add-TargetRoot (Join-Path $HOME ".codex\skills")
+  if ((Get-Command codex -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $UserHome ".codex"))) {
+    Add-TargetRoot (Join-Path $UserHome ".codex\skills")
   }
-  if ((Get-Command agy -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $HOME ".agents"))) {
-    Add-TargetRoot (Join-Path $HOME ".agents\skills")
+  if ((Get-Command agy -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $UserHome ".agents"))) {
+    Add-TargetRoot (Join-Path $UserHome ".agents\skills")
   }
-  if (Test-Path (Join-Path $HOME ".gemini\antigravity-cli")) {
-    Add-TargetRoot (Join-Path $HOME ".gemini\antigravity-cli\skills")
+  if (Test-Path (Join-Path $UserHome ".gemini\antigravity-cli")) {
+    Add-TargetRoot (Join-Path $UserHome ".gemini\antigravity-cli\skills")
   }
-  if ((Get-Command grok -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $HOME ".grok"))) {
-    Add-TargetRoot (Join-Path $HOME ".grok\skills")
+  if ((Get-Command grok -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $UserHome ".grok"))) {
+    Add-TargetRoot (Join-Path $UserHome ".grok\skills")
   }
-  if ($TargetRoots.Count -eq 0) {
-    Add-TargetRoot (Join-Path $HOME ".agents\skills")
+  if ($TargetRoots.Count -eq 0 -and -not $UseClaudePlugin) {
+    Add-TargetRoot (Join-Path $UserHome ".agents\skills")
   }
 }
 
@@ -65,7 +116,25 @@ function Test-SameDir([string]$A, [string]$B) {
 }
 
 $ActionLabel = if ($Uninstall) { "uninstall" } else { "install" }
-Write-Host "Roadmap Skill ($ActionLabel · Windows copy mode)"
+Write-Host "Roadmap Skill ($ActionLabel - Windows copy mode)"
+
+if ($UseClaudePlugin) {
+  if ($Uninstall) {
+    & claude plugin uninstall "$PluginName@$MarketplaceName" *> $null
+    if ($LASTEXITCODE -eq 0) { Write-Host "  [claude]   uninstalled plugin $PluginName@$MarketplaceName" }
+    else { Write-Host "  [claude]   plugin $PluginName@$MarketplaceName not installed" }
+    & claude plugin marketplace remove $MarketplaceName *> $null
+    if ($LASTEXITCODE -eq 0) { Write-Host "  [claude]   removed marketplace $MarketplaceName" }
+    $global:LASTEXITCODE = 0
+  } else {
+    Write-Host "  [claude]   registering marketplace $MarketplaceName from $RepoDir"
+    & claude plugin marketplace add $RepoDir
+    if ($LASTEXITCODE -ne 0) { throw "claude plugin marketplace add failed ($LASTEXITCODE)" }
+    & claude plugin install "$PluginName@$MarketplaceName"
+    if ($LASTEXITCODE -ne 0) { throw "claude plugin install failed ($LASTEXITCODE)" }
+    Write-Host "  [claude]   installed plugin $PluginName@$MarketplaceName (invoke as /roadmap:roadmap)"
+  }
+}
 
 foreach ($root in $TargetRoots) {
   $dest = Join-Path $root $SkillName
@@ -85,30 +154,21 @@ foreach ($root in $TargetRoots) {
 
   New-Item -ItemType Directory -Force -Path $root | Out-Null
   if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
-  New-Item -ItemType Directory -Force -Path (Join-Path $dest "scripts") | Out-Null
-
-  Copy-Item (Join-Path $SrcDir "SKILL.md") (Join-Path $dest "SKILL.md")
-  Copy-Item (Join-Path $SrcDir "WORKFLOW.md") (Join-Path $dest "WORKFLOW.md")
-  Copy-Item (Join-Path $SrcDir "scripts\roadmap.py") (Join-Path $dest "scripts\roadmap.py")
-  Copy-Item (Join-Path $SrcDir "scripts\board_template.html") (Join-Path $dest "scripts\board_template.html")
-  if (Test-Path (Join-Path $SrcDir "scripts\commits_template.html")) {
-    Copy-Item (Join-Path $SrcDir "scripts\commits_template.html") (Join-Path $dest "scripts\commits_template.html")
-  }
-  if (Test-Path (Join-Path $SrcDir "scripts\analytics_template.html")) {
-    Copy-Item (Join-Path $SrcDir "scripts\analytics_template.html") (Join-Path $dest "scripts\analytics_template.html")
-  }
-  if (Test-Path (Join-Path $SrcDir "scripts\roadmap_pkg")) {
-    Copy-Item -Recurse (Join-Path $SrcDir "scripts\roadmap_pkg") (Join-Path $dest "scripts\roadmap_pkg")
-    $pycache = Join-Path $dest "scripts\roadmap_pkg\__pycache__"
-    if (Test-Path $pycache) { Remove-Item -Recurse -Force $pycache }
-  }
-  if (Test-Path (Join-Path $SrcDir "audit")) {
-    Copy-Item -Recurse (Join-Path $SrcDir "audit") (Join-Path $dest "audit")
-  }
+  # Copies SKILL.md, WORKFLOW.md, scripts\roadmap.py, scripts\roadmap_pkg,
+  # board/commits/analytics templates, and the bundled audit\ sub-skill.
+  Copy-Item -Recurse $SrcDir $dest
+  Get-ChildItem -Path $dest -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
+    Remove-Item -Recurse -Force
   Write-Host "  [copied]   $dest"
 }
 
 if (-not $Uninstall) {
+  if ($Python) {
+    $pyArgs = @($Python.Args) + @((Join-Path $SrcDir "scripts\roadmap.py"), "doctor")
+    Write-Host ""
+    & $Python.Path @pyArgs
+    $global:LASTEXITCODE = 0
+  }
   Write-Host ""
   Write-Host "Done! Invoke /roadmap in any repository, or run directly:"
   Write-Host "  python `"$SrcDir\scripts\roadmap.py`" board --open ROADMAP.md"

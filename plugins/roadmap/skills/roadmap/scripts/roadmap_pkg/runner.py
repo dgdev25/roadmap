@@ -201,9 +201,14 @@ def ensure_server_running(roadmap_path: Path) -> str:
 
     port = _pick_free_port(47950)
     cmd = [sys.executable, "-B", str(ROADMAP_SCRIPT), "serve", str(roadmap_path.resolve()), "--port", str(port)]
+    # Run the long-lived server from the repo root, never from the caller's directory: an agent
+    # calls `finish` from inside a ticket worktree, and on Windows a server whose working
+    # directory is that worktree would keep it from ever being removed.
+    server_cwd = str(roadmap_path.resolve().parent)
     if sys.platform.startswith("linux") and shutil.which("setsid"):
         subprocess.run(
             ["setsid", "-f", *cmd],
+            cwd=server_cwd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -212,6 +217,7 @@ def ensure_server_running(roadmap_path: Path) -> str:
     else:
         proc = subprocess.Popen(
             cmd,
+            cwd=server_cwd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -750,6 +756,59 @@ def _format_stream_line(cli_name: str, raw_line: str, delta_buf: list[str]) -> l
 
 
 def run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool = False) -> int:
+    try:
+        return _run_ticket_pipeline(roadmap_path, item_id, skip_planner=skip_planner)
+    finally:
+        _reap_finished_worktree(roadmap_path, item_id)
+
+
+def _reap_finished_worktree(roadmap_path: Path, item_id: str) -> None:
+    """Remove the worktree of a ticket that finished (Done, so already merged).
+
+    The builder agent runs `roadmap.py finish` from inside its worktree. On Windows a directory
+    that is a live process's working directory cannot be deleted, so the cleanup inside `finish`
+    leaves it behind; retry here, after the agent has exited.
+    """
+    try:
+        item = next((i for i in parse_roadmap(roadmap_path) if i.id.upper() == item_id.upper()), None)
+        if item is None or item.status != "done":
+            return
+        repo_root = roadmap_path.resolve().parent
+        wt = worktree_path_for(repo_root, item.id)
+        if not wt.exists():
+            return
+        for args in (["worktree", "remove", "--force", str(wt)], ["worktree", "prune"],
+                     ["branch", "-d", worktree_branch_for(item.id)]):
+            subprocess.run(["git", "-C", str(repo_root), *args], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=False)
+        # On Windows git can delete a worktree's files and unregister it, yet fail to remove the
+        # directory itself while another process still has it as its working directory. Git then
+        # no longer treats it as a worktree, so only an empty directory is left: remove it.
+        _remove_empty_dirs(wt)
+    except Exception:
+        pass
+
+
+def _remove_empty_dirs(root: Path) -> bool:
+    """Delete `root` if it holds nothing but (nested) empty directories. Never deletes a file."""
+    if not root.is_dir() or root.is_symlink():
+        return False
+    for dirpath, dirnames, filenames in os.walk(root, topdown=False):
+        if filenames:
+            return False
+        for name in dirnames:
+            try:
+                (Path(dirpath) / name).rmdir()
+            except OSError:
+                return False
+    try:
+        root.rmdir()
+    except OSError:
+        return False
+    return True
+
+
+def _run_ticket_pipeline(roadmap_path: Path, item_id: str, *, skip_planner: bool = False) -> int:
     items = parse_roadmap(roadmap_path)
     item = next((i for i in items if i.id.upper() == item_id.upper()), None)
     if not item:

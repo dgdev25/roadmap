@@ -1,0 +1,23 @@
+{
+  "name": "roadmap-marketplace",
+  "owner": {
+    "name": "pacphi",
+    "url": "https://github.com/pacphi"
+  },
+  "description": "Plugin marketplace for /roadmap: a live, dependency-sorted Kanban board, multi-CLI agent pipeline, and codebase auditor driven by ROADMAP.md.",
+  "metadata": {
+    "description": "Plugin marketplace for the /roadmap skill.",
+    "version": "1.0.0",
+    "pluginRoot": "./plugins"
+  },
+  "plugins": [
+    {
+      "name": "roadmap",
+      "source": "./plugins/roadmap",
+      "description": "Turn any repository's ROADMAP.md into a live, dependency-sorted Kanban board with a Planner -> Builder -> Tester agent pipeline, git worktree isolation, a read-only codebase auditor, and a commit review workspace.",
+      "version": "1.0.0",
+      "category": "productivity",
+      "tags": ["roadmap", "kanban", "project-management", "agents", "audit"]
+    }
+  ]
+}

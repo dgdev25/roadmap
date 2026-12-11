@@ -1,0 +1,52 @@
+# Keeps CI actions, test tooling, and dev dependencies current.
+# Note: runtime versions (Python in .python-version, Node.js in .nvmrc) are not managed by
+# Dependabot; bump those files when a new Python minor or Node.js major is released.
+version: 2
+
+updates:
+  # GitHub Actions (SHA-pinned in .github/workflows; Dependabot updates the SHA and the version comment).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:23"
+    open-pull-requests-limit: 10
+    labels: [dependencies, github-actions]
+    commit-message:
+      prefix: "ci"
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Playwright UI test suite (Node.js / npm).
+  - package-ecosystem: npm
+    directory: /tests/ui
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:23"
+    open-pull-requests-limit: 10
+    labels: [dependencies, javascript]
+    commit-message:
+      prefix: "test(ui)"
+    groups:
+      playwright:
+        patterns: ["@playwright/*", "@axe-core/*"]
+      typescript:
+        patterns: ["typescript", "@types/*"]
+
+  # Python dev tooling (coverage, ruff). The skill itself is stdlib-only.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:23"
+    open-pull-requests-limit: 10
+    labels: [dependencies, python]
+    commit-message:
+      prefix: "build(dev)"
+    groups:
+      python-dev-tools:
+        patterns: ["*"]

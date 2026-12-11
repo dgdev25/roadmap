@@ -4,30 +4,286 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_COLOR: "1"
+  PYTHONIOENCODING: utf-8
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+# Actions are pinned to full commit SHAs (latest releases, verified 2026-12-10); Dependabot keeps them current.
+# Version policy: test the three newest in-support (non-EOL) lines of Python (3.13-3.15) and Node.js (22-26).
+# Single-version jobs use the newest line from .python-version and .nvmrc.
 
 jobs:
-  test:
+  lint:
+    name: Lint & static checks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
-      - uses: actions/setup-node@v4
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
-      - name: Syntax checks (Python, Bash, embedded JS)
+          node-version-file: .nvmrc
+      - name: Lint GitHub workflows (actionlint)
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Ruff (correctness rules)
+        run: ruff check . --output-format github
+      - name: Byte-compile every module
+        run: python -m compileall -q plugins/roadmap/skills/roadmap tests
+      - name: Shell syntax
         run: |
-          python3 -m py_compile scripts/roadmap.py
           bash -n install.sh
-          python3 -c '
-          import re, subprocess, tempfile
-          html = open("scripts/board_template.html").read()
-          m = re.search(r"<script>(.*)</script>", html, re.S)
-          js = m.group(1).replace("__ITEMS_JSON__", "[]").replace("__META_JSON__", "{}")
-          with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-              f.write(js); p = f.name
-          subprocess.check_call(["node", "--check", p])
-          '
-      - name: Run unit and integration tests
-        run: python3 -m unittest discover -s tests -v
+          for f in plugins/roadmap/evals/*/scaffold.sh; do bash -n "$f"; done
+      - name: Embedded board JavaScript parses
+        run: |
+          python - <<'EOF'
+          import re, subprocess, tempfile, pathlib
+          tpl_dir = pathlib.Path("plugins/roadmap/skills/roadmap/scripts")
+          for tpl in sorted(tpl_dir.glob("*_template.html")):
+              html = tpl.read_text(encoding="utf-8")
+              for i, js in enumerate(re.findall(r"<script>(.*?)</script>", html, re.S)):
+                  js = re.sub(r"__[A-Z_]+_JSON__", "null", js)
+                  with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as fh:
+                      fh.write(js)
+                  subprocess.check_call(["node", "--check", fh.name])
+                  print(f"ok  {tpl.name} <script #{i}>")
+          EOF
+
+  plugin:
+    name: Plugin manifest validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm install -g @anthropic-ai/claude-code
+      - name: claude plugin validate (marketplace, strict)
+        run: claude plugin validate . --strict
+      - name: claude plugin validate (plugin, strict + directory profile)
+        run: claude plugin validate plugins/roadmap --strict
+
+  test:
+    name: Tests · ${{ matrix.os }} · Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Version policy: the three newest in-support (non-EOL) Python lines.
+        python: ["3.13", "3.14", "3.15"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install Claude Code CLI (for real plugin install checks)
+        run: npm install -g @anthropic-ai/claude-code
+      - name: Tool versions
+        shell: bash
+        run: |
+          python --version
+          git --version
+          node --version
+          claude --version
+          # shellcheck disable=SC2016  # $PSVersionTable is PowerShell, not shell
+          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()' || true
+      - name: Configure git identity for test repositories
+        shell: bash
+        run: |
+          git config --global user.email "ci@example.invalid"
+          git config --global user.name "CI"
+          git config --global init.defaultBranch main
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Unit, contract, scenario, doctor, eval-suite, and install tests (with coverage)
+        run: python -m coverage run -m unittest discover -s tests -v
+      - name: Coverage report
+        if: always()
+        shell: bash
+        run: |
+          python -m coverage combine -q || true
+          python -m coverage report
+          python -m coverage xml -o coverage.xml
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.os }}-py${{ matrix.python }}
+          path: coverage.xml
+          if-no-files-found: ignore
+
+  install:
+    name: Install check · ${{ matrix.os }} · Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Version policy: the three newest in-support (non-EOL) Node.js lines; the Claude Code CLI runs on Node.
+        node: ["22", "24", "26"]
+    env:
+      PLUGIN_ID: roadmap@roadmap-marketplace
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm install -g @anthropic-ai/claude-code
+      - name: Isolate Claude Code config in a fresh home directory
+        shell: bash
+        run: |
+          fresh="$RUNNER_TEMP/fresh-home"
+          mkdir -p "$fresh"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then fresh="$(cygpath -w "$fresh")"; fi
+          {
+            echo "HOME=$fresh"
+            echo "USERPROFILE=$fresh"
+            echo "ROADMAP_INSTALL_HOME=$fresh"
+          } >> "$GITHUB_ENV"
+
+      # 1) The documented path: add the marketplace from GitHub and install the plugin.
+      - name: Install from the GitHub marketplace (this commit's branch)
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        run: |
+          claude plugin marketplace add "${GITHUB_REPOSITORY}#${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          claude plugin install "$PLUGIN_ID"
+          claude plugin list --json | tee plugins.json
+          grep -q "\"$PLUGIN_ID\"" plugins.json
+          claude plugin uninstall "$PLUGIN_ID"
+          claude plugin marketplace remove roadmap-marketplace
+
+      # 2) The same flow from the local checkout (works for forks, too), then exercise the installed copy.
+      - name: Install from the local marketplace and smoke-test the installed skill
+        shell: bash
+        run: |
+          claude plugin marketplace add "$GITHUB_WORKSPACE"
+          claude plugin install "$PLUGIN_ID"
+          install_path="$(claude plugin list --json | python -c "import json,sys; d=json.load(sys.stdin); print(next(p['installPath'] for p in d if p['id']=='$PLUGIN_ID'))")"
+          echo "Installed at: $install_path"
+          script="$install_path/skills/roadmap/scripts/roadmap.py"
+          python "$script" doctor
+          demo="$RUNNER_TEMP/demo-repo"
+          mkdir -p "$demo" && cd "$demo"
+          git init -q -b main
+          printf '# Roadmap\n\n## Now\n- [ ] DM-02 Second [depends: DM-01]\n- [ ] DM-01 First\n' > ROADMAP.md
+          python "$script" status ROADMAP.md | tee status.txt
+          grep -Eq '#1 +DM-01' status.txt
+          python "$script" next ROADMAP.md
+          grep -q '\[~\] DM-01' ROADMAP.md
+          python "$script" stop-server ROADMAP.md || true
+
+      - name: Upgrade path (marketplace update + plugin update)
+        shell: bash
+        run: |
+          claude plugin marketplace update roadmap-marketplace
+          claude plugin update "$PLUGIN_ID"
+          claude plugin list --json | grep -q "\"$PLUGIN_ID\""
+
+      - name: Uninstall
+        shell: bash
+        run: |
+          claude plugin uninstall "$PLUGIN_ID"
+          claude plugin marketplace remove roadmap-marketplace
+          ! claude plugin list --json | grep -q "\"$PLUGIN_ID\""
+
+      # 3) Script installers for the other agent CLIs (Codex, AGY, Grok) and for Claude Code delegation.
+      - name: install.sh round trip (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p "$HOME/.codex"
+          ./install.sh --copy
+          test -f "$HOME/.codex/skills/roadmap/SKILL.md"
+          claude plugin list --json | grep -q "\"$PLUGIN_ID\""
+          ./install.sh --uninstall
+          test ! -e "$HOME/.codex/skills/roadmap"
+          ! claude plugin list --json | grep -q "\"$PLUGIN_ID\""
+      - name: install.ps1 round trip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force (Join-Path $env:ROADMAP_INSTALL_HOME ".codex") | Out-Null
+          ./install.ps1
+          if (-not (Test-Path (Join-Path $env:ROADMAP_INSTALL_HOME ".codex\skills\roadmap\SKILL.md"))) { throw "codex skill missing" }
+          if (-not ((claude plugin list --json) -match [regex]::Escape($env:PLUGIN_ID))) { throw "plugin not installed" }
+          ./install.ps1 -Uninstall
+          if (Test-Path (Join-Path $env:ROADMAP_INSTALL_HOME ".codex\skills\roadmap")) { throw "codex skill not removed" }
+      - name: install.ps1 under Windows PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $t = Join-Path $env:RUNNER_TEMP "ps51-skills"
+          ./install.ps1 -Targets $t
+          if (-not (Test-Path (Join-Path $t "roadmap\scripts\roadmap.py"))) { throw "copy failed under PowerShell 5.1" }
+          ./install.ps1 -Uninstall -Targets $t
+
+  ui:
+    name: UI (Playwright) · ${{ matrix.os }} · Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: ["22", "24", "26"]
+    defaults:
+      run:
+        working-directory: tests/ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: tests/ui/package-lock.json
+      - name: Configure git identity for the fixture repository
+        run: |
+          git config --global user.email "ci@example.invalid"
+          git config --global user.name "CI"
+      - run: npm ci
+      - name: Typecheck tests
+        run: npx tsc --noEmit
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run Playwright tests
+        run: npx playwright test
+        env:
+          PYTHON: python
+      - name: Upload Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-${{ matrix.os }}-node${{ matrix.node }}
+          path: |
+            tests/ui/playwright-report
+            tests/ui/test-results
+          retention-days: 14
+          if-no-files-found: ignore

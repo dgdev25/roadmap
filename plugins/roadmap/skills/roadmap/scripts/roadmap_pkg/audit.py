@@ -185,7 +185,7 @@ def parse_audit_markdown_file(md_path: Path, repo_root: Path) -> dict:
             counts[f["sev"]] += 1
     html_path = md_path.with_suffix(".html")
     try:
-        rel_file = str(md_path.relative_to(repo_root))
+        rel_file = md_path.relative_to(repo_root).as_posix()
     except ValueError:
         rel_file = str(md_path)
     repo_name = repo_root.name
@@ -226,7 +226,7 @@ def list_audit_reports(roadmap_path: Path) -> list[dict]:
             continue
         hp = p.with_suffix(".html")
         out.append({
-            "file": str(p.relative_to(repo_root)),
+            "file": p.relative_to(repo_root).as_posix(),
             "name": p.name,
             "html_exists": hp.exists() and not hp.is_symlink(),
             "size": st.st_size,
@@ -321,7 +321,7 @@ def delete_audit_report(roadmap_path: Path, rel_file: str) -> tuple[bool, str, l
         if cand.exists() and cand.is_file() and not cand.is_symlink() and _is_safe_contained_path(cand, audits_dir):
             try:
                 cand.unlink()
-                deleted.append(str(cand.relative_to(repo_root)))
+                deleted.append(cand.relative_to(repo_root).as_posix())
             except OSError:
                 pass
     if not deleted:
@@ -333,7 +333,7 @@ def delete_audit_report(roadmap_path: Path, rel_file: str) -> tuple[bool, str, l
         if lp.exists() and lp.is_file() and not lp.is_symlink() and _is_safe_contained_path(lp, rdir):
             try:
                 lp.unlink()
-                deleted.append(str(lp.relative_to(repo_root)))
+                deleted.append(lp.relative_to(repo_root).as_posix())
             except OSError:
                 pass
     return True, f"Deleted {len(deleted)} audit file(s).", deleted
@@ -355,7 +355,7 @@ def delete_all_audit_reports(roadmap_path: Path) -> tuple[bool, str, list[str]]:
             ):
                 try:
                     cand.unlink()
-                    deleted.append(str(cand.relative_to(repo_root)))
+                    deleted.append(cand.relative_to(repo_root).as_posix())
                 except OSError:
                     pass
     rdir = runs_dir_for(roadmap_path)
@@ -363,7 +363,7 @@ def delete_all_audit_reports(roadmap_path: Path) -> tuple[bool, str, list[str]]:
     if lp.exists() and lp.is_file() and not lp.is_symlink() and _is_safe_contained_path(lp, rdir):
         try:
             lp.unlink()
-            deleted.append(str(lp.relative_to(repo_root)))
+            deleted.append(lp.relative_to(repo_root).as_posix())
         except OSError:
             pass
     if not deleted:

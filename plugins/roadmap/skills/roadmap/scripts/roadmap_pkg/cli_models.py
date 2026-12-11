@@ -312,8 +312,7 @@ def command_for_cli(
 ) -> tuple[str, list[str]] | None:
     custom = os.environ.get("ROADMAP_AGENT_CMD", "").strip()
     if custom:
-        import shlex
-        return (cli if cli and cli != "none" else "custom"), shlex.split(custom) + [prompt]
+        return (cli if cli and cli != "none" else "custom"), split_command_line(custom) + [prompt]
     name = cli.strip().lower()
     if name not in SUPPORTED_CLIS:
         return None
@@ -360,3 +359,18 @@ def command_for_cli(
     return None
 
 
+def split_command_line(command: str, *, posix: bool | None = None) -> list[str]:
+    """Split a user-supplied command line (ROADMAP_AGENT_CMD) into argv.
+
+    POSIX rules on Linux/macOS. On Windows, POSIX rules would treat the backslashes in
+    paths such as C:\\Python\\python.exe as escapes, so quotes group words but backslashes
+    are kept literally.
+    """
+    import shlex
+
+    if posix is None:
+        posix = os.name != "nt"
+    if posix:
+        return shlex.split(command)
+    parts = shlex.split(command, posix=False)
+    return [p[1:-1] if len(p) >= 2 and p[0] == p[-1] and p[0] in "\"'" else p for p in parts]

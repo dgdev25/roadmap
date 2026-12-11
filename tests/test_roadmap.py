@@ -1,4 +1,7 @@
-"""Automated test suite for scripts/roadmap.py and install.sh (stdlib unittest only)."""
+"""Unit and integration tests for the roadmap skill scripts (stdlib unittest only).
+
+Installer checks live in tests/test_install.py.
+"""
 
 from __future__ import annotations
 
@@ -17,9 +20,9 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SCRIPT_PATH = REPO_ROOT / "scripts" / "roadmap.py"
-TEMPLATE_PATH = REPO_ROOT / "scripts" / "board_template.html"
-INSTALL_SH = REPO_ROOT / "install.sh"
+SKILL_DIR = REPO_ROOT / "plugins" / "roadmap" / "skills" / "roadmap"
+SCRIPT_PATH = SKILL_DIR / "scripts" / "roadmap.py"
+TEMPLATE_PATH = SKILL_DIR / "scripts" / "board_template.html"
 
 _spec = importlib.util.spec_from_file_location("roadmap_mod", SCRIPT_PATH)
 assert _spec and _spec.loader
@@ -378,6 +381,31 @@ class WorktreeSafetyTests(unittest.TestCase):
         self.assertFalse((repo / ".roadmap" / "worktrees" / "RM-01").exists())
 
 
+class ContentSecurityPolicyTests(unittest.TestCase):
+    def test_hashed_inline_csp_allows_exactly_the_inline_blocks(self) -> None:
+        import base64
+        import hashlib
+        from roadmap_pkg import server as server_mod
+
+        def sha(text: str) -> str:
+            return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode() + "'"
+
+        doc = "<html><style>\nbody{color:red}\n</style><p>x</p><script>\nconsole.log(1)\n</script></html>"
+        csp = server_mod._hashed_inline_csp(doc)
+        self.assertIn(f"script-src {sha(chr(10) + 'console.log(1)' + chr(10))};", csp)
+        self.assertIn(f"style-src-elem {sha(chr(10) + 'body{color:red}' + chr(10))};", csp)
+        self.assertNotRegex(csp, r"script-src[^;]*unsafe-inline")
+        self.assertIn("default-src 'none'", csp)
+        # A document with no inline blocks allows no script at all
+        self.assertIn("script-src 'none'", server_mod._hashed_inline_csp("<p>plain</p>"))
+
+    def test_nonce_only_tags_bare_script_and_style(self) -> None:
+        from roadmap_pkg import server as server_mod
+
+        out = server_mod._with_csp_nonce('<style>a{}</style><script>x()</script><script src="/x.js"></script>', "N1")
+        self.assertEqual(out, '<style nonce="N1">a{}</style><script nonce="N1">x()</script><script src="/x.js"></script>')
+
+
 class HttpServerIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -391,29 +419,41 @@ class HttpServerIntegrationTests(unittest.TestCase):
         (mockups / "rm-01.html").write_text("<h1>Mockup</h1>", encoding="utf-8")
         (mockups / "rm-01 preview.html").write_text("<h1>Spaced Mockup</h1>", encoding="utf-8")
         self.port = _free_port()
+        self.server_log = open(self.root / "server.log", "wb")
         self.proc = subprocess.Popen(
             [sys.executable, str(SCRIPT_PATH), "serve", str(self.rm), "--port", str(self.port)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=self.server_log,
+            stderr=subprocess.STDOUT,
             env=os.environ.copy(),
         )
-        deadline = time.time() + 5.0
-        while time.time() < deadline:
+        # Slow CI runners (macOS) can take a while to start Python; wait generously, then fail loudly.
+        started, last_error = False, ""
+        deadline = time.time() + 30.0
+        while time.time() < deadline and self.proc.poll() is None:
             try:
-                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=0.5)
+                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
                 conn.request("GET", "/health", headers={"Host": f"127.0.0.1:{self.port}"})
                 if conn.getresponse().status == 200:
                     conn.close()
+                    started = True
                     break
-            except OSError:
+            except OSError as exc:
+                last_error = repr(exc)
                 time.sleep(0.1)
+        if not started:
+            self.server_log.flush()
+            output = (self.root / "server.log").read_text(encoding="utf-8", errors="replace")[-3000:]
+            self.tearDown()
+            self.fail(f"board server did not start (exit={self.proc.returncode}, last error={last_error})\n{output}")
 
     def tearDown(self) -> None:
-        self.proc.terminate()
-        try:
-            self.proc.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        self.server_log.close()
         if self.old_state is None:
             os.environ.pop("ROADMAP_STATE_DIR", None)
         else:
@@ -431,6 +471,16 @@ class HttpServerIntegrationTests(unittest.TestCase):
         resp_hdrs = {k.lower(): v for k, v in resp.getheaders()}
         conn.close()
         return resp.status, resp_hdrs, data
+
+    def test_rejected_post_with_large_body_still_gets_its_response(self) -> None:
+        # The server rejects this before reading the body; it must drain it so the close is a FIN,
+        # not an RST that makes macOS drop the 403 before the client reads it.
+        body = b'{"pad":"' + b"x" * (512 * 1024) + b'"}'
+        for _ in range(3):
+            status, _, _ = self._req("POST", "/api/auto-start", headers={"Content-Type": "application/json"}, body=body)
+            self.assertEqual(status, 403)
+        status, _, _ = self._req("GET", "/health")
+        self.assertEqual(status, 200)
 
     def test_host_csrf_csp_and_state_endpoints(self) -> None:
         # Bad Host rejected (DNS rebinding protection)
@@ -584,6 +634,33 @@ class HttpServerIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(any(c["body"] == "Use throwaway site only" for c in json.loads(data)["comments"]))
 
+        # Every HTML page carries a nonce-based CSP that matches its inline <script>/<style> tags
+        nonces = set()
+        for page in ("/", "/commits", "/analytics"):
+            status, hdrs, body = self._req("GET", page)
+            self.assertEqual(status, 200, page)
+            csp = hdrs.get("content-security-policy", "")
+            m = re.search(r"script-src 'nonce-([A-Za-z0-9_-]+)';", csp)
+            self.assertIsNotNone(m, f"{page}: {csp}")
+            nonce = m.group(1)
+            nonces.add(nonce)
+            self.assertIn("default-src 'none'", csp)
+            self.assertIn("connect-src 'self'", csp)
+            self.assertIn("frame-ancestors 'none'", csp)
+            self.assertNotIn("unsafe-eval", csp)
+            self.assertNotRegex(csp, r"script-src[^;]*unsafe-inline")
+            text = body.decode("utf-8")
+            self.assertIn(f'<script nonce="{nonce}">', text)
+            self.assertIn(f'<style nonce="{nonce}">', text)
+            self.assertNotIn("<script>", text)
+        self.assertEqual(len(nonces), 3, "nonce must be fresh per response")
+        # The static board.html written to disk is unchanged (no nonce)
+        self.assertNotIn("nonce=", (self.root / ".roadmap" / "board.html").read_text(encoding="utf-8"))
+        # Error pages produced by BaseHTTPRequestHandler.send_error get the locked-down fallback policy
+        status, hdrs, _ = self._req("PUT", "/")
+        self.assertEqual(status, 501)
+        self.assertEqual(hdrs.get("content-security-policy"), "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
         # Mockup served with sandbox CSP and nosniff (including URL-encoded filenames)
         status, hdrs, _ = self._req("GET", "/api/mockup/RM-01/rm-01.html")
         self.assertEqual(status, 200)
@@ -603,25 +680,6 @@ class HttpServerIntegrationTests(unittest.TestCase):
         status, _, ddata = self._req("GET", "/api/ticket/RM-01/diff")
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(ddata)["ok"])
-
-
-class InstallScriptTests(unittest.TestCase):
-    def test_install_sh_syntax_and_inplace_guard(self) -> None:
-        subprocess.run(["bash", "-n", str(INSTALL_SH)], check=True)
-        with tempfile.TemporaryDirectory() as td:
-            skills_root = Path(td)
-            cloned = skills_root / "roadmap"
-            (cloned / "scripts").mkdir(parents=True)
-            for rel in ("SKILL.md", "WORKFLOW.md", "install.sh", "scripts/roadmap.py", "scripts/board_template.html"):
-                (cloned / rel).write_bytes((REPO_ROOT / rel).read_bytes())
-            res = subprocess.run(
-                ["bash", str(cloned / "install.sh"), "--targets", str(skills_root)],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            self.assertIn("in-place", res.stdout)
-            self.assertTrue((cloned / "SKILL.md").exists())
 
 
 from unittest import mock
@@ -775,7 +833,7 @@ class PlanApprovalGateTests(unittest.TestCase):
             self.assertIn(str(port), respawned[0])
 
     def test_modal_actions_force_poll_while_modal_is_open(self) -> None:
-        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn("async function pollBoardState(force = false)", tpl)
         self.assertIn("if (!force && (paused || activeId || agentsOpen || auditOpen || canvasDragging)) return;", tpl)
         self.assertIn('await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined);', tpl)
@@ -795,7 +853,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIn("AUTONOMY & APPROVAL POLICY", prompts["builder"])
         self.assertIn("AUTONOMY & APPROVAL POLICY", prompts["tester"])
         self.assertEqual(roadmap._extract_tail_question(["Question: None"]), "")
-        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn("<strong>Question:</strong> ${esc(guide.question)}", tpl)
         self.assertIn("const hitlBlock = isAwaitingApproval ? `", tpl)
 
@@ -827,7 +885,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(rows_after[0]["blocked_reason"], "")
         self.assertEqual(rows_after[0]["blocked_resolve"], "")
 
-        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn('addAction("In Progress"', tpl)
         self.assertIn('form.id = "m-block-form"', tpl)
 
@@ -846,7 +904,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(rows[0]["comment_count"], 1)
         self.assertEqual(rows[0]["branch"], "roadmap/pl-01")
 
-        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn("jira-grid", tpl)
         self.assertIn("m-comment-input", tpl)
         self.assertIn("m-side-status", tpl)
@@ -901,7 +959,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(rs.get("state"), "awaiting_approval")
         self.assertIn("Do you approve the mockup?", rs.get("question", ""))
 
-        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn('openModal(it.id, "done")', tpl)
 
     def test_ui_mark_done_auto_merges_unmerged_ticket_branch(self) -> None:
@@ -1016,7 +1074,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         eff = roadmap.effective_models(saved)
         self.assertEqual(eff, {"planner": "opus", "builder": "gpt-6.2-sol", "tester": "gemini-4-neon-medium"})
 
-        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
         for needle in ("ag-model-planner", "ag-model-builder", "ag-model-tester", "ag-refresh-models", "/api/models", "ag-mockup-first-btn"):
             self.assertIn(needle, tpl)
 
@@ -1078,7 +1136,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIn("ROADMAP.md", committed_files)
         self.assertNotIn("scratch.tmp", committed_files)
 
-        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn("ag-auto-push-btn", tpl)
 
     def test_standalone_audit_parse_import_and_runner(self) -> None:
@@ -1171,7 +1229,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(act["pid"], os.getpid())
         ap.unlink(missing_ok=True)
 
-        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
         for needle in (
             "ag-pane-pipeline",
             "ag-pane-automation",
@@ -1281,7 +1339,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIn("DM-04", by_id_llm["DM-05"].depends_on)
 
     def test_ticket_category_pill_colors(self) -> None:
-        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
         for needle in (
             ".badge-orange",
             ".badge-blue",
@@ -1338,7 +1396,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(spawned_ids, ["PR-01", "PR-03", "PR-04"])
 
         # Board template exposes 1-4 max parallel selector
-        tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
         for needle in ("ag-max-parallel-btns", 'data-maxp="4"', "syncMaxParallelUI", "max_parallel: draftMaxParallel"):
             self.assertIn(needle, tpl)
 
@@ -1396,7 +1454,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(summary["unmerged_runs"], 1)
         self.assertEqual(summary["by_id"]["CM-01"]["count"], 2)
 
-        board_tpl = (Path(__file__).resolve().parent.parent / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        board_tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
         for needle in ("view-commits", "commits-unmerged-pill", "commit-chip", "updateCommitsNavBadge"):
             self.assertIn(needle, board_tpl)
 
@@ -1434,10 +1492,6 @@ class PlanApprovalGateTests(unittest.TestCase):
             self.assertTrue(runner_mod._terminate_pid(12345, group=True))
         self.assertEqual(seen_cmds, [["taskkill", "/PID", "12345", "/T", "/F"]])
 
-        # Verify native Windows installer exists and copies roadmap_pkg + commits template
-        ps1 = (REPO_ROOT / "install.ps1").read_text(encoding="utf-8")
-        for needle in ("scripts\\roadmap.py", "scripts\\roadmap_pkg", "commits_template.html", "-Uninstall"):
-            self.assertIn(needle, ps1)
 
     def test_derive_project_prefix_and_empty_audit_import(self) -> None:
         self.assertEqual(roadmap.derive_project_prefix("ForgeCMS"), "FC")
@@ -1572,13 +1626,39 @@ class PlanApprovalGateTests(unittest.TestCase):
             self.assertIn("--permission-mode", c_on)
             self.assertIn("auto", c_on)
             self.assertIn("--add-dir", c_on)
-            self.assertIn("/tmp/rm-plans", c_on)
+            self.assertIn(str(Path("/tmp/rm-plans")), c_on)
             _, a_on = roadmap.command_for_cli("agy", "hi", disable_skills=False)
             _, a_off = roadmap.command_for_cli("agy", "hi", disable_skills=True)
         self.assertNotIn("--disable-slash-commands", c_on)
         self.assertIn("--disable-slash-commands", c_off)
         self.assertNotIn("--disable-slash-commands", a_on)
         self.assertIn("--disable-slash-commands", a_off)
+
+
+
+class DrainUnreadBodyTests(unittest.TestCase):
+    def test_reads_only_the_unconsumed_rest_of_the_body(self) -> None:
+        import io
+        rfile = io.BytesIO(b"a" * 100 + b"NEXT")
+        rfile.read(30)
+        self.assertEqual(roadmap.drain_unread_body(rfile, "100", 30), 70)
+        self.assertEqual(rfile.read(), b"NEXT")
+
+    def test_nothing_to_drain(self) -> None:
+        import io
+        for length in (None, "", "0", "abc", "10"):
+            rfile = io.BytesIO(b"0123456789")
+            consumed = 10 if length == "10" else 0
+            if consumed:
+                rfile.read(10)
+            self.assertEqual(roadmap.drain_unread_body(rfile, length, consumed), 0)
+
+    def test_drain_is_capped_and_stops_at_eof(self) -> None:
+        import io
+        big = io.BytesIO(b"x" * (roadmap._MAX_DRAIN_BYTES + 5000))
+        self.assertEqual(roadmap.drain_unread_body(big, str(10 * roadmap._MAX_DRAIN_BYTES), 0), roadmap._MAX_DRAIN_BYTES)
+        short = io.BytesIO(b"x" * 10)
+        self.assertEqual(roadmap.drain_unread_body(short, "1000", 0), 10)
 
 
 if __name__ == "__main__":

@@ -205,7 +205,7 @@ def compute_analytics(
     burndown_shipped: list[int] = []
     for d in axis_dates:
         shipped_by_d = sum(1 for dt, _ in done_dates if dt <= d)
-        burndown_days.append(d.strftime("%b %-d") if hasattr(d, "strftime") else d.isoformat())
+        burndown_days.append(f"{d:%b} {d.day}" if hasattr(d, "strftime") else d.isoformat())
         burndown_shipped.append(shipped_by_d)
         burndown_open.append(max(0, total - shipped_by_d))
 
@@ -224,7 +224,7 @@ def compute_analytics(
                     b_sec += 1
                 else:
                     b_ops += 1
-        daily_bars.append({"d": d.strftime("%b %-d"), "bug": b_bug, "feat": b_feat, "sec": b_sec, "ops": b_ops})
+        daily_bars.append({"d": f"{d:%b} {d.day}", "bug": b_bug, "feat": b_feat, "sec": b_sec, "ops": b_ops})
 
     # Shipped in window + velocity + ETA
     shipped_in_window = sum(1 for dt, _ in done_dates if dt >= start_date)

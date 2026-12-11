@@ -1,6 +1,71 @@
+# =============================================================================
+# .gitignore, grouped by category.
+# Git only treats a "#" at the START of a line as a comment, so every
+# explanation sits on its own line directly above the pattern it describes.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Python
+# -----------------------------------------------------------------------------
+# Bytecode caches the interpreter writes next to every imported module.
 __pycache__/
-*.pyc
+# Stray compiled bytecode (.pyc/.pyo) and compiled extension builds (.pyd).
+*.py[cod]
+# Local virtual environment for the dev tooling in requirements-dev.txt.
+.venv/
+# Ruff lint cache.
+.ruff_cache/
+
+# -----------------------------------------------------------------------------
+# Python test coverage (coverage.py, configured in pyproject.toml)
+# -----------------------------------------------------------------------------
+# Combined coverage database.
+.coverage
+# Per-process data files written by subprocesses before `coverage combine`.
+.coverage.*
+# XML report uploaded as a CI artifact.
+coverage.xml
+# HTML report from `coverage html`.
+htmlcov/
+
+# -----------------------------------------------------------------------------
+# Playwright UI tests (tests/ui)
+# -----------------------------------------------------------------------------
+# npm dependencies; reinstall with `npm ci` (package-lock.json IS committed).
+tests/ui/node_modules/
+# Traces, screenshots, and JUnit output from the last run.
+tests/ui/test-results/
+# HTML report (`npx playwright show-report`).
+tests/ui/playwright-report/
+# Sharded / merged report blobs.
+tests/ui/blob-report/
+
+# -----------------------------------------------------------------------------
+# Claude Code plugin evals (`claude plugin eval`)
+# -----------------------------------------------------------------------------
+# Per-run aggregate-result.json and HTML reports; they can contain model transcripts.
+plugins/*/evals/results/
+
+# -----------------------------------------------------------------------------
+# Runtime state the roadmap skill creates when it is used inside this repo
+# -----------------------------------------------------------------------------
+# Board HTML, run logs, ticket worktrees, server.json (holds a session token), merge.lock.
 .roadmap/
+# Ad-hoc HTML mockups produced for [UI: HTML Mockup First] tickets.
 /mockups/
+# Dated reports from "Audit Repo"; regenerated on demand.
 /docs/audits/
+
+# -----------------------------------------------------------------------------
+# Operating system and editor clutter
+# -----------------------------------------------------------------------------
+# macOS Finder metadata.
 .DS_Store
+# Windows Explorer thumbnail cache and folder settings.
+Thumbs.db
+Desktop.ini
+# Vim swap files.
+*.swp
+# Personal IDE settings (JetBrains, VS Code).
+.idea/
+.vscode/

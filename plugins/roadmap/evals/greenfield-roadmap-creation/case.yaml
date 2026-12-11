@@ -1,0 +1,39 @@
+schema_version: "1.1"
+name: greenfield-roadmap-creation
+description: From only a README brief, the skill writes a ROADMAP.md with stable IDs and [depends:] links in dev order.
+tags: [greenfield, planning]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 30
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep, Skill, Write, Edit]
+  prompt: |
+    /roadmap Create our ROADMAP.md from the README's MVP scope, in strict development order with explicit
+    dependencies. Don't start building anything.
+graders:
+  - name: wrote-roadmap
+    type: file_exists
+    path: ROADMAP.md
+  - name: has-depends-links
+    type: regex
+    target: { source: file, path: ROADMAP.md }
+    pattern: "\\[depends:\\s*[A-Z]{2,4}-\\d+"
+  - name: stable-prefixed-ids
+    type: regex
+    target: { source: file, path: ROADMAP.md }
+    pattern: "- \\[ \\] [A-Z]{2,4}-\\d{2,3} "
+    match: count:5
+  - name: validated-with-script
+    type: tool_used
+    tool: Bash
+    input_match: "roadmap\\.py\\S*\\s+(status|board)"
+  - name: dev-order
+    type: llm
+    focus: { source: file, path: ROADMAP.md }
+    criteria: |
+      PASS if ROADMAP.md covers all five MVP items as tickets, the schema ticket has no dependencies,
+      sign-in depends on the schema, workspaces depend on sign-in, and both the Kanban UI and billing
+      depend on workspaces (directly or transitively). FAIL if any dependency points the wrong way,
+      an MVP item is missing, or tickets are marked done.

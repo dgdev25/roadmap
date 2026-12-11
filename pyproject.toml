@@ -1,0 +1,22 @@
+# Tooling configuration only: the skill ships as plain stdlib scripts (no package build, no runtime deps).
+
+[tool.ruff]
+target-version = "py313"
+line-length = 200
+extend-exclude = ["tests/ui/node_modules"]
+
+[tool.ruff.lint]
+# Correctness-focused rule set: syntax errors, undefined names, unused variables, bad comparisons.
+select = ["E9", "F63", "F7", "F82", "F811", "F841", "B006", "B008", "PLE"]
+
+[tool.coverage.run]
+branch = true
+source = ["plugins/roadmap/skills/roadmap/scripts"]
+parallel = true
+concurrency = ["thread", "multiprocessing"]
+patch = ["subprocess"]
+
+[tool.coverage.report]
+show_missing = false
+skip_covered = true
+precision = 1

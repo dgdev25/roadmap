@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import datetime
 import hashlib
 import hmac
@@ -12,6 +13,7 @@ import os
 import re
 import secrets
 import shutil
+import socketserver
 import subprocess
 import sys
 import threading
@@ -48,6 +50,7 @@ from .cli_models import (
 from .analytics import compute_analytics
 from .commits import get_commit_diff, list_run_commits, summarize_run_commits
 from .git_ops import (
+    auto_commit_and_push_roadmap,
     ensure_roadmap_gitignored,
     git_short_head,
     is_git_repo,
@@ -105,6 +108,49 @@ def _safe_json_for_html(obj: object) -> str:
         .replace("&", "\\u0026")
         .replace("<", "\\u003c")
         .replace(">", "\\u003e")
+    )
+
+
+# --- Content-Security-Policy -------------------------------------------------
+# Each served page (board, /commits, /analytics) has exactly one inline <style> and one inline
+# <script>; they get a fresh per-response nonce, so no other script can run. The templates set
+# many style="..." attributes, several from innerHTML with computed values (bar widths, colours),
+# so style-src-attr must stay 'unsafe-inline'; attributes cannot run script. fetch() and
+# EventSource only go to the same origin (connect-src 'self').
+_CSP_COMMON = "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+# Fallback for any text/html response that does not set its own policy (e.g. send_error pages).
+_CSP_FALLBACK_HTML = f"default-src 'none'; {_CSP_COMMON}"
+_INLINE_BLOCK_RE = re.compile(r"<(script|style)>(.*?)</\1>", re.S | re.I)
+
+
+def _new_csp_nonce() -> str:
+    return secrets.token_urlsafe(18)
+
+
+def _page_csp(nonce: str) -> str:
+    n = f"'nonce-{nonce}'"
+    return (
+        f"default-src 'none'; script-src {n}; style-src {n}; style-src-elem {n}; "
+        f"style-src-attr 'unsafe-inline'; connect-src 'self'; {_CSP_COMMON}"
+    )
+
+
+def _with_csp_nonce(html_str: str, nonce: str) -> str:
+    """Add nonce="..." to the page's bare <script> and <style> opening tags."""
+    return re.sub(r"<(script|style)>", lambda m: f'<{m.group(1)} nonce="{nonce}">', html_str)
+
+
+def _hashed_inline_csp(html_str: str) -> str:
+    """Policy for a static HTML file: allow exactly its own inline <script>/<style> blocks by hash."""
+    hashes: dict[str, list[str]] = {"script": [], "style": []}
+    for m in _INLINE_BLOCK_RE.finditer(html_str):
+        digest = base64.b64encode(hashlib.sha256(m.group(2).encode("utf-8")).digest()).decode("ascii")
+        hashes[m.group(1).lower()].append(f"'sha256-{digest}'")
+    script_src = " ".join(hashes["script"]) or "'none'"
+    style_src = " ".join(hashes["style"]) or "'none'"
+    return (
+        f"default-src 'none'; script-src {script_src}; style-src {style_src}; style-src-elem {style_src}; "
+        f"style-src-attr 'unsafe-inline'; {_CSP_COMMON}"
     )
 
 
@@ -280,6 +326,53 @@ def open_uri(uri: str, local_path: Path | None = None) -> None:
         threading.Thread(target=proc.wait, daemon=True).start()
 
 
+# Request bodies larger than this are not drained after the response (the API never needs them).
+_MAX_DRAIN_BYTES = 1024 * 1024
+
+
+def drain_unread_body(rfile, content_length: str | None, consumed: int, connection=None) -> int:
+    """Read the part of a request body the handler did not consume; return how many bytes were read.
+
+    Closing a socket with unread received data makes the OS send a TCP RST, and macOS then discards
+    the response the client has not read yet (e.g. /api/restart, /api/shutdown, and every
+    early-rejected POST). Drain up to _MAX_DRAIN_BYTES; beyond that, just close.
+    """
+    try:
+        length = int(content_length or 0)
+    except ValueError:
+        return 0
+    remaining = min(length, _MAX_DRAIN_BYTES) - consumed
+    drained = 0
+    if remaining <= 0:
+        return 0
+    try:
+        if connection is not None:
+            connection.settimeout(2.0)
+        while remaining > 0:
+            chunk = rfile.read(min(remaining, 65536))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            drained += len(chunk)
+    except OSError:
+        pass
+    return drained
+
+
+class _BoardHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer without the reverse-DNS lookup in server_bind.
+
+    HTTPServer.server_bind calls socket.getfqdn(host), which can block for many seconds on macOS
+    (mDNS lookups) while the socket is bound but not yet serving. The name is never used here.
+    """
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = port
+
+
 def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     repo_root = roadmap_path.resolve().parent
     board_path = repo_root / ".roadmap" / "board.html"
@@ -322,6 +415,36 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
         def log_message(self, fmt: str, *args: object) -> None:
             return
 
+        # Track the headers of the current response so end_headers() can guarantee that every
+        # text/html response carries a Content-Security-Policy (including send_error pages).
+        def send_response(self, code: int, message: str | None = None) -> None:
+            self._resp_ctype = ""
+            self._resp_has_csp = False
+            super().send_response(code, message)
+
+        def send_header(self, keyword: str, value: str) -> None:
+            k = keyword.lower()
+            if k == "content-type":
+                self._resp_ctype = value.strip().lower()
+            elif k == "content-security-policy":
+                self._resp_has_csp = True
+            super().send_header(keyword, value)
+
+        def end_headers(self) -> None:
+            if getattr(self, "_resp_ctype", "").startswith("text/html") and not getattr(self, "_resp_has_csp", False):
+                super().send_header("Content-Security-Policy", _CSP_FALLBACK_HTML)
+            super().end_headers()
+
+        def _send_page(self, html_str: str) -> None:
+            nonce = _new_csp_nonce()
+            body = _with_csp_nonce(html_str, nonce).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Security-Policy", _page_csp(nonce))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
         def _send_json(self, status: int, data: object) -> None:
             payload = json.dumps(data, ensure_ascii=True).encode("utf-8")
             self.send_response(status)
@@ -336,6 +459,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             except ValueError:
                 length = 0
             raw = self.rfile.read(length)
+            self._body_consumed = getattr(self, "_body_consumed", 0) + len(raw)
             if not raw and allow_empty:
                 return {}, True
             try:
@@ -421,6 +545,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         self.send_response(200)
                         self.send_header("Content-Type", "text/html; charset=utf-8")
                         self.send_header("Content-Length", str(len(body)))
+                        self.send_header("Content-Security-Policy", _hashed_inline_csp(body.decode("utf-8", "replace")))
                         if download:
                             safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", hp.name) or "audit-report.html"
                             self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
@@ -638,26 +763,11 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                             break
                     stop_event.wait(0.25)
             elif path in ("/", "/board.html"):
-                body = regenerate(include_token=True).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(body)
+                self._send_page(regenerate(include_token=True))
             elif path in ("/commits", "/commits.html"):
-                body = render_commits_html(repo_root.name, api_token=session_token).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(body)
+                self._send_page(render_commits_html(repo_root.name, api_token=session_token))
             elif path in ("/analytics", "/analytics.html"):
-                body = render_analytics_html(repo_root.name, api_token=session_token).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(body)
+                self._send_page(render_analytics_html(repo_root.name, api_token=session_token))
             elif path == "/api/analytics":
                 qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 rng = (qs.get("range") or ["14d"])[0].strip() or "14d"
@@ -697,6 +807,17 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.end_headers()
 
         def do_POST(self) -> None:
+            self._body_consumed = 0
+            try:
+                self._do_post()
+            finally:
+                self._drain_request_body()
+
+        def _drain_request_body(self) -> None:
+            drain_unread_body(self.rfile, self.headers.get("Content-Length"),
+                              getattr(self, "_body_consumed", 0), self.connection)
+
+        def _do_post(self) -> None:
             if not self._validate_host():
                 return
             if not self._validate_post_request():
@@ -1028,7 +1149,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.send_response(404)
                 self.end_headers()
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = _BoardHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
     sp = server_state_path(roadmap_path)
     write_text_atomic(

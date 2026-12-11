@@ -7,14 +7,39 @@ Zero external dependencies (Python stdlib only); delegates core logic to `script
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+MIN_PYTHON = (3, 13)
+
+
+def _enforce_min_python(argv: list[str], version: tuple[int, ...] = tuple(sys.version_info[:3])) -> str | None:
+    """Return an error message when this interpreter is below MIN_PYTHON.
+
+    `doctor` is exempt so a user on an old interpreter can still learn how to upgrade.
+    """
+    if tuple(version[:2]) >= MIN_PYTHON or "doctor" in argv[:1]:
+        return None
+    found = ".".join(str(part) for part in version[:3])
+    need = ".".join(str(part) for part in MIN_PYTHON)
+    return (
+        f"roadmap.py requires Python {need}+ (found {found}).\n"
+        f"Run `python3 {Path(__file__).name} doctor` to see how to install a supported Python."
+    )
+
+
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+
+if __name__ == "__main__" and os.environ.get("ROADMAP_SKIP_PYTHON_CHECK") != "1":
+    _msg = _enforce_min_python(sys.argv[1:])
+    if _msg:
+        print(_msg, file=sys.stderr)
+        raise SystemExit(1)
 
 from roadmap_pkg.storage import (  # noqa: E402,F401
     _FILE_LOCK,
@@ -153,9 +178,11 @@ from roadmap_pkg.audit import (  # noqa: E402,F401
     spawn_audit_task,
 )
 from roadmap_pkg.server import (  # noqa: E402,F401
+    _MAX_DRAIN_BYTES,
     _extract_completed_date,
     _safe_json_for_html,
     build_board_state,
+    drain_unread_body,
     open_uri,
     render_analytics_html,
     render_board_html,
@@ -165,7 +192,8 @@ from roadmap_pkg.server import (  # noqa: E402,F401
 )
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI parser (also used by the docs/CLI contract tests)."""
     parser = argparse.ArgumentParser(description="ROADMAP.md terminal checklist & live static Kanban generator")
     sub = parser.add_subparsers(dest="cmd")
 
@@ -248,8 +276,36 @@ def main() -> int:
     p_reseq.add_argument("file", nargs="?", default="ROADMAP.md")
     p_reseq.add_argument("--llm", action="store_true", help="Also run a Planner LLM pass for semantic dependencies and drift notes")
 
-    args = parser.parse_args()
+    p_doctor = sub.add_parser("doctor", help="Check prerequisites (Python, git, agent CLIs) and recommend OS-specific installs")
+    p_doctor.add_argument("--json", action="store_true", help="Print the report as JSON")
+    p_doctor.add_argument("--fix", action="store_true", help="Offer to install missing prerequisites with the platform package manager")
+    p_doctor.add_argument("--yes", "-y", action="store_true", help="With --fix, run install commands without prompting")
+
+    return parser
+
+
+def parse_cli_args(parser: argparse.ArgumentParser, argv: list[str] | None = None) -> argparse.Namespace:
+    """parse_args() that also accepts a trailing ROADMAP path after options on Python < 3.12.
+
+    Before 3.12, argparse binds an optional positional (`file`, nargs="?") to its default as soon as
+    the leading positionals are consumed, so `set ID blocked --reason R ROADMAP.md` failed with
+    "unrecognized arguments". Assign that single leftover path to `file` instead.
+    """
+    args, extra = parser.parse_known_args(argv)
+    if extra:
+        if len(extra) == 1 and not extra[0].startswith("-") and getattr(args, "file", None) == "ROADMAP.md":
+            args.file = extra[0]
+        else:
+            parser.error("unrecognized arguments: " + " ".join(extra))
+    return args
+
+
+def main() -> int:
+    args = parse_cli_args(build_parser())
     cmd = args.cmd or "status"
+    if cmd == "doctor":
+        from roadmap_pkg.doctor import run_doctor
+        return run_doctor(as_json=args.json, fix=args.fix, assume_yes=args.yes)
     roadmap_path = Path(getattr(args, "file", "ROADMAP.md"))
     if not roadmap_path.exists():
         print(f"ROADMAP.md not found at {roadmap_path.resolve()}", file=sys.stderr)
