@@ -882,6 +882,30 @@
   .verify-cmd { font-family: var(--mono); font-size: 11.5px; color: var(--green); background: var(--ink-bg); border: 1px solid var(--ink-border); padding: 7px 9px; border-radius: var(--radius-sm); word-break: break-word; line-height: 1.45; }
   .guard-box { background: var(--surface-2, var(--surface)); border: 1px solid rgba(252, 211, 77, .34); border-left: 3px solid var(--amber); border-radius: var(--radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 7px; }
   .guard-text { font-size: 12.5px; line-height: 1.5; color: var(--ink-2); }
+  .map-topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--ink-border); background: var(--surface); }
+  .map-topbar-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .map-chain-lane { position: absolute; border: 1px solid var(--ink-border); border-radius: var(--radius); background: rgba(19, 29, 42, .55); pointer-events: none; z-index: 0; }
+  [data-theme="light"] .map-chain-lane { background: rgba(255, 255, 255, .72); }
+  .map-chain-lane.crit-lane { border-color: rgba(252, 211, 77, .42); }
+  .map-chain-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--ink-border); font-size: 12px; font-weight: 700; color: var(--ink); }
+  .map-step-lbl { position: absolute; font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); pointer-events: none; z-index: 1; }
+  .node.up-hl { border-color: var(--amber); box-shadow: 0 0 0 2px rgba(252, 211, 77, .30); opacity: 1; }
+  .node.down-hl { border-color: #14B8A6; box-shadow: 0 0 0 2px rgba(20, 184, 166, .30); opacity: 1; }
+  .edge-path.edge-up { stroke: var(--amber); stroke-width: 2.6; opacity: 1; }
+  .edge-path.edge-down { stroke: #14B8A6; stroke-width: 2.6; opacity: 1; }
+  .dep-popover { position: fixed; z-index: 500; width: 320px; max-width: calc(100vw - 24px); background: var(--surface); border: 1px solid var(--brand); border-radius: var(--radius); box-shadow: 0 14px 36px rgba(0, 0, 0, .42); padding: 11px 13px; pointer-events: none; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+  .dep-popover[hidden] { display: none; }
+  .pop-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--ink-border); padding-bottom: 7px; }
+  .pop-title { font-weight: 700; color: var(--ink); font-size: 12.5px; line-height: 1.3; margin-top: 2px; }
+  .pop-sec { display: flex; flex-direction: column; gap: 4px; }
+  .pop-lbl { font-family: var(--mono); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-muted); }
+  .pop-row { display: flex; align-items: baseline; gap: 6px; line-height: 1.35; color: var(--ink-2); }
+  .pop-id { font-family: var(--mono); font-size: 11px; font-weight: 700; flex-shrink: 0; }
+  .pop-foot { font-size: 10.5px; color: var(--ink-muted); border-top: 1px solid var(--ink-border); padding-top: 6px; }
+  .map-tray { margin-top: 14px; background: var(--surface); border: 1px solid var(--ink-border); border-radius: var(--radius); overflow: hidden; }
+  .map-tray-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; background: var(--surface-2, var(--surface)); border-bottom: 1px solid var(--ink-border); cursor: pointer; }
+  .map-tray-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; padding: 12px 14px; }
+  .map-tray-grid[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -966,6 +990,7 @@
   </div>
 </section>
 <div id="toast" role="status" aria-live="polite" aria-atomic="true" style="display:none;position:fixed;bottom:18px;right:18px;z-index:400;background:var(--surface);border:1px solid var(--brand);color:var(--ink);padding:10px 14px;border-radius:var(--radius);box-shadow:var(--shadow-md);font-size:12.5px;max-width:420px;"></div>
+<div class="dep-popover" id="dep-popover" role="tooltip" hidden></div>
 
 <div class="stale-banner" id="stale-banner" role="status" hidden>
   <div class="stale-banner-main">
@@ -2311,34 +2336,107 @@ function render() {
   }
 }
 
+let mapFilterMode = "active-chains";
+let mapTrayCollapsed = false;
+
+function hideDepPopover() {
+  const pop = document.getElementById("dep-popover");
+  if (pop) pop.hidden = true;
+}
+
 function renderDependencyCanvas(mount, list) {
+  hideDepPopover();
   if (!list.length) {
     mount.innerHTML = `<div class="empty">No tickets match the current filter.</div>`;
     return;
   }
+
+  const byId = new Map(list.map((i) => [i.id, i]));
+  const up = new Map(), down = new Map();
+  list.forEach((it) => { up.set(it.id, []); down.set(it.id, []); });
+  list.forEach((it) => it.depends_on.forEach((d) => {
+    if (up.has(it.id) && down.has(d)) {
+      up.get(it.id).push(d);
+      down.get(d).push(it.id);
+    }
+  }));
+
+  // Partition into connected dependency chains (>=2 nodes) vs independent unlinked tickets
+  const visited = new Set();
+  const allChains = [];
+  const standalone = [];
+  for (const it of list) {
+    if (visited.has(it.id)) continue;
+    const comp = [];
+    const q = [it.id];
+    visited.add(it.id);
+    while (q.length) {
+      const cur = q.shift();
+      comp.push(byId.get(cur));
+      for (const nxt of [...(up.get(cur) || []), ...(down.get(cur) || [])]) {
+        if (!visited.has(nxt) && byId.has(nxt)) {
+          visited.add(nxt);
+          q.push(nxt);
+        }
+      }
+    }
+    if (comp.length >= 2) allChains.push(comp);
+    else standalone.push(comp[0]);
+  }
+
+  const depInfo = (ROADMAP_META && ROADMAP_META.dep_analysis) || {};
+  const critSet = new Set(depInfo.critical_path || []);
+
+  // Sort chains: critical path first, then chains with open tickets, then larger chains, then earliest dev order
+  allChains.sort((a, b) => {
+    const aCrit = a.some((i) => critSet.has(i.id)) ? 1 : 0;
+    const bCrit = b.some((i) => critSet.has(i.id)) ? 1 : 0;
+    if (aCrit !== bCrit) return bCrit - aCrit;
+    const aOpen = a.some((i) => i.status !== "done") ? 1 : 0;
+    const bOpen = b.some((i) => i.status !== "done") ? 1 : 0;
+    if (aOpen !== bOpen) return bOpen - aOpen;
+    if (a.length !== b.length) return b.length - a.length;
+    return Math.min(...a.map((i) => i.order)) - Math.min(...b.map((i) => i.order));
+  });
+
+  const activeChains = allChains.filter((c) => c.some((i) => i.status !== "done"));
+  const visibleChains = mapFilterMode === "active-chains" && activeChains.length ? activeChains : allChains;
+  const openStandalone = standalone.filter((i) => i.status !== "done");
+  const doneChainsCount = allChains.length - activeChains.length;
+
   const shell = document.createElement("div");
   shell.className = "canvas-shell";
   shell.innerHTML = `
-    <div class="canvas-frame" id="canvas-frame">
-      <div class="canvas-hud">
+    <div class="map-topbar">
+      <div class="map-topbar-group">
+        <div class="seg" role="tablist" aria-label="Dependency map filter">
+          <button type="button" class="seg-btn ${mapFilterMode === "active-chains" ? "active" : ""}" data-mapfilter="active-chains">Active Chains (${activeChains.length})</button>
+          <button type="button" class="seg-btn ${mapFilterMode === "all-chains" ? "active" : ""}" data-mapfilter="all-chains">All Chains (${allChains.length}${doneChainsCount ? ` · +${doneChainsCount} done` : ""})</button>
+        </div>
+        <button class="btn" id="z-crit" type="button" aria-pressed="false" title="Highlight longest open dependency chain">★ Critical Path</button>
+        <span id="z-warn" class="badge badge-amber" style="display:none;"></span>
+      </div>
+      <div class="map-topbar-group">
         <button class="btn" id="z-out" type="button" title="Zoom out">-</button>
         <span id="z-lbl" style="font-family:var(--mono);font-size:11.5px;min-width:42px;text-align:center;">100%</span>
         <button class="btn" id="z-in" type="button" title="Zoom in">+</button>
         <button class="btn" id="z-fit" type="button">Fit</button>
-        <button class="btn" id="z-crit" type="button" aria-pressed="false" title="Highlight longest open dependency chain">Critical Path</button>
-        <span id="z-warn" class="badge badge-amber" style="display:none;"></span>
       </div>
+    </div>
+    <div class="canvas-frame" id="canvas-frame">
       <div class="canvas-legend">
-        <span class="leg-item"><span class="leg-line" style="background:var(--green);"></span>Dependency Done</span>
-        <span class="leg-item"><span class="leg-line" style="background:#22C55E;border-top:2px dashed #22C55E;height:0;"></span>Active Stream</span>
-        <span class="leg-item"><span class="leg-line" style="background:var(--brand);border-top:2px dashed var(--brand);height:0;"></span>Waiting</span>
-        <span style="opacity:.8;">Drag to pan · Scroll to zoom · Hover a node to trace chain · Click for details</span>
+        <span class="leg-item"><span class="leg-line" style="background:var(--amber);"></span>Upstream Blocker</span>
+        <span class="leg-item"><span class="leg-line" style="background:#14B8A6;"></span>Downstream Unblocked</span>
+        <span class="leg-item"><span class="leg-line" style="background:var(--green);"></span>Done</span>
+        <span style="opacity:.8;">Hover any card to inspect dependencies · Click card to open details · Drag to pan</span>
       </div>
       <div class="canvas-stage" id="canvas-stage">
-        <svg class="canvas-edges" id="canvas-edges" width="2400" height="1400">
+        <svg class="canvas-edges" id="canvas-edges" width="1200" height="600">
           <defs>
             <marker id="arr-brand" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#1868DB"/></marker>
             <marker id="arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#22C55E"/></marker>
+            <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#F59E0B"/></marker>
+            <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#14B8A6"/></marker>
           </defs>
         </svg>
       </div>
@@ -2346,56 +2444,120 @@ function renderDependencyCanvas(mount, list) {
   `;
   mount.appendChild(shell);
 
-  const byId = new Map(list.map((i) => [i.id, i]));
-  const depthOf = new Map();
-  function calcDepth(id, seen = new Set()) {
-    if (depthOf.has(id)) return depthOf.get(id);
-    if (seen.has(id)) return 0;
-    seen.add(id);
-    const it = byId.get(id);
-    if (!it || !it.depends_on.length) { depthOf.set(id, 0); return 0; }
-    let d = 0;
-    for (const dep of it.depends_on) {
-      if (byId.has(dep)) d = Math.max(d, calcDepth(dep, seen) + 1);
-    }
-    depthOf.set(id, d);
-    return d;
-  }
-  list.forEach((it) => calcDepth(it.id));
-
-  const NODE_W = 248, NODE_H = 104, COL_GAP = 86, ROW_GAP = 26, PAD_X = 36, PAD_Y = 36;
-  const cols = new Map();
-  for (const it of list) {
-    const d = depthOf.get(it.id) || 0;
-    if (!cols.has(d)) cols.set(d, []);
-    cols.get(d).push(it);
-  }
-  const pos = new Map();
-  let maxX = 800, maxY = 500;
-  for (const [d, colItems] of [...cols.entries()].sort((a, b) => a[0] - b[0])) {
-    colItems.forEach((it, idx) => {
-      const x = PAD_X + d * (NODE_W + COL_GAP);
-      const y = PAD_Y + idx * (NODE_H + ROW_GAP);
-      pos.set(it.id, { x, y });
-      maxX = Math.max(maxX, x + NODE_W + 60);
-      maxY = Math.max(maxY, y + NODE_H + 60);
-    });
-  }
+  shell.querySelectorAll("[data-mapfilter]").forEach((btn) => {
+    btn.onclick = () => {
+      mapFilterMode = btn.dataset.mapfilter;
+      renderDependencyCanvas(mount, list);
+    };
+  });
 
   const stage = shell.querySelector("#canvas-stage");
   const svg = shell.querySelector("#canvas-edges");
+
+  const NODE_W = 256, NODE_H = 104, COL_GAP = 72, ROW_GAP = 18;
+  const LANE_PAD_X = 20, LANE_HDR_H = 42, STEP_HDR_H = 24, LANE_PAD_B = 20, LANE_GAP = 22;
+  const CANVAS_PAD = 24;
+
+  const pos = new Map();
+  const renderedItems = [];
+  let curY = CANVAS_PAD;
+  let maxX = 820;
+
+  if (!visibleChains.length) {
+    const emptyMsg = document.createElement("div");
+    emptyMsg.className = "empty";
+    emptyMsg.style.margin = "40px";
+    emptyMsg.innerHTML = "No dependency chains yet — all open tickets are independent and shown in the tray below. Click <strong>Re-sequence</strong> in the toolbar to auto-wire shared-file dependencies.";
+    stage.appendChild(emptyMsg);
+    curY = 220;
+  } else {
+    visibleChains.forEach((chainItems, chainIdx) => {
+      const chainSet = new Set(chainItems.map((i) => i.id));
+      const depthOf = new Map();
+      function calcDepth(id, seen = new Set()) {
+        if (depthOf.has(id)) return depthOf.get(id);
+        if (seen.has(id)) return 0;
+        seen.add(id);
+        const it = byId.get(id);
+        if (!it || !it.depends_on.length) { depthOf.set(id, 0); return 0; }
+        let d = 0;
+        for (const dep of it.depends_on) {
+          if (chainSet.has(dep)) d = Math.max(d, calcDepth(dep, new Set(seen)) + 1);
+        }
+        depthOf.set(id, d);
+        return d;
+      }
+      chainItems.forEach((it) => calcDepth(it.id));
+
+      const cols = new Map();
+      for (const it of chainItems) {
+        const d = depthOf.get(it.id) || 0;
+        if (!cols.has(d)) cols.set(d, []);
+        cols.get(d).push(it);
+      }
+      const sortedColKeys = [...cols.keys()].sort((a, b) => a - b);
+      sortedColKeys.forEach((k) => cols.get(k).sort((a, b) => a.order - b.order));
+      const maxRows = Math.max(...sortedColKeys.map((k) => cols.get(k).length));
+      const numSteps = sortedColKeys.length;
+      const laneW = Math.max(620, LANE_PAD_X * 2 + numSteps * NODE_W + Math.max(0, numSteps - 1) * COL_GAP);
+      const laneH = LANE_HDR_H + STEP_HDR_H + maxRows * NODE_H + Math.max(0, maxRows - 1) * ROW_GAP + LANE_PAD_B;
+      const hasCrit = chainItems.some((i) => critSet.has(i.id));
+      const readyNow = chainItems.filter((i) => i.status === "todo" && i.depends_on.every((d) => !byId.has(d) || byId.get(d).status === "done")).length;
+      const epics = [...new Set(chainItems.map((i) => i.epicLabel).filter(Boolean))].slice(0, 2).join(" · ");
+
+      const laneEl = document.createElement("div");
+      laneEl.className = "map-chain-lane" + (hasCrit ? " crit-lane" : "");
+      laneEl.style.left = CANVAS_PAD + "px";
+      laneEl.style.top = curY + "px";
+      laneEl.style.width = laneW + "px";
+      laneEl.style.height = laneH + "px";
+      laneEl.innerHTML = `
+        <div class="map-chain-hdr">
+          <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+            <span>Chain ${chainIdx + 1}</span>
+            <span class="badge badge-gray">${chainItems.length} tickets · ${numSteps} ${numSteps === 1 ? "step" : "steps"}</span>
+            ${readyNow ? `<span class="badge badge-green">${readyNow} ready now</span>` : ""}
+            ${hasCrit ? `<span class="badge badge-amber">Critical path</span>` : ""}
+          </div>
+          <span style="font-size:11px;font-weight:500;color:var(--ink-muted);">${esc(epics)}</span>
+        </div>
+      `;
+      stage.appendChild(laneEl);
+
+      sortedColKeys.forEach((stepKey, colPos) => {
+        const colX = CANVAS_PAD + LANE_PAD_X + colPos * (NODE_W + COL_GAP);
+        const stepLbl = document.createElement("div");
+        stepLbl.className = "map-step-lbl";
+        stepLbl.style.left = colX + "px";
+        stepLbl.style.top = (curY + LANE_HDR_H + 5) + "px";
+        stepLbl.textContent = `Step ${colPos + 1}`;
+        stage.appendChild(stepLbl);
+
+        cols.get(stepKey).forEach((it, rowIdx) => {
+          const y = curY + LANE_HDR_H + STEP_HDR_H + rowIdx * (NODE_H + ROW_GAP);
+          pos.set(it.id, { x: colX, y });
+          renderedItems.push(it);
+        });
+      });
+
+      maxX = Math.max(maxX, CANVAS_PAD + laneW + CANVAS_PAD);
+      curY += laneH + LANE_GAP;
+    });
+  }
+
+  const maxY = Math.max(360, curY + 20);
   svg.setAttribute("width", String(maxX));
   svg.setAttribute("height", String(maxY));
 
   const edges = [];
-  for (const it of list) {
+  for (const it of renderedItems) {
     for (const depId of it.depends_on) {
       if (!pos.has(depId)) continue;
       const from = pos.get(depId);
       const to = pos.get(it.id);
       const x1 = from.x + NODE_W, y1 = from.y + NODE_H / 2;
       const x2 = to.x, y2 = to.y + NODE_H / 2;
-      const dx = Math.max(40, (x2 - x1) * 0.5);
+      const dx = Math.max(32, (x2 - x1) * 0.45);
       const depItem = byId.get(depId);
       const cls = depItem.status === "done"
         ? "edge-path edge-done"
@@ -2409,35 +2571,79 @@ function renderDependencyCanvas(mount, list) {
       p.setAttribute("marker-end", marker);
       p.dataset.from = depId;
       p.dataset.to = it.id;
+      p.dataset.baseMarker = marker;
       svg.appendChild(p);
       edges.push(p);
     }
   }
 
-  const up = new Map(), down = new Map();
-  list.forEach((it) => { up.set(it.id, []); down.set(it.id, []); });
-  list.forEach((it) => it.depends_on.forEach((d) => {
-    if (up.has(it.id) && down.has(d)) { up.get(it.id).push(d); down.get(d).push(it.id); }
-  }));
-  function traceChain(id) {
-    const keep = new Set([id]);
-    const walk = (start, map) => {
-      const q = [start];
-      while (q.length) {
-        const cur = q.shift();
-        for (const nxt of (map.get(cur) || [])) if (!keep.has(nxt)) { keep.add(nxt); q.push(nxt); }
+  function walkDir(startId, adjMap) {
+    const out = new Set();
+    const q = [startId];
+    while (q.length) {
+      const cur = q.shift();
+      for (const nxt of (adjMap.get(cur) || [])) {
+        if (!out.has(nxt)) {
+          out.add(nxt);
+          q.push(nxt);
+        }
       }
+    }
+    return out;
+  }
+
+  function showDepPopover(nodeEl, it) {
+    const pop = document.getElementById("dep-popover");
+    if (!pop) return;
+    const directUp = (up.get(it.id) || []).map((id) => byId.get(id)).filter(Boolean);
+    const directDown = (down.get(it.id) || []).map((id) => byId.get(id)).filter(Boolean);
+    const [stLbl, stCls] = STATUS_BADGE[it.status] || [it.status, "badge-gray"];
+    const rowHtml = (target, idColor) => {
+      const [tLbl, tCls] = STATUS_BADGE[target.status] || [target.status, "badge-gray"];
+      return `<div class="pop-row"><span class="pop-id" style="color:${idColor};">${esc(target.id)}</span><span class="badge ${tCls}">${tLbl}</span><span>${esc(target.display_title || target.title)}</span></div>`;
     };
-    walk(id, up); walk(id, down);
-    return keep;
+    const upHtml = directUp.length
+      ? directUp.map((t) => rowHtml(t, "var(--amber)")).join("")
+      : `<div class="pop-row" style="color:var(--green);">None — ready to start</div>`;
+    const downHtml = directDown.length
+      ? directDown.map((t) => rowHtml(t, "#14B8A6")).join("")
+      : `<div class="pop-row" style="color:var(--ink-muted);">None (end of chain)</div>`;
+    pop.innerHTML = `
+      <div class="pop-head">
+        <div>
+          <span class="cid">${esc(it.id)}</span>
+          <div class="pop-title">${esc(it.display_title || it.title)}</div>
+        </div>
+        <span class="badge ${stCls}">${stLbl}</span>
+      </div>
+      <div class="pop-sec">
+        <div class="pop-lbl">Depends on (${directUp.length})</div>
+        ${upHtml}
+      </div>
+      <div class="pop-sec">
+        <div class="pop-lbl">Unblocks (${directDown.length})</div>
+        ${downHtml}
+      </div>
+      <div class="pop-foot">Click card to open ticket details</div>
+    `;
+    pop.hidden = false;
+    const rect = nodeEl.getBoundingClientRect();
+    const pw = pop.offsetWidth || 320;
+    const ph = pop.offsetHeight || 160;
+    let left = rect.right + 12;
+    if (left + pw > window.innerWidth - 12) left = Math.max(12, rect.left - pw - 12);
+    let top = rect.top;
+    if (top + ph > window.innerHeight - 12) top = Math.max(12, window.innerHeight - ph - 12);
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
   }
 
   const nodeEls = [];
-  for (const it of list) {
+  for (const it of renderedItems) {
     const p = pos.get(it.id);
     const [stLbl, stCls] = STATUS_BADGE[it.status];
-    const hasIn = it.depends_on.some((d) => byId.has(d));
-    const hasOut = (down.get(it.id) || []).length > 0;
+    const inIds = up.get(it.id) || [];
+    const outIds = down.get(it.id) || [];
     const el = document.createElement("button");
     el.type = "button";
     el.className = "node";
@@ -2445,41 +2651,65 @@ function renderDependencyCanvas(mount, list) {
     el.dataset.status = it.status;
     el.style.left = p.x + "px";
     el.style.top = p.y + "px";
+    el.style.width = NODE_W + "px";
+    const depHint = outIds.length
+      ? `Unblocks ${outIds.length} →`
+      : (inIds.length ? `After ${inIds.slice(0, 2).join(", ")}${inIds.length > 2 ? "…" : ""}` : "");
     el.innerHTML = `
-      ${hasIn ? '<span class="port port-in"></span>' : ""}
-      ${hasOut ? '<span class="port port-out"></span>' : ""}
+      ${inIds.length ? '<span class="port port-in"></span>' : ""}
+      ${outIds.length ? '<span class="port port-out"></span>' : ""}
       <div class="card-top">
         <span class="cid">${esc(it.id)}</span>
         <span class="badge ${stCls}">${stLbl}</span>
       </div>
       <div class="ctitle" style="font-size:12.5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${formatInline(it.display_title || it.title)}</div>
-      <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:var(--ink-muted);">
-        <span>${esc(it.epicLabel)}</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:var(--ink-muted);gap:6px;">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(depHint || it.epicLabel)}</span>
         <span class="corder">#${it.order}</span>
       </div>
     `;
-    el.onclick = (e) => { e.stopPropagation(); openModal(it.id); };
+    el.onclick = (e) => { e.stopPropagation(); hideDepPopover(); openModal(it.id); };
     el.onmouseenter = () => {
-      const chain = traceChain(it.id);
+      const upSet = walkDir(it.id, up);
+      const downSet = walkDir(it.id, down);
       nodeEls.forEach((n) => {
-        n.classList.toggle("hl", chain.has(n.dataset.id));
-        n.classList.toggle("dim", !chain.has(n.dataset.id));
+        const nid = n.dataset.id;
+        n.classList.remove("hl", "up-hl", "down-hl", "dim");
+        if (nid === it.id) n.classList.add("hl");
+        else if (upSet.has(nid)) n.classList.add("up-hl");
+        else if (downSet.has(nid)) n.classList.add("down-hl");
+        else n.classList.add("dim");
       });
       edges.forEach((ed) => {
-        const inChain = chain.has(ed.dataset.from) && chain.has(ed.dataset.to);
-        ed.classList.toggle("hl", inChain);
-        ed.classList.toggle("dim", !inChain);
+        const f = ed.dataset.from;
+        const t = ed.dataset.to;
+        ed.classList.remove("hl", "edge-up", "edge-down", "dim");
+        if (upSet.has(f) && (t === it.id || upSet.has(t))) {
+          ed.classList.add("edge-up");
+          ed.setAttribute("marker-end", "url(#arr-amber)");
+        } else if ((f === it.id || downSet.has(f)) && downSet.has(t)) {
+          ed.classList.add("edge-down");
+          ed.setAttribute("marker-end", "url(#arr-teal)");
+        } else {
+          ed.classList.add("dim");
+        }
       });
+      showDepPopover(el, it);
     };
     el.onmouseleave = () => {
-      nodeEls.forEach((n) => { n.classList.remove("hl", "dim"); });
-      edges.forEach((ed) => { ed.classList.remove("hl", "dim"); });
+      hideDepPopover();
+      nodeEls.forEach((n) => n.classList.remove("hl", "up-hl", "down-hl", "dim"));
+      edges.forEach((ed) => {
+        ed.classList.remove("hl", "edge-up", "edge-down", "dim");
+        ed.setAttribute("marker-end", ed.dataset.baseMarker || "url(#arr-brand)");
+      });
     };
     stage.appendChild(el);
     nodeEls.push(el);
   }
 
   const frame = shell.querySelector("#canvas-frame");
+  frame.style.height = Math.min(680, Math.max(400, maxY + 36)) + "px";
   let scale = 1, tx = 0, ty = 0, sx = 0, sy = 0;
   function applyTransform(persist = true) {
     stage.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
@@ -2487,13 +2717,14 @@ function renderDependencyCanvas(mount, list) {
     if (persist) saveMapView(scale, tx, ty);
   }
   function fitView() {
-    const fw = frame.clientWidth || 1000, fh = frame.clientHeight || 560;
-    scale = Math.min(1, Math.max(0.42, Math.min((fw - 40) / maxX, (fh - 40) / maxY)));
-    tx = 16; ty = 16;
+    const fw = frame.clientWidth || 1000;
+    // Fit horizontally at crisp readable scale (never crushed below 0.72 unless extremely wide)
+    scale = Math.min(1, Math.max(0.65, (fw - 32) / maxX));
+    tx = 8; ty = 8;
     applyTransform(true);
   }
   const savedView = loadMapView();
-  if (savedView) {
+  if (savedView && savedView.scale >= 0.55) {
     scale = savedView.scale; tx = savedView.tx; ty = savedView.ty;
     applyTransform(false);
   } else {
@@ -2506,6 +2737,7 @@ function renderDependencyCanvas(mount, list) {
 
   frame.onmousedown = (e) => {
     if (e.target.closest(".node") || e.target.closest(".canvas-hud")) return;
+    hideDepPopover();
     canvasDragging = true; sx = e.clientX - tx; sy = e.clientY - ty;
     frame.classList.add("grabbing");
   };
@@ -2517,16 +2749,15 @@ function renderDependencyCanvas(mount, list) {
   window.addEventListener("mouseup", () => { canvasDragging = false; frame.classList.remove("grabbing"); }, dragSig);
   frame.addEventListener("wheel", (e) => {
     e.preventDefault();
+    hideDepPopover();
     const factor = e.deltaY < 0 ? 1.1 : 0.9;
-    scale = Math.min(1.6, Math.max(0.35, scale * factor));
+    scale = Math.min(1.6, Math.max(0.45, scale * factor));
     applyTransform(true);
   }, { passive: false });
   shell.querySelector("#z-in").onclick = () => { scale = Math.min(1.6, scale * 1.15); applyTransform(true); };
-  shell.querySelector("#z-out").onclick = () => { scale = Math.max(0.35, scale * 0.85); applyTransform(true); };
+  shell.querySelector("#z-out").onclick = () => { scale = Math.max(0.45, scale * 0.85); applyTransform(true); };
   shell.querySelector("#z-fit").onclick = fitView;
 
-  const depInfo = (ROADMAP_META && ROADMAP_META.dep_analysis) || {};
-  const critSet = new Set(depInfo.critical_path || []);
   const warnEl = shell.querySelector("#z-warn");
   const warnParts = [];
   if (Array.isArray(depInfo.missing_deps) && depInfo.missing_deps.length) warnParts.push(`${depInfo.missing_deps.length} broken dep`);
@@ -2544,15 +2775,41 @@ function renderDependencyCanvas(mount, list) {
       critBtn.classList.toggle("active", critActive);
       nodeEls.forEach((n) => {
         const hit = critSet.has(n.dataset.id);
-        n.classList.toggle("hl", critActive && hit);
+        n.classList.toggle("up-hl", critActive && hit);
         n.classList.toggle("dim", critActive && !hit);
       });
       edges.forEach((ed) => {
         const hit = critSet.has(ed.dataset.from) && critSet.has(ed.dataset.to);
-        ed.classList.toggle("hl", critActive && hit);
+        ed.classList.toggle("edge-up", critActive && hit);
         ed.classList.toggle("dim", critActive && !hit);
       });
     };
+  }
+
+  // Independent / unlinked open tickets tray below the graph
+  if (openStandalone.length) {
+    const tray = document.createElement("section");
+    tray.className = "map-tray";
+    tray.innerHTML = `
+      <div class="map-tray-head" id="map-tray-toggle">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span style="font-size:13px;font-weight:700;color:var(--ink);">Independent Open Tickets (No Dependencies)</span>
+          <span class="badge badge-green">${openStandalone.length} parallel-safe</span>
+        </div>
+        <span id="map-tray-chev" style="font-size:11.5px;color:var(--ink-muted);">${mapTrayCollapsed ? "Expand ▸" : "Collapse ▾"}</span>
+      </div>
+      <div class="map-tray-grid" id="map-tray-grid" ${mapTrayCollapsed ? "hidden" : ""}></div>
+    `;
+    const grid = tray.querySelector("#map-tray-grid");
+    openStandalone.forEach((it) => {
+      grid.appendChild(makeCard(it));
+    });
+    tray.querySelector("#map-tray-toggle").onclick = () => {
+      mapTrayCollapsed = !mapTrayCollapsed;
+      grid.hidden = mapTrayCollapsed;
+      tray.querySelector("#map-tray-chev").textContent = mapTrayCollapsed ? "Expand ▸" : "Collapse ▾";
+    };
+    mount.appendChild(tray);
   }
 }
 
