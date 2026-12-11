@@ -2030,6 +2030,8 @@ let enrichSelected = new Set();
 let enrichDrafts = [];
 let enrichAccept = new Set();
 let enrichCliName = "";
+let enrichError = "";
+let enrichLastIds = [];
 
 function updateEnrichToolbarBadge() {
   const pill = document.getElementById("enrich-cnt-pill");
@@ -2086,7 +2088,20 @@ function renderEnrichModalBody() {
   const sub = document.getElementById("enrich-subtitle");
   if (!body) return;
   if (enrichBusy) {
-    body.innerHTML = `<div class="audit-empty">${enrichStep === 1 ? "Scanning open tickets..." : "Running Planner LLM against repository to draft structured ticket sections…"}</div>`;
+    body.innerHTML = `<div class="audit-empty">${enrichStep === 1 ? "Scanning open tickets..." : "Running Planner LLM against repository to draft structured ticket sections (typically 15–45s)…"}</div>`;
+    syncEnrichFooter();
+    return;
+  }
+  if (enrichError) {
+    if (sub) sub.textContent = "Enrichment could not be completed.";
+    body.innerHTML = `<div class="audit-empty" style="border-color:rgba(239,68,68,.45);color:var(--red);">${esc(enrichError)}<div style="margin-top:10px;"><button type="button" class="btn" id="en-retry-btn">Retry</button></div></div>`;
+    const rbtn = body.querySelector("#en-retry-btn");
+    if (rbtn) {
+      rbtn.onclick = () => {
+        if (enrichLastIds.length) runEnrichDraft(enrichLastIds);
+        else openEnrichModal();
+      };
+    }
     syncEnrichFooter();
     return;
   }
@@ -2194,6 +2209,8 @@ async function openEnrichModal(preselectIds = null) {
   enrichOpen = true;
   enrichStep = 1;
   enrichBusy = true;
+  enrichError = "";
+  enrichLastIds = [];
   enrichDrafts = [];
   enrichAccept = new Set();
   document.getElementById("enrich-backdrop").classList.add("open");
@@ -2212,9 +2229,11 @@ async function openEnrichModal(preselectIds = null) {
         enrichSelected = new Set(enrichThinList.slice(0, 10).map((t) => t.id.toUpperCase()));
       }
     } else {
-      showToast((d && d.error) || "Could not scan tickets for enrichment.", "danger");
+      enrichError = (d && d.error) || `Could not scan tickets for enrichment (HTTP ${res.status}).`;
+      showToast(enrichError, "danger");
     }
   } catch (_) {
+    enrichError = "Could not reach the local board server. If the server was restarted on a new port, refresh or reopen the board URL.";
     showToast("Network error while scanning tickets.", "danger");
   } finally {
     enrichBusy = false;
@@ -2230,6 +2249,8 @@ async function runEnrichDraft(idsOverride = null) {
   enrichOpen = true;
   enrichStep = 2;
   enrichBusy = true;
+  enrichError = "";
+  enrichLastIds = ids.slice();
   document.getElementById("enrich-backdrop").classList.add("open");
   renderEnrichModalBody();
   try {
@@ -2244,11 +2265,11 @@ async function runEnrichDraft(idsOverride = null) {
       enrichCliName = d.cli || enrichCliName;
       enrichAccept = new Set(enrichDrafts.map((x) => x.id.toUpperCase()));
     } else {
-      enrichStep = 1;
-      showToast((d && d.error) || "Could not draft enrichments.", "danger");
+      enrichError = (d && d.error) || `Could not draft enrichments (HTTP ${res.status}).`;
+      showToast(enrichError, "danger");
     }
   } catch (_) {
-    enrichStep = 1;
+    enrichError = "Could not reach the local board server while drafting enrichments. If the server was restarted, reload or open the current board URL.";
     showToast("Network error while drafting enrichments.", "danger");
   } finally {
     enrichBusy = false;
