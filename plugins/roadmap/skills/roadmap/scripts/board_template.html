@@ -4358,7 +4358,7 @@ function openModal(id, preferredTab) {
         });
       }
       if (it.status === "blocked") addAction("In Progress", "", () => setStatus("in_progress", "In Progress"), runningLock);
-      if (it.needs_enrichment && it.status !== "done" && !isRunningHere) {
+      if (it.status !== "done" && !isRunningHere) {
         addAction("✦ Enrich", "btn-enrich", async () => {
           closeModal();
           await runEnrichDraft([it.id]);
