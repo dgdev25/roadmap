@@ -2649,6 +2649,7 @@ function activeRunFor(id) {
 function tagBadgeClass(tag) {
   const t = String(tag || "").toLowerCase();
   if (/^audit\b/.test(t)) return "badge-audit";
+  if (/^enriched\b/.test(t)) return "badge-purple";
   if (/\bbug(s|fix)?\b/.test(t)) return "badge-red";
   if (/\bfeature(s)?\b/.test(t)) return "badge-orange";
   if (/\bsecurity\b/.test(t)) return "badge-blue";
@@ -2729,7 +2730,7 @@ function makeCard(it) {
     <div class="ctitle">${formatInline(it.display_title || it.title)}</div>
     ${it.story ? `<div class="cstory">${formatInline(it.story)}</div>` : ""}
     <div class="card-foot">
-      <div class="badges">${depBadge}${tagBadges}${Array.isArray(it.files) && it.files.length ? `<span class="badge badge-gray">${it.files.length} ${it.files.length === 1 ? "file" : "files"}</span>` : ""}</div>
+      <div class="badges">${depBadge}${tagBadges}${!((it.tags || []).some((t) => /^enriched$/i.test(String(t || "").trim()))) && it.is_user_story && (it.verify || it.guardrails) ? `<span class="badge badge-purple">✦ Enriched</span>` : ""}${Array.isArray(it.files) && it.files.length ? `<span class="badge badge-gray">${it.files.length} ${it.files.length === 1 ? "file" : "files"}</span>` : ""}</div>
       <span style="font-size:11px;color:var(--ink-muted);">${esc(it.epicLabel)}</span>
     </div>
   `;

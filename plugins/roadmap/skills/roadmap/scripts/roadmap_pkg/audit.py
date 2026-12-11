@@ -1469,6 +1469,8 @@ def apply_ticket_enrichments(roadmap_path: Path, drafts: list[dict]) -> dict:
                     id_prefix = f"`{match.id}` " if re.match(rf"^`?{re.escape(match.id)}`?[\s:—–-]+", body) else ""
                     dep_tags = [t for t in tags if re.match(r"^\[(?:depends|blocked-by|requires|after)\s*:", t, re.IGNORECASE)]
                     other_tags = [t for t in tags if t not in dep_tags]
+                    if not any(re.match(r"^\[enriched\]$", t, re.IGNORECASE) for t in other_tags):
+                        other_tags.append("[Enriched]")
                     lead_tags = (" ".join(other_tags) + " ") if other_tags else ""
                     tail_deps = (" " + " ".join(dep_tags)) if dep_tags else ""
                     lines[idx] = f"{mark_prefix}{id_prefix}{lead_tags}{new_title}{tail_deps}".rstrip()
