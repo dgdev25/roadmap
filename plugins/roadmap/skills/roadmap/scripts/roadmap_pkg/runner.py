@@ -1555,7 +1555,7 @@ def finish_active(
             target = item_id.strip().upper()
             active = next((i for i in items if i.id.upper() == target and i.status == "in_progress"), None)
             if active is None:
-                active = next((i for i in items if i.id.upper() == target and i.status != "done"), None)
+                active = next((i for i in items if i.id.upper() == target and i.status not in ("done", "archived")), None)
         else:
             active = next((i for i in items if i.status == "in_progress"), None)
         if not active:
