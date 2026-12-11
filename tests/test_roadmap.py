@@ -2310,5 +2310,53 @@ class AuditLoopTests(unittest.TestCase):
         self.assertIn("Stopped on stagnation", log_txt)
 
 
+class ArchivedTicketTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.state_dir = self.root / "_state"
+        self.orig_state_env = os.environ.get("ROADMAP_STATE_DIR")
+        os.environ["ROADMAP_STATE_DIR"] = str(self.state_dir)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        init_git_repo(self.repo)
+        self.rm = self.repo / "ROADMAP.md"
+        self.rm.write_text(
+            "# Roadmap\n\n## Now\n"
+            "- [ ] `AR-01` Stale-port cleanup in start script\n"
+            "  - **Story:** As a developer, I want stale-port cleanup so startup never fails.\n"
+            "- [ ] `AR-02` Stale-port cleanup in start script duplicate\n",
+            encoding="utf-8",
+        )
+        commit_all(self.repo, "initial")
+
+    def tearDown(self) -> None:
+        if self.orig_state_env is None:
+            os.environ.pop("ROADMAP_STATE_DIR", None)
+        else:
+            os.environ["ROADMAP_STATE_DIR"] = self.orig_state_env
+        self.tmp.cleanup()
+
+    def test_archive_preserves_history_and_check_stale_matches_it(self) -> None:
+        ok = roadmap.set_item_status(self.rm, "AR-01", "archived", None)
+        self.assertTrue(ok)
+        raw = self.rm.read_text(encoding="utf-8")
+        self.assertIn("- [-] `AR-01` Stale-port cleanup in start script", raw)
+        self.assertIn("As a developer, I want stale-port cleanup", raw)
+
+        items = roadmap.parse_roadmap(self.rm)
+        by_id = {it.id: it for it in items}
+        self.assertEqual(by_id["AR-01"].status, "archived")
+        self.assertEqual(by_id["AR-02"].status, "todo")
+
+        # Check Stale skips archived AR-01 as an open item, and flags AR-02 against AR-01's history
+        report = roadmap.check_stale_tickets(self.rm)
+        self.assertEqual(report["open_count"], 1)
+        stale_ids = [s["id"] for s in report["stale"]]
+        self.assertIn("AR-02", stale_ids)
+        ar02 = next(s for s in report["stale"] if s["id"] == "AR-02")
+        self.assertTrue(any(sig["kind"] == "history_match" and "AR-01" in sig["summary"] for sig in ar02["signals"]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -190,7 +190,7 @@ def build_board_state(
         row["guardrails"] = structured["guardrails"]
         row["criteria"] = structured["criteria"]
         miss_fields = []
-        if it.status != "done":
+        if it.status not in ("done", "archived"):
             if not structured["is_user_story"]:
                 miss_fields.append("Story")
             if not structured["technical_context"]:
@@ -200,7 +200,7 @@ def build_board_state(
             if not structured["verify"]:
                 miss_fields.append("Verify")
         row["missing_fields"] = miss_fields
-        row["needs_enrichment"] = bool(it.status != "done" and ("Story" in miss_fields or len(miss_fields) >= 2))
+        row["needs_enrichment"] = bool(it.status not in ("done", "archived") and ("Story" in miss_fields or len(miss_fields) >= 2))
         row["completed_summary"] = comp_sum
         row["completed_details"] = comp_bullets
         row["blocked_reason"] = blk_reason
@@ -1182,7 +1182,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
                     return
                 new_status = str(incoming.get("status", "")).strip().lower()
-                if new_status not in ("todo", "in_progress", "blocked", "parked", "done"):
+                if new_status not in ("todo", "in_progress", "blocked", "parked", "done", "archived"):
                     self._send_json(400, {"ok": False, "error": "Invalid status"})
                     return
                 summary = str(incoming.get("summary", "")).strip() or None

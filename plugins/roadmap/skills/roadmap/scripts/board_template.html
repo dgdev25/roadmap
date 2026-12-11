@@ -1069,6 +1069,7 @@
     </label>
     <span class="result-meta" id="result-meta"></span>
     <button type="button" class="clear-link" id="clear-filters" hidden>Reset</button>
+    <button type="button" class="btn" id="archived-btn" hidden title="View archived tickets (hidden from board, kept in ROADMAP.md for history scanning)" style="padding:4px 9px;font-size:11.5px;color:var(--ink-muted);">Archived (0)</button>
   </div>
 </section>
 <div id="toast" role="status" aria-live="polite" aria-atomic="true" style="display:none;position:fixed;bottom:18px;right:18px;z-index:400;background:var(--surface);border:1px solid var(--brand);color:var(--ink);padding:10px 14px;border-radius:var(--radius);box-shadow:var(--shadow-md);font-size:12.5px;max-width:420px;"></div>
@@ -1129,6 +1130,22 @@
         <button class="btn" id="m-prev" type="button">Previous</button>
         <button class="btn" id="m-next" type="button">Next in Dev Order</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="archived-backdrop" role="dialog" aria-modal="true" aria-labelledby="arch-title">
+  <div class="modal" style="max-width:720px;">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title" id="arch-title" style="font-size:16px;">Archived Tickets</div>
+        <div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">Hidden from the board UI, preserved in ROADMAP.md so Check Stale &amp; history scans still see them.</div>
+      </div>
+      <button class="btn" id="arch-close" type="button">Close</button>
+    </div>
+    <div class="modal-body" style="gap:10px;">
+      <input type="search" id="arch-search" class="search-input" placeholder="Search archived tickets by ID or title..." style="width:100%;" />
+      <div id="arch-list" style="display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;"></div>
     </div>
   </div>
 </div>
@@ -1560,6 +1577,7 @@ const STATUS_BADGE = {
   blocked:     ["Blocked", "badge-red"],
   parked:      ["Parked", "badge-purple"],
   done:        ["Done", "badge-green"],
+  archived:    ["Archived", "badge-gray"],
 };
 function isColCollapsed(col) {
   if (!col.collapsible) return false;
@@ -1758,7 +1776,7 @@ function saveStaleDismissed() {
 
 function visibleStaleEntries(report) {
   if (!report || !Array.isArray(report.stale)) return [];
-  const openIds = new Set(ITEMS.filter((i) => i.status !== "done").map((i) => i.id.toUpperCase()));
+  const openIds = new Set(ITEMS.filter((i) => i.status !== "done" && i.status !== "archived").map((i) => i.id.toUpperCase()));
   return report.stale.filter((entry) => {
     const uid = String(entry && entry.id || "").toUpperCase();
     return uid && openIds.has(uid) && !staleDismissed.has(uid);
@@ -1821,7 +1839,7 @@ function renderStaleModalBody() {
   }
   const entries = visibleStaleEntries(staleReport);
   const modeLbl = staleReport && staleReport.mode === "llm" ? "Deterministic + LLM review" : "Deterministic scan";
-  const openCount = Number((staleReport && staleReport.open_count) || ITEMS.filter((i) => i.status !== "done").length);
+  const openCount = Number((staleReport && staleReport.open_count) || ITEMS.filter((i) => i.status !== "done" && i.status !== "archived").length);
   if (sub) {
     sub.textContent = `${modeLbl} · ${entries.length} flagged out of ${openCount} open ticket${openCount === 1 ? "" : "s"}.`;
   }
@@ -2054,7 +2072,7 @@ let enrichLastIds = [];
 function updateEnrichToolbarBadge() {
   const pill = document.getElementById("enrich-cnt-pill");
   if (!pill) return;
-  const n = ITEMS.filter((i) => i && i.needs_enrichment && i.status !== "done").length;
+  const n = ITEMS.filter((i) => i && i.needs_enrichment && i.status !== "done" && i.status !== "archived").length;
   if (n > 0) {
     pill.textContent = String(n);
     pill.hidden = false;
@@ -2559,6 +2577,7 @@ syncViewBtns();
 
 function filteredItems() {
   return ITEMS.filter((it) => {
+    if (it.status === "archived") return false;
     if (activeEpic !== "all" && it.epic !== activeEpic) return false;
     if (hideDone && it.status === "done") return false;
     if (activeQuick === "ready" && !(it.status === "todo" && it.waiting_on.length === 0)) return false;
@@ -2574,12 +2593,14 @@ let lastEpicOptionsKey = "";
 let quickSegInitialized = false;
 
 function renderToolbar(shownCount) {
+  const boardItems = ITEMS.filter((i) => i.status !== "archived");
+  const archivedCount = ITEMS.length - boardItems.length;
   const sel = document.getElementById("epic-select");
   const epicEntries = EPICS.map((e) => {
-    const subset = e.id === "all" ? ITEMS : ITEMS.filter((i) => i.epic === e.id);
+    const subset = e.id === "all" ? boardItems : boardItems.filter((i) => i.epic === e.id);
     const open = subset.filter((i) => i.status !== "done").length;
     const label = e.id === "all"
-      ? `All Epics (${ITEMS.length})`
+      ? `All Epics (${boardItems.length})`
       : `${e.label} (${open === 0 ? "Done" : open + " open"})`;
     return { id: e.id, label };
   });
@@ -2622,19 +2643,28 @@ function renderToolbar(shownCount) {
 
   document.getElementById("auto-start-btn").setAttribute("aria-checked", String(autoStart));
   document.getElementById("hide-done-btn").setAttribute("aria-checked", String(hideDone));
-  document.getElementById("result-meta").textContent = `${shownCount} of ${ITEMS.length}`;
+  document.getElementById("result-meta").textContent = `${shownCount} of ${boardItems.length}`;
   const hasFilters = activeEpic !== "all" || activeQuick !== "all" || hideDone || searchQ !== "";
   document.getElementById("clear-filters").hidden = !hasFilters;
+  const archBtn = document.getElementById("archived-btn");
+  if (archBtn) {
+    archBtn.hidden = archivedCount === 0;
+    archBtn.textContent = `Archived (${archivedCount})`;
+  }
 }
 
 function updateKpis() {
-  const total = ITEMS.length;
-  const done = ITEMS.filter((i) => i.status === "done").length;
+  const activePool = ITEMS.filter((i) => i.status !== "archived");
+  const total = activePool.length;
+  const done = activePool.filter((i) => i.status === "done").length;
   const pct = total ? Math.round((done / total) * 100) : 0;
-  const inProg = ITEMS.filter((i) => i.status === "in_progress").length;
-  const wait = ITEMS.filter((i) => i.status === "blocked" || (i.status !== "done" && i.waiting_on.length > 0)).length;
+  const inProg = activePool.filter((i) => i.status === "in_progress").length;
+  const wait = activePool.filter((i) => i.status === "blocked" || (i.status !== "done" && i.waiting_on.length > 0)).length;
   const realEpics = EPICS.filter((e) => e.id !== "all");
-  const epicsDone = realEpics.filter((e) => ITEMS.filter((i) => i.epic === e.id).every((i) => i.status === "done")).length;
+  const epicsDone = realEpics.filter((e) => {
+    const epItems = activePool.filter((i) => i.epic === e.id);
+    return epItems.length > 0 && epItems.every((i) => i.status === "done");
+  }).length;
 
   document.getElementById("kpi-pct").textContent = pct + "%";
   document.getElementById("kpi-frac").textContent = `${done} / ${total} tickets shipped`;
@@ -4193,6 +4223,7 @@ function openModal(id, preferredTab) {
             <option value="blocked" ${it.status === "blocked" ? "selected" : ""}>Blocked</option>
             <option value="parked" ${it.status === "parked" ? "selected" : ""}>Parked</option>
             <option value="done" ${it.status === "done" ? "selected" : ""}>Done</option>
+            <option value="archived" ${it.status === "archived" ? "selected" : ""}>Archived</option>
           </select>
         </div>` : ""}
         <div class="jira-side-sec">
@@ -4246,7 +4277,7 @@ function openModal(id, preferredTab) {
           showBlockForm();
           return;
         }
-        const lblMap = { todo: "To Do", in_progress: "In Progress", parked: "Parked", done: "Done" };
+        const lblMap = { todo: "To Do", in_progress: "In Progress", parked: "Parked", done: "Done", archived: "Archived" };
         const ok = await setStatus(val, lblMap[val] || val);
         if (!ok) sideSel.value = it.status;
       };
@@ -4399,7 +4430,11 @@ function openModal(id, preferredTab) {
     const errMsg = d.error || `Could not update status (HTTP ${res.status}).`;
     showToast(res.ok ? okMsg : errMsg);
     if (!res.ok) showModalErr(errMsg);
-    if (res.ok) { await pollBoardState(true); openModal(it.id, st === "done" ? "done" : undefined); }
+    if (res.ok) {
+      await pollBoardState(true);
+      if (st === "archived") closeModal();
+      else openModal(it.id, st === "done" ? "done" : undefined);
+    }
     return res.ok;
   };
   const showBlockForm = () => {
@@ -4468,34 +4503,38 @@ function openModal(id, preferredTab) {
       const runningLock = isRunningHere
         ? { disabled: true, title: "Agent is running — cancel the run first to change status" }
         : {};
-      if (it.status !== "done" && !isRunningHere) {
-        const startLabel = stoppedStageLabel ? `Resume from ${stoppedStageLabel}` : "Run Ticket";
-        addAction(startLabel, "btn-approve", async () => {
-          showModalErr("");
-          const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/start`, {
-            method: "POST", headers: apiHeaders(), body: JSON.stringify({}),
+      if (it.status === "archived") {
+        addAction("Restore to Backlog", "btn-approve", () => setStatus("todo", "To Do"), runningLock);
+      } else {
+        if (it.status !== "done" && !isRunningHere) {
+          const startLabel = stoppedStageLabel ? `Resume from ${stoppedStageLabel}` : "Run Ticket";
+          addAction(startLabel, "btn-approve", async () => {
+            showModalErr("");
+            const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/start`, {
+              method: "POST", headers: apiHeaders(), body: JSON.stringify({}),
+            });
+            const d = await res.json().catch(() => ({}));
+            const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
+            const okMsg = d.started
+              ? (d.resumed_from ? `Resumed ${it.id} from ${d.resumed_from} (${d.agent})` : `Started ${it.id} (${d.stage}: ${d.agent})`)
+              : `Marked ${it.id} In Progress`;
+            showToast(res.ok ? okMsg : errMsg);
+            if (!res.ok) showModalErr(errMsg);
+            if (res.ok) { await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined); }
           });
-          const d = await res.json().catch(() => ({}));
-          const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
-          const okMsg = d.started
-            ? (d.resumed_from ? `Resumed ${it.id} from ${d.resumed_from} (${d.agent})` : `Started ${it.id} (${d.stage}: ${d.agent})`)
-            : `Marked ${it.id} In Progress`;
-          showToast(res.ok ? okMsg : errMsg);
-          if (!res.ok) showModalErr(errMsg);
-          if (res.ok) { await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined); }
-        });
+        }
+        if (it.status !== "done" && !isRunningHere) {
+          addAction("✦ Enrich", "btn-enrich", async () => {
+            closeModal();
+            await runEnrichDraft([it.id]);
+          });
+        }
+        if (it.status === "parked") addAction("Unpark", "", () => setStatus("todo", "To Do"), runningLock);
+        else if (it.status !== "done") addAction("Park", "", () => setStatus("parked", "Parked"), runningLock);
+        if (it.status !== "blocked" && it.status !== "done") addAction("Block", "btn-block", showBlockForm, runningLock);
+        if (it.status !== "done") addAction("Mark Done", "btn-done", () => setStatus("done", "Done"), runningLock);
+        addAction("Archive", "", () => setStatus("archived", "Archived"), runningLock);
       }
-      if (it.status === "blocked") addAction("In Progress", "", () => setStatus("in_progress", "In Progress"), runningLock);
-      if (it.status !== "done" && !isRunningHere) {
-        addAction("✦ Enrich", "btn-enrich", async () => {
-          closeModal();
-          await runEnrichDraft([it.id]);
-        });
-      }
-      if (it.status === "parked") addAction("Unpark", "", () => setStatus("todo", "To Do"), runningLock);
-      else if (it.status !== "done") addAction("Park", "", () => setStatus("parked", "Parked"), runningLock);
-      if (it.status !== "blocked" && it.status !== "done") addAction("Block", "btn-block", showBlockForm, runningLock);
-      if (it.status !== "done") addAction("Mark Done", "btn-done", () => setStatus("done", "Done"), runningLock);
     }
   }
   document.getElementById("m-prev").disabled = idx === 0;
@@ -5747,6 +5786,74 @@ function updateCommitsNavBadge() {
     pill.hidden = true;
   }
 }
+function renderArchivedModal() {
+  const listEl = document.getElementById("arch-list");
+  if (!listEl) return;
+  const q = ((document.getElementById("arch-search") && document.getElementById("arch-search").value) || "").trim().toLowerCase();
+  const archived = ITEMS.filter((it) => it.status === "archived" && (!q || `${it.id} ${it.title} ${it.epicLabel}`.toLowerCase().includes(q)));
+  if (!archived.length) {
+    listEl.innerHTML = `<div style="padding:18px;text-align:center;color:var(--ink-muted);font-size:12.5px;">${q ? "No archived tickets match your search." : "No archived tickets."}</div>`;
+    return;
+  }
+  const isHttp = location.protocol === "http:" || location.protocol === "https:";
+  listEl.innerHTML = archived.map((it) => `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2);">
+      <div style="min-width:0;flex:1;cursor:pointer;" data-arch-open="${esc(it.id)}">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="ticket-id">${esc(it.id)}</span>
+          <span style="font-weight:600;font-size:13px;color:var(--ink);">${formatInline(it.display_title || it.title)}</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--ink-muted);margin-top:3px;">${esc(it.epicLabel)}</div>
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0;">
+        <button type="button" class="btn" data-arch-open="${esc(it.id)}" style="padding:4px 9px;font-size:11.5px;">View</button>
+        ${isHttp ? `<button type="button" class="btn" data-arch-restore="${esc(it.id)}" style="padding:4px 9px;font-size:11.5px;">Restore</button>` : ""}
+      </div>
+    </div>
+  `).join("");
+  listEl.querySelectorAll("[data-arch-open]").forEach((el) => {
+    el.onclick = () => {
+      document.getElementById("archived-backdrop").classList.remove("open");
+      openModal(el.dataset.archOpen);
+    };
+  });
+  listEl.querySelectorAll("[data-arch-restore]").forEach((btn) => {
+    btn.onclick = async () => {
+      const id = btn.dataset.archRestore;
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/ticket/${encodeURIComponent(id)}/status`, {
+          method: "POST", headers: apiHeaders(), body: JSON.stringify({ status: "todo" }),
+        });
+        if (res.ok) {
+          showToast(`Restored ${id} to To Do`);
+          await pollBoardState(true);
+          renderArchivedModal();
+        } else {
+          showToast("Could not restore ticket.", "danger");
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  });
+}
+const archBtnEl = document.getElementById("archived-btn");
+if (archBtnEl) {
+  archBtnEl.onclick = () => {
+    const inp = document.getElementById("arch-search");
+    if (inp) inp.value = "";
+    renderArchivedModal();
+    document.getElementById("archived-backdrop").classList.add("open");
+  };
+}
+const archCloseEl = document.getElementById("arch-close");
+if (archCloseEl) archCloseEl.onclick = () => document.getElementById("archived-backdrop").classList.remove("open");
+const archBackdropEl = document.getElementById("archived-backdrop");
+if (archBackdropEl) archBackdropEl.onclick = (e) => { if (e.target.id === "archived-backdrop") archBackdropEl.classList.remove("open"); };
+const archSearchEl = document.getElementById("arch-search");
+if (archSearchEl) archSearchEl.oninput = renderArchivedModal;
+
 updateCommitsNavBadge();
 setInterval(() => pollBoardState(false), 3000);
 </script>

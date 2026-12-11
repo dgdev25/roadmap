@@ -598,7 +598,7 @@ def _apply_dependency_edges(
             du = dep_raw.strip().upper()
             if tu == du or tu not in by_id or du not in by_id:
                 continue
-            if by_id[tu].status == "done":
+            if by_id[tu].status in ("done", "archived"):
                 continue
             if du in deps_map[tu]:
                 continue
@@ -631,7 +631,7 @@ def _apply_dependency_edges(
 def resequence_backlog_dependencies(roadmap_path: Path) -> dict:
     """Deterministically wire safe [depends: ...] edges across open tickets sharing files or modules."""
     items = parse_roadmap(roadmap_path)
-    open_items = [it for it in items if it.status != "done"]
+    open_items = [it for it in items if it.status not in ("done", "archived")]
     if len(open_items) < 2:
         return {
             "ok": True,
@@ -723,7 +723,7 @@ def resequence_backlog_llm(roadmap_path: Path) -> dict:
         return base
 
     items = parse_roadmap(roadmap_path)
-    open_items = [it for it in items if it.status != "done"]
+    open_items = [it for it in items if it.status not in ("done", "archived")]
     if len(open_items) < 2:
         return base
 
@@ -919,7 +919,7 @@ def check_stale_tickets(roadmap_path: Path) -> dict:
     resolved_rm = roadmap_path.resolve()
     repo_root = resolved_rm.parent
     items = parse_roadmap(resolved_rm)
-    open_items = [it for it in items if it.status != "done"]
+    open_items = [it for it in items if it.status not in ("done", "archived")]
     checked_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     if not open_items:
@@ -1060,6 +1060,30 @@ def check_stale_tickets(roadmap_path: Path) -> dict:
                     "path": fp,
                 })
 
+        # 4. Historical match against previously archived or completed tickets in ROADMAP.md
+        def _title_tokens(txt: str) -> set[str]:
+            clean, _ = _clean_display_title(txt or "")
+            return {w for w in re.findall(r"[a-z0-9]{3,}", clean.lower()) if w not in ("the", "and", "for", "with", "from", "that", "this", "into")}
+
+        my_toks = _title_tokens(it.title)
+        if len(my_toks) >= 3:
+            for prev in items:
+                if prev.id.upper() == uid or prev.status not in ("archived", "done"):
+                    continue
+                prev_toks = _title_tokens(prev.title)
+                if not prev_toks:
+                    continue
+                overlap = len(my_toks & prev_toks) / max(len(my_toks), len(prev_toks))
+                if overlap >= 0.75:
+                    prev_lbl = "archived" if prev.status == "archived" else "completed"
+                    signals.append({
+                        "kind": "history_match",
+                        "summary": f"Matches previously {prev_lbl} ticket {prev.id}: {prev.title}",
+                        "sha": None,
+                        "path": None,
+                    })
+                    break
+
         if signals:
             high_kinds = {"merged_branch", "commit_ref", "deleted_file"}
             confidence = "high" if any(s["kind"] in high_kinds for s in signals) else "medium"
@@ -1097,7 +1121,7 @@ def check_stale_tickets_llm(roadmap_path: Path) -> dict:
     resolved_rm = roadmap_path.resolve()
     repo_root = resolved_rm.parent
     items = parse_roadmap(resolved_rm)
-    open_items = [it for it in items if it.status != "done"]
+    open_items = [it for it in items if it.status not in ("done", "archived")]
     if not open_items:
         return base
 
@@ -1265,7 +1289,7 @@ def find_thin_tickets(roadmap_path: Path) -> dict:
     """Deterministically detect open tickets that lack User Story, Technical Context, Files, or Verify."""
     resolved_rm = roadmap_path.resolve()
     items = parse_roadmap(resolved_rm)
-    open_items = [it for it in items if it.status != "done"]
+    open_items = [it for it in items if it.status not in ("done", "archived")]
     thin: list[dict] = []
     for it in open_items:
         _, _, overview = _extract_completed_block(it.details)
@@ -1337,7 +1361,7 @@ def draft_ticket_enrichments(roadmap_path: Path, item_ids: list[str] | None = No
     resolved_rm = roadmap_path.resolve()
     repo_root = resolved_rm.parent
     items = parse_roadmap(resolved_rm)
-    open_by_id = {it.id.upper(): it for it in items if it.status != "done"}
+    open_by_id = {it.id.upper(): it for it in items if it.status not in ("done", "archived")}
     if item_ids:
         wanted = [open_by_id[i.strip().upper()] for i in item_ids if i.strip().upper() in open_by_id]
     else:
@@ -1524,7 +1548,7 @@ def apply_ticket_enrichments(roadmap_path: Path, drafts: list[dict]) -> dict:
             if not match:
                 errors.append({"id": tid or "?", "error": "Ticket not found"})
                 continue
-            if match.status == "done":
+            if match.status in ("done", "archived"):
                 continue
             ordered_drafts.append((match.line - 1, match, d))
 

@@ -132,7 +132,7 @@ class BehaviouralPromiseTests(unittest.TestCase):
         parser = roadmap.build_parser()
         set_parser = parser._subparsers._group_actions[0].choices["set"]  # noqa: SLF001
         status_action = next(a for a in set_parser._actions if a.dest == "status")  # noqa: SLF001
-        self.assertEqual(set(status_action.choices), {"todo", "in_progress", "blocked", "parked", "done"})
+        self.assertEqual(set(status_action.choices), {"todo", "in_progress", "blocked", "parked", "done", "archived"})
         docs = self.skill + self.workflow
         for status in ("in_progress", "blocked", "parked", "done"):  # `todo` is the implicit starting state
             self.assertTrue(f"set <ID> {status}" in docs or f"`{status}`" in docs,
