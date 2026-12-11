@@ -4561,7 +4561,7 @@ function openModal(id, preferredTab) {
             if (activeRunFor(nextReadyDep.id)) {
               addAction(`View ${nextReadyDep.id} (Running) →`, "btn-approve", () => openModal(nextReadyDep.id, "agent"));
             } else {
-              addAction(`Run Next: ${nextReadyDep.id} →`, "btn-approve", () => startTicketById(nextReadyDep), {
+              addAction(`Run ${nextReadyDep.id} Next →`, "btn-approve", () => startTicketById(nextReadyDep), {
                 title: `Start the next ticket in this dependency chain (${nextReadyDep.id})`,
               });
             }
