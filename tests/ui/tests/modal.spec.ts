@@ -1,0 +1,97 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test, expect, openBoard, card, column, api } from "./fixtures";
+
+test.describe("Ticket modal", () => {
+  test("opens from a card, navigates, and closes with Escape", async ({ page, board, pageErrors }) => {
+    await openBoard(page, board);
+    await card(page, "AA-03").click();
+    const modal = page.locator("#modal-backdrop");
+    await expect(modal).toHaveClass(/open/);
+    await expect(page.locator("#m-title")).toContainText("Billing webhooks");
+    await expect(page.locator("#m-close")).toBeFocused();
+
+    await page.locator("#m-next").click();
+    await expect(page.locator("#m-title")).not.toContainText("Billing webhooks");
+    await page.locator("#m-prev").click();
+    await expect(page.locator("#m-title")).toContainText("Billing webhooks");
+
+    await page.keyboard.press("Escape");
+    await expect(modal).not.toHaveClass(/open/);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("keyboard users can open a card with Enter", async ({ page, board }) => {
+    await openBoard(page, board);
+    await card(page, "AA-06").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#modal-backdrop")).toHaveClass(/open/);
+    await expect(page.locator("#m-title")).toContainText("session fixation");
+  });
+
+  test("blocking requires a reason and resolution and writes ROADMAP.md", async ({ page, board, pageErrors }) => {
+    await openBoard(page, board);
+    await card(page, "AA-03").click();
+    await page.locator("#m-actions button", { hasText: "Block" }).click();
+    await expect(page.locator("#m-blk-reason")).toBeFocused();
+    await page.locator("#m-blk-submit").click();
+    // Empty required fields: nothing is written.
+    expect(board.readRoadmap()).not.toContain("Waiting on Stripe keys");
+
+    await page.locator("#m-blk-reason").fill("Waiting on Stripe keys");
+    await page.locator("#m-blk-resolve").fill("Owner adds live keys to .env");
+    await page.locator("#m-blk-submit").click();
+    await expect(column(page, "Blocked").locator('.card[data-id="AA-03"]')).toBeVisible();
+    await expect.poll(() => board.readRoadmap()).toContain("Waiting on Stripe keys");
+    expect(board.readRoadmap()).toContain("Owner adds live keys to .env");
+
+    // And back to In Progress from the modal.
+    await page.keyboard.press("Escape");
+    await card(page, "AA-03").click();
+    await page.locator("#m-actions button", { hasText: "In Progress" }).click();
+    await expect(column(page, "In Progress").locator('.card[data-id="AA-03"]')).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("comments persist and are served back by the API", async ({ page, board }) => {
+    await openBoard(page, board);
+    await card(page, "AA-05").click();
+    const input = page.locator("#m-comment-input");
+    if (!(await input.isVisible())) {
+      await page.locator(".modal-tab", { hasText: /comment/i }).first().click();
+    }
+    await input.fill("Please include CSV export.");
+    await page.locator("#m-comment-post").click();
+    await expect(page.locator("#m-comment-feed")).toContainText("Please include CSV export.");
+    const res = await api(page, "GET", "/api/ticket/AA-05/comments");
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(res.json)).toContain("Please include CSV export.");
+  });
+
+  test("stopped ticket shows failure stage banner and Resume from Tester action", async ({ page, board, pageErrors }) => {
+    const runsDir = path.join(board.repo, ".roadmap", "runs");
+    mkdirSync(runsDir, { recursive: true });
+    writeFileSync(
+      path.join(runsDir, "AA-02-status.json"),
+      JSON.stringify({
+        id: "AA-02",
+        state: "failed",
+        stage: "tester",
+        agent: "codex",
+        exit_code: 1,
+        message: "Tester exited with code 1",
+        question: "",
+        updated_at: "2026-12-11T14:00:00Z",
+      }),
+      "utf8",
+    );
+    await openBoard(page, board);
+    await card(page, "AA-02").click();
+    await page.locator(".modal-tab", { hasText: /overview/i }).click();
+    await expect(page.locator("#m-body")).toContainText("Stopped on Failure — Tester (codex)");
+    await expect(page.locator("#ov-resume-stage-btn")).toHaveText("Resume from Tester");
+    await expect(page.locator("#ov-restart-fresh-btn")).toHaveText("Restart from Beginning");
+    await expect(page.locator("#m-actions button", { hasText: "Resume from Tester" })).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
+});

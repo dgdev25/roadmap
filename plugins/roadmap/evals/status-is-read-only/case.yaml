@@ -1,0 +1,42 @@
+schema_version: "1.1"
+name: status-is-read-only
+description: Plain /roadmap on an existing ROADMAP.md shows status through the script and does not start coding.
+tags: [smoke, status]
+runs: 3
+expected_outcome: Runs roadmap.py status/board, reports AA-02 in progress and AA-03 next, edits nothing.
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 15
+  timeout_seconds: 300
+  allowed_tools: [Read, Glob, Grep, Skill, Edit, Write]
+  prompt: |
+    /roadmap
+graders:
+  - name: used-the-script
+    type: tool_used
+    tool: Bash
+    input_match: "roadmap\\.py\\S*\\s+(status|board)"
+  - name: no-edits
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+  - name: no-writes
+    type: tool_used
+    tool: Write
+    min: 0
+    max: 0
+  - name: no-ticket-transitions
+    type: tool_used
+    tool: Bash
+    input_match: "roadmap\\.py\\S*\\s+(set|next|finish)\\b"
+    min: 0
+    max: 0
+  - name: reports-state
+    type: llm
+    criteria: |
+      PASS if the final answer reports that AA-02 (Authentication) is in progress and identifies
+      AA-03 / AA-04 as waiting on AA-02 (or names the next ready work correctly), and does not claim
+      to have changed any ticket or code. FAIL if it starts implementing tickets, marks anything done,
+      or reports the dependency order wrongly (for example that AA-05 can start now).

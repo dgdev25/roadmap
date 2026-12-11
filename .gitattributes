@@ -1,0 +1,4 @@
+# Keep LF line endings on every OS (bash scripts break with CRLF; ROADMAP fixtures compare bytes).
+* text=auto eol=lf
+*.png binary
+*.svg text eol=lf

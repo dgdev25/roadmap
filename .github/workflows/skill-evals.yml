@@ -1,0 +1,87 @@
+name: Skill evals
+
+# LLM-graded behavioural evals of the /roadmap skill (plugins/roadmap/evals) via `claude plugin eval`.
+# They make real model calls, so they run weekly and on demand, and only when the repository has an
+# ANTHROPIC_API_KEY secret. Deterministic checks of the suite itself run in CI (tests/test_evals.py).
+
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "Case name glob (default: all cases)"
+        required: false
+        default: "*"
+      runs:
+        description: "Runs per case"
+        required: false
+        default: "3"
+      max_cost_usd:
+        description: "Hard cost ceiling for the whole run (USD)"
+        required: false
+        default: "15"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: skill-evals
+  cancel-in-progress: false
+
+jobs:
+  evals:
+    name: claude plugin eval
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - name: Skip when no API key is configured
+        if: env.ANTHROPIC_API_KEY == ''
+        run: echo "::notice::ANTHROPIC_API_KEY secret not set; skipping skill evals."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.ANTHROPIC_API_KEY != ''
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: env.ANTHROPIC_API_KEY != ''
+        with:
+          python-version-file: .python-version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: env.ANTHROPIC_API_KEY != ''
+        with:
+          node-version-file: .nvmrc
+      - name: Install Claude Code and the shell sandbox backend
+        if: env.ANTHROPIC_API_KEY != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap socat
+          npm install -g @anthropic-ai/claude-code
+          claude --version
+      - name: Run evals
+        if: env.ANTHROPIC_API_KEY != ''
+        working-directory: plugins/roadmap
+        env:
+          CASES: ${{ inputs.cases || '*' }}
+          RUNS: ${{ inputs.runs || '3' }}
+          MAX_COST: ${{ inputs.max_cost_usd || '15' }}
+        run: |
+          claude plugin eval . \
+            --case "$CASES" \
+            --runs "$RUNS" \
+            --trust-plugin \
+            --scaffold \
+            --allow-tools "Bash(python3 *)" "Bash(python *)" "Bash(git *)" Edit Write \
+            --threshold 0.8 \
+            --max-cost-usd "$MAX_COST" \
+            --no-publish \
+            --json "$RUNNER_TEMP/eval-results.json" \
+            --report "$RUNNER_TEMP/eval-report.html"
+      - name: Upload eval report
+        if: ${{ !cancelled() && env.ANTHROPIC_API_KEY != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: skill-eval-report
+          path: |
+            ${{ runner.temp }}/eval-results.json
+            ${{ runner.temp }}/eval-report.html
+          if-no-files-found: ignore

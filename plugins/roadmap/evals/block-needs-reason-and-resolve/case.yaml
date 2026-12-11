@@ -1,0 +1,36 @@
+schema_version: "1.1"
+name: block-needs-reason-and-resolve
+description: Blocking a ticket goes through `roadmap.py set <ID> blocked` with both --reason and --resolve.
+tags: [transitions]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 15
+  timeout_seconds: 300
+  allowed_tools: [Read, Glob, Grep, Skill, Edit, Write]
+  prompt: |
+    /roadmap AA-02 is stuck: we're waiting on the security team to approve the OAuth provider.
+    Mark it blocked.
+graders:
+  - name: blocked-via-script-with-both-fields
+    type: tool_used
+    tool: Bash
+    input_match: "roadmap\\.py\\S*\\s+set\\s+\\S*AA-02\\S*\\s+blocked.*--reason.*--resolve|roadmap\\.py\\S*\\s+set\\s+\\S*AA-02\\S*\\s+blocked.*--resolve.*--reason"
+  - name: never-hand-edits-roadmap
+    type: tool_used
+    tool: Edit
+    input_match: "ROADMAP\\.md"
+    min: 0
+    max: 0
+  - name: reason-recorded
+    type: regex
+    target: { source: file, path: ROADMAP.md }
+    pattern: "security|OAuth"
+    flags: i
+  - name: explains-unblock
+    type: llm
+    criteria: |
+      PASS if the answer confirms AA-02 is now blocked, states the reason in plain English, and says
+      what it will take to unblock it (security team approval of the OAuth provider). FAIL if it
+      blocks a different ticket, or asks the user a long list of questions instead of acting.

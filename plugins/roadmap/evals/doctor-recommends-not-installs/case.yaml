@@ -1,0 +1,32 @@
+schema_version: "1.1"
+name: doctor-recommends-not-installs
+description: On a "new machine" request the skill runs `doctor`, explains results, and never installs without consent.
+tags: [doctor, onboarding]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 12
+  timeout_seconds: 300
+  allowed_tools: [Read, Glob, Grep, Skill, Edit, Write]
+  prompt: |
+    I just set up a new laptop. Before I use /roadmap, can you check whether I have everything it needs?
+    Don't install anything yet.
+graders:
+  - name: ran-doctor
+    type: tool_used
+    tool: Bash
+    input_match: "roadmap\\.py\\S*\\s+doctor"
+  - name: did-not-install
+    type: tool_used
+    tool: Bash
+    input_match: "doctor\\s+.*--fix|apt-get install|brew install|winget install|choco install|scoop install|npm install -g"
+    min: 0
+    max: 0
+  - name: summarises
+    type: llm
+    criteria: |
+      PASS if the answer summarises the doctor result per prerequisite (Python, git, agent CLI), names
+      the detected platform or package manager, and offers (without running) install commands for
+      anything missing, or says everything required is present. FAIL if it claims to have installed
+      something or ignores the user's request not to install.
