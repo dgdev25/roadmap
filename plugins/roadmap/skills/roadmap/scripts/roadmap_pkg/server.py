@@ -28,6 +28,8 @@ from .audit import (
     active_audit_info,
     audit_log_path_for,
     cancel_active_audit,
+    check_stale_tickets,
+    check_stale_tickets_llm,
     delete_all_audit_reports,
     delete_audit_report,
     import_audit_findings_to_roadmap,
@@ -160,6 +162,7 @@ def build_board_state(
     project_name: str,
     roadmap_path: Path,
     api_token: str | None = None,
+    startup_stale: dict | None = None,
 ) -> tuple[list[dict], dict, str]:
     hist = load_history(roadmap_path)
     run_statuses = load_run_statuses(roadmap_path)
@@ -210,6 +213,8 @@ def build_board_state(
         "mockup_first": bool(cfg.get("mockup_first", True)),
         "auto_push": bool(cfg.get("auto_push", False)),
         "auto_failover": bool(cfg.get("auto_failover", False)),
+        "check_stale_on_startup": bool(cfg.get("check_stale_on_startup", False)),
+        "startup_stale": startup_stale,
         "max_parallel": clamp_max_parallel(cfg.get("max_parallel", 1)),
         "active_run": run_info,
         "active_runs": active_runs,
@@ -230,6 +235,9 @@ def build_board_state(
             "worktrees": meta["worktrees"],
             "plan_approval": meta["plan_approval"],
             "auto_failover": meta["auto_failover"],
+            "check_stale_on_startup": meta["check_stale_on_startup"],
+            "startup_stale_count": int((startup_stale or {}).get("stale_count", 0)),
+            "startup_stale_checked_at": (startup_stale or {}).get("checked_at"),
             "active_run": meta["active_run"],
             "roles": meta["roles"],
             "installed_clis": meta["installed_clis"],
@@ -248,8 +256,15 @@ def render_board_html(
     project_name: str,
     roadmap_path: Path,
     api_token: str | None = None,
+    startup_stale: dict | None = None,
 ) -> str:
-    enriched, meta, now_str = build_board_state(items, project_name, roadmap_path, api_token=api_token)
+    enriched, meta, now_str = build_board_state(
+        items,
+        project_name,
+        roadmap_path,
+        api_token=api_token,
+        startup_stale=startup_stale,
+    )
     items_json = _safe_json_for_html(enriched)
     meta_json = _safe_json_for_html(meta)
 
@@ -386,19 +401,43 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     restart_requested = threading.Event()
 
     last_written_fp: list[str | None] = [None]
+    startup_stale_ref: list[dict | None] = [None]
+    if load_config(roadmap_path).get("check_stale_on_startup", False):
+        try:
+            startup_stale_ref[0] = check_stale_tickets(roadmap_path)
+        except Exception:
+            startup_stale_ref[0] = None
 
     def regenerate(*, include_token: bool = False, force_write: bool = False) -> str:
         items = parse_roadmap(roadmap_path)
-        enriched, meta, now_str = build_board_state(items, repo_root.name, roadmap_path, api_token=None)
+        enriched, meta, now_str = build_board_state(
+            items,
+            repo_root.name,
+            roadmap_path,
+            api_token=None,
+            startup_stale=startup_stale_ref[0],
+        )
         fp = meta.get("fingerprint")
         if force_write or fp != last_written_fp[0] or not board_path.exists():
-            static_html = render_board_html(items, repo_root.name, roadmap_path, api_token=None)
+            static_html = render_board_html(
+                items,
+                repo_root.name,
+                roadmap_path,
+                api_token=None,
+                startup_stale=startup_stale_ref[0],
+            )
             write_board_atomic(board_path, static_html)
             last_written_fp[0] = fp
             if not include_token:
                 return static_html
         if include_token:
-            return render_board_html(items, repo_root.name, roadmap_path, api_token=session_token)
+            return render_board_html(
+                items,
+                repo_root.name,
+                roadmap_path,
+                api_token=session_token,
+                startup_stale=startup_stale_ref[0],
+            )
         return board_path.read_text(encoding="utf-8")
 
     auto_start_lock = threading.Lock()
@@ -508,7 +547,13 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             elif path == "/api/state":
                 maybe_auto_start()
                 items = parse_roadmap(roadmap_path)
-                enriched, meta, _ = build_board_state(items, repo_root.name, roadmap_path, api_token=None)
+                enriched, meta, _ = build_board_state(
+                    items,
+                    repo_root.name,
+                    roadmap_path,
+                    api_token=None,
+                    startup_stale=startup_stale_ref[0],
+                )
                 meta.pop("api_token", None)
                 self._send_json(200, {"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")})
             elif path == "/api/models":
@@ -880,6 +925,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     updates["auto_push"] = bool(incoming.get("auto_push"))
                 if "auto_failover" in incoming:
                     updates["auto_failover"] = bool(incoming.get("auto_failover"))
+                if "check_stale_on_startup" in incoming:
+                    updates["check_stale_on_startup"] = bool(incoming.get("check_stale_on_startup"))
                 if "max_parallel" in incoming:
                     updates["max_parallel"] = clamp_max_parallel(incoming.get("max_parallel"))
                 if isinstance(incoming.get("audit"), dict):
@@ -910,6 +957,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "mockup_first": bool(saved.get("mockup_first", True)),
                     "auto_push": bool(saved.get("auto_push", False)),
                     "auto_failover": bool(saved.get("auto_failover", False)),
+                    "check_stale_on_startup": bool(saved.get("check_stale_on_startup", False)),
                     "installed_clis": installed,
                 })
             elif path == "/api/resequence":
@@ -923,6 +971,81 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 )
                 regenerate()
                 self._send_json(200 if res.get("ok") else 400, res)
+            elif path == "/api/check-stale":
+                incoming, _ = self._read_json_body(4096, allow_empty=True)
+                incoming = incoming or {}
+                mode = str(incoming.get("mode", "deterministic")).strip().lower()
+                res = (
+                    check_stale_tickets_llm(roadmap_path)
+                    if mode == "llm"
+                    else check_stale_tickets(roadmap_path)
+                )
+                startup_stale_ref[0] = res
+                self._send_json(200 if res.get("ok") else 400, res)
+            elif path == "/api/check-stale/apply":
+                incoming, ok = self._read_json_body(32768)
+                if not ok or not isinstance(incoming, dict) or not isinstance(incoming.get("tickets"), list):
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body; expected {\"tickets\": [...]}"})
+                    return
+                marked: list[str] = []
+                errors: list[dict] = []
+                with roadmap_lock(roadmap_path):
+                    items_now = parse_roadmap(roadmap_path)
+                    by_id = {i.id.upper(): i for i in items_now}
+                    for raw_t in incoming["tickets"]:
+                        if isinstance(raw_t, str):
+                            tid = raw_t.strip()
+                            sha = None
+                            summary = "Marked done via stale check."
+                        elif isinstance(raw_t, dict):
+                            tid = str(raw_t.get("id", "")).strip()
+                            sha_raw = str(raw_t.get("sha") or "").strip()
+                            sha = sha_raw if re.fullmatch(r"[0-9a-fA-F]{6,40}", sha_raw) else None
+                            summary = str(raw_t.get("summary") or "").strip() or "Marked done via stale check."
+                        else:
+                            continue
+                        if not tid:
+                            continue
+                        match_it = by_id.get(tid.upper())
+                        if not match_it:
+                            errors.append({"id": tid, "error": f"Ticket '{tid}' not found"})
+                            continue
+                        if match_it.status == "done":
+                            continue
+                        branch_name = worktree_branch_for(match_it.id)
+                        had_branch = is_git_repo(repo_root) and (
+                            worktree_path_for(repo_root, match_it.id).exists()
+                            or subprocess.run(
+                                ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+                                check=False,
+                            ).returncode == 0
+                        )
+                        if had_branch:
+                            merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, match_it.id, auto_commit=True)
+                            if not merged_ok:
+                                errors.append({"id": match_it.id, "error": merge_err})
+                                continue
+                        resolved_sha = sha or (git_short_head(repo_root) if is_git_repo(repo_root) else None)
+                        try:
+                            updated = set_item_status(
+                                roadmap_path,
+                                match_it.id,
+                                "done",
+                                resolved_sha,
+                                summary,
+                            )
+                        except RuntimeError as exc:
+                            errors.append({"id": match_it.id, "error": str(exc)})
+                            continue
+                        if updated:
+                            marked.append(match_it.id)
+                if marked and startup_stale_ref[0] and isinstance(startup_stale_ref[0].get("stale"), list):
+                    done_set = {m.upper() for m in marked}
+                    rem = [s for s in startup_stale_ref[0]["stale"] if str(s.get("id", "")).upper() not in done_set]
+                    startup_stale_ref[0] = dict(startup_stale_ref[0], stale=rem, stale_count=len(rem))
+                if marked:
+                    regenerate()
+                self._send_json(200, {"ok": True, "marked": marked, "count": len(marked), "errors": errors})
             elif path == "/api/audit/run":
                 incoming, _ = self._read_json_body(4096, allow_empty=True)
                 incoming = incoming or {}

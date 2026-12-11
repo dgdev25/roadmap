@@ -93,7 +93,7 @@ class DocumentedCommandsParseTests(unittest.TestCase):
     def test_cli_help_lists_every_documented_subcommand(self) -> None:
         help_text = self.parser.format_help()
         for sub in ("status", "board", "set", "next", "finish", "auto-start", "agents", "serve",
-                    "cancel", "stop-server", "prune-worktrees", "resequence"):
+                    "cancel", "stop-server", "prune-worktrees", "resequence", "check-stale"):
             self.assertIn(sub, help_text)
 
 

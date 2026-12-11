@@ -19,6 +19,8 @@ import time
 import unittest
 from pathlib import Path
 
+from _support import commit_all, init_git_repo
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL_DIR = REPO_ROOT / "plugins" / "roadmap" / "skills" / "roadmap"
 SCRIPT_PATH = SKILL_DIR / "scripts" / "roadmap.py"
@@ -1337,6 +1339,200 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(len(res_llm["drift_notes"]), 1)
         by_id_llm = {it.id: it for it in roadmap.parse_roadmap(rm)}
         self.assertIn("DM-04", by_id_llm["DM-05"].depends_on)
+
+    def test_check_stale_deterministic_and_llm(self) -> None:
+        repo = self.root / "stale_repo"
+        repo.mkdir()
+        init_git_repo(repo)
+        (repo / "src" / "app").mkdir(parents=True)
+        (repo / "src" / "app" / "main.py").write_text("print('ok')\n", encoding="utf-8")
+        (repo / "src" / "legacy").mkdir(parents=True)
+        (repo / "src" / "legacy" / "old.py").write_text("legacy = 1\n", encoding="utf-8")
+        commit_all(repo, "initial commit")
+
+        # 1. Create and merge ticket branch roadmap/st-01
+        subprocess.run(["git", "-C", str(repo), "checkout", "-b", "roadmap/st-01"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        (repo / "src" / "app" / "st01.py").write_text("done = True\n", encoding="utf-8")
+        commit_all(repo, "ship branch work")
+        subprocess.run(["git", "-C", str(repo), "checkout", "-"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["git", "-C", str(repo), "merge", "--no-ff", "-m", "Merge branch 'roadmap/st-01'", "roadmap/st-01"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        # 2. Commit referencing ST-02
+        (repo / "src" / "app" / "auth.py").write_text("refresh = True\n", encoding="utf-8")
+        commit_all(repo, "feat(auth): implement ST-02 token refresh")
+
+        # 3. Delete src/legacy/old.py in git history
+        (repo / "src" / "legacy" / "old.py").unlink()
+        commit_all(repo, "refactor: remove legacy old.py")
+
+        # 4. Bookkeeping chore(roadmap): commit mentioning ST-06 should NOT flag ST-06
+        rm = repo / "ROADMAP.md"
+        rm.write_text(
+            "# Stale Test Roadmap\n\n"
+            "## Now\n"
+            "- [ ] `ST-01` Branch already merged\n"
+            "- [ ] `ST-02` Token refresh feature\n"
+            "- [ ] `ST-03` Clean up legacy module (`src/legacy/old.py`)\n"
+            "- [ ] `ST-04` Fix crash in `src/ghost/missing.py:42`\n"
+            "- [ ] `ST-05` Create `src/planned/new_feature.py` for exports\n"
+            "- [ ] `ST-06` Improve logging in `src/app/main.py`\n"
+            "- [x] `ST-07` Already done item (`src/ghost/gone.py`)\n",
+            encoding="utf-8",
+        )
+        commit_all(repo, "chore(roadmap): add ST-06 to roadmap")
+
+        res = roadmap.check_stale_tickets(rm)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["mode"], "deterministic")
+        self.assertEqual(res["open_count"], 6)
+        by_id = {entry["id"]: entry for entry in res["stale"]}
+        self.assertEqual(set(by_id.keys()), {"ST-01", "ST-02", "ST-03", "ST-04"})
+
+        self.assertEqual(by_id["ST-01"]["confidence"], "high")
+        self.assertTrue(any(s["kind"] == "merged_branch" for s in by_id["ST-01"]["signals"]))
+
+        self.assertEqual(by_id["ST-02"]["confidence"], "high")
+        self.assertTrue(any(s["kind"] == "commit_ref" for s in by_id["ST-02"]["signals"]))
+        self.assertTrue(by_id["ST-02"]["suggested_sha"])
+
+        self.assertEqual(by_id["ST-03"]["confidence"], "high")
+        self.assertTrue(any(s["kind"] == "deleted_file" for s in by_id["ST-03"]["signals"]))
+
+        self.assertEqual(by_id["ST-04"]["confidence"], "medium")
+        self.assertTrue(any(s["kind"] == "missing_file" for s in by_id["ST-04"]["signals"]))
+
+        # LLM pass adds semantic finding for ST-06
+        llm_json = json.dumps({
+            "stale": [{"id": "ST-06", "confidence": "medium", "reason": "Already superseded by structured logger"}],
+        })
+
+        def fake_planner(cli: str, prompt: str, model: str | None = None):
+            return cli, [sys.executable, "-c", f"print({llm_json!r})"]
+
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_planner):
+            with mock.patch("roadmap_pkg.audit.detect_installed_clis", return_value=["claude"]):
+                res_llm = roadmap.check_stale_tickets_llm(rm)
+        self.assertTrue(res_llm["ok"])
+        self.assertEqual(res_llm["mode"], "llm")
+        by_id_llm = {entry["id"]: entry for entry in res_llm["stale"]}
+        self.assertIn("ST-06", by_id_llm)
+        self.assertTrue(any(s["kind"] == "llm_review" for s in by_id_llm["ST-06"]["signals"]))
+
+    def test_check_stale_http_endpoints_and_startup_hook(self) -> None:
+        repo = self.root / "stale_srv_repo"
+        repo.mkdir()
+        init_git_repo(repo)
+        (repo / "src").mkdir()
+        (repo / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+        commit_all(repo, "feat: implement SR-01 already")
+
+        rm = repo / "ROADMAP.md"
+        rm.write_text(
+            "# Server Stale Test\n\n"
+            "## Now\n"
+            "- [ ] `SR-01` Already committed task\n"
+            "- [ ] `SR-02` Still open task (`src/a.py`)\n",
+            encoding="utf-8",
+        )
+        roadmap.save_config(rm, {"check_stale_on_startup": True})
+
+        port = roadmap._pick_free_port()
+        srv_thread = threading.Thread(target=roadmap.serve_board, args=(rm, port, False), daemon=True)
+        srv_thread.start()
+        try:
+            deadline = time.time() + 5.0
+            while time.time() < deadline:
+                try:
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+                    conn.request("GET", "/health")
+                    if conn.getresponse().status == 200:
+                        conn.close()
+                        break
+                    conn.close()
+                except OSError:
+                    time.sleep(0.05)
+
+            # Extract session token from GET /
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/")
+            resp = conn.getresponse()
+            html_body = resp.read().decode("utf-8")
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            m_tok = re.search(r'"api_token"\s*:\s*"([^"]+)"', html_body)
+            self.assertIsNotNone(m_tok)
+            token = m_tok.group(1)
+
+            # Startup hook populated startup_stale in /api/state
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/api/state")
+            st_data = json.loads(conn.getresponse().read().decode("utf-8"))
+            conn.close()
+            self.assertTrue(st_data["meta"]["check_stale_on_startup"])
+            self.assertIsNotNone(st_data["meta"]["startup_stale"])
+            self.assertEqual(st_data["meta"]["startup_stale"]["stale_count"], 1)
+            self.assertEqual(st_data["meta"]["startup_stale"]["stale"][0]["id"], "SR-01")
+
+            headers = {
+                "Content-Type": "application/json",
+                "Origin": f"http://127.0.0.1:{port}",
+                "Sec-Fetch-Site": "same-origin",
+                "X-Roadmap-Token": token,
+            }
+
+            # Toggle check_stale_on_startup off via /api/agents
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("POST", "/api/agents", body=json.dumps({"check_stale_on_startup": False}), headers=headers)
+            ag_resp = json.loads(conn.getresponse().read().decode("utf-8"))
+            conn.close()
+            self.assertFalse(ag_resp["check_stale_on_startup"])
+
+            # POST /api/check-stale
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("POST", "/api/check-stale", body=json.dumps({"mode": "deterministic"}), headers=headers)
+            chk_resp = json.loads(conn.getresponse().read().decode("utf-8"))
+            conn.close()
+            self.assertTrue(chk_resp["ok"])
+            self.assertEqual(chk_resp["stale_count"], 1)
+
+            # POST /api/check-stale/apply marks SR-01 done
+            entry = chk_resp["stale"][0]
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request(
+                "POST",
+                "/api/check-stale/apply",
+                body=json.dumps({"tickets": [{"id": entry["id"], "sha": entry["suggested_sha"], "summary": entry["suggested_summary"]}]}),
+                headers=headers,
+            )
+            app_resp = json.loads(conn.getresponse().read().decode("utf-8"))
+            conn.close()
+            self.assertTrue(app_resp["ok"])
+            self.assertEqual(app_resp["marked"], ["SR-01"])
+            self.assertEqual(app_resp["errors"], [])
+
+            # Verify ROADMAP.md updated and startup_stale cleared
+            items_after = {it.id: it for it in roadmap.parse_roadmap(rm)}
+            self.assertEqual(items_after["SR-01"].status, "done")
+            self.assertEqual(items_after["SR-02"].status, "todo")
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/api/state")
+            st_after = json.loads(conn.getresponse().read().decode("utf-8"))
+            conn.close()
+            self.assertEqual(st_after["meta"]["startup_stale"]["stale_count"], 0)
+        finally:
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+                conn.request("POST", "/api/shutdown", body="{}", headers={
+                    "Content-Type": "application/json",
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "Sec-Fetch-Site": "same-origin",
+                    "X-Roadmap-Token": locals().get("token", ""),
+                })
+                conn.getresponse().read()
+                conn.close()
+            except Exception:
+                pass
+            srv_thread.join(timeout=3)
 
     def test_ticket_category_pill_colors(self) -> None:
         tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")

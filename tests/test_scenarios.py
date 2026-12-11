@@ -227,6 +227,24 @@ class CliJourneyTests(unittest.TestCase):
         order = order_of(c.run("status", "ROADMAP.md", check=True).stdout)
         self.assertLess(order.index("AA-01"), order.index("AA-05"))
 
+    def test_check_stale_cli_and_startup_setting(self) -> None:
+        c = self.cli
+        c.write(GREENFIELD)
+        (c.repo / "shipped.txt").write_text("ok\n", encoding="utf-8")
+        git(c.repo, "add", "shipped.txt")
+        git(c.repo, "commit", "-m", "feat: finish AA-01 setup")
+
+        res = c.run("check-stale", "--json", "ROADMAP.md", check=True)
+        report = json.loads(res.stdout)
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["stale_count"], 1)
+        self.assertEqual(report["stale"][0]["id"], "AA-01")
+
+        ag = c.run("agents", "--check-stale-on-startup", "on", "ROADMAP.md", check=True)
+        self.assertIn("check_stale_on_startup=on", ag.stdout)
+        ag2 = c.run("agents", "ROADMAP.md", check=True)
+        self.assertIn("check_stale_on_startup=on", ag2.stdout)
+
 
 class WindowsPortabilityTests(unittest.TestCase):
     """Windows-specific behaviour, checked on every OS."""

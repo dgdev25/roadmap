@@ -848,6 +848,25 @@
   .sev-P3 { background: var(--gray-bg); color: var(--gray); }
   .audit-stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
   @media (max-width: 720px) { .audit-stepper { grid-template-columns: 1fr 1fr; } }
+  .stale-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 12px 24px 0; padding: 9px 14px; border-radius: var(--radius); background: var(--amber-bg); border: 1px solid rgba(217, 119, 6, .34); color: var(--ink); font-size: 12.5px; }
+  .stale-banner[hidden] { display: none; }
+  .stale-banner-main { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 220px; }
+  .stale-banner-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); flex-shrink: 0; }
+  .stale-banner-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .stale-modal { width: min(760px, 95vw); max-height: 88vh; display: flex; flex-direction: column; }
+  .stale-list { display: flex; flex-direction: column; gap: 9px; }
+  .stale-card { border: 1px solid var(--ink-border); border-radius: var(--radius-sm); background: var(--surface-2, var(--surface)); padding: 11px 13px; display: flex; gap: 11px; align-items: flex-start; }
+  .stale-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .stale-card-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .stale-card-title { font-size: 13px; font-weight: 600; color: var(--ink); word-break: break-word; }
+  .stale-conf { font-family: var(--mono); font-size: 10.5px; font-weight: 700; text-transform: uppercase; padding: 1px 6px; border-radius: 999px; }
+  .stale-conf-high { background: var(--amber-bg); color: var(--amber); }
+  .stale-conf-medium { background: var(--brand-light); color: var(--brand); }
+  .stale-sigs { display: flex; flex-direction: column; gap: 4px; }
+  .stale-sig { display: flex; align-items: baseline; gap: 7px; font-size: 12px; color: var(--ink-muted); line-height: 1.45; }
+  .stale-sig-kind { font-family: var(--mono); font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--surface); border: 1px solid var(--ink-border); color: var(--ink-2, var(--ink)); white-space: nowrap; flex-shrink: 0; }
+  .stale-sig-text { word-break: break-word; }
+  .stale-dismiss-btn { font-size: 11.5px; padding: 4px 8px; flex-shrink: 0; }
 </style>
 </head>
 <body>
@@ -912,6 +931,9 @@
     <button type="button" class="btn" id="reseq-btn" title="Wire missing [depends:] edges across open tickets by shared files/modules and build phase (Shift+Click to also run Planner LLM semantic pass)">
       <span id="reseq-btn-lbl">Re-sequence</span>
     </button>
+    <button type="button" class="btn" id="stale-btn" title="Scan open tickets against git history and repo files for already-shipped or obsolete items (Shift+Click to also run Planner LLM review)">
+      <span id="stale-btn-lbl">Check Stale</span>
+    </button>
     <button type="button" class="btn btn-agents" id="agents-btn" title="Configure Planner, Builder, Tester, and Auditor settings">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/></svg>
       <span id="agents-btn-lbl">Agents</span>
@@ -929,6 +951,17 @@
   </div>
 </section>
 <div id="toast" role="status" aria-live="polite" aria-atomic="true" style="display:none;position:fixed;bottom:18px;right:18px;z-index:400;background:var(--surface);border:1px solid var(--brand);color:var(--ink);padding:10px 14px;border-radius:var(--radius);box-shadow:var(--shadow-md);font-size:12.5px;max-width:420px;"></div>
+
+<div class="stale-banner" id="stale-banner" role="status" hidden>
+  <div class="stale-banner-main">
+    <span class="stale-banner-dot" aria-hidden="true"></span>
+    <span id="stale-banner-text"></span>
+  </div>
+  <div class="stale-banner-actions">
+    <button type="button" class="btn" id="stale-banner-review" style="padding:4px 10px;font-size:12px;">Review</button>
+    <button type="button" class="btn" id="stale-banner-dismiss" style="padding:4px 9px;font-size:12px;" aria-label="Dismiss stale ticket notice">Dismiss</button>
+  </div>
+</div>
 
 <section class="kpi-strip">
   <div class="kpi">
@@ -1121,6 +1154,19 @@
               <span id="ag-auto-failover-lbl">OFF</span>
             </label>
           </div>
+          <div class="setting-row" style="margin-top:8px;">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:var(--ink);">Check Stale on Startup</div>
+              <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
+                <strong>ON:</strong> Runs a fast deterministic git &amp; file scan whenever the board server starts and shows a dismissible banner if any open tickets look stale.<br />
+                <strong>OFF:</strong> Only checks for stale tickets when you click <strong>Check Stale</strong>.
+              </div>
+            </div>
+            <label class="toggle-lbl" for="ag-check-stale-startup-btn">
+              <button type="button" role="switch" aria-checked="false" id="ag-check-stale-startup-btn" class="toggle-switch"></button>
+              <span id="ag-check-stale-startup-lbl">OFF</span>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -1164,6 +1210,30 @@
       <div style="display:flex;gap:8px;">
         <button class="btn" id="ag-cancel" type="button">Cancel</button>
         <button class="btn btn-primary" id="ag-save" type="button">Save Settings</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Stale Ticket Review Modal -->
+<div class="modal-backdrop" id="stale-backdrop" role="dialog" aria-modal="true" aria-labelledby="stale-title">
+  <div class="modal stale-modal">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title" id="stale-title">Check Stale Tickets</div>
+        <div id="stale-subtitle" style="font-size:12px;color:var(--ink-muted);margin-top:2px;">Scanning open tickets against git branches, commit history, and repo files.</div>
+      </div>
+      <button class="btn" id="stale-close" type="button">Close</button>
+    </div>
+    <div class="modal-body" id="stale-body"></div>
+    <div class="modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <button class="btn" id="stale-run-llm" type="button" title="Run a Planner LLM pass to detect semantically shipped or obsolete tickets">Run LLM Review</button>
+        <button class="btn" id="stale-select-all" type="button" hidden>Select All</button>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button class="btn" id="stale-cancel" type="button">Dismiss</button>
+        <button class="btn btn-primary" id="stale-apply" type="button" disabled>Mark Selected Done (0)</button>
       </div>
     </div>
   </div>
@@ -1482,6 +1552,308 @@ document.getElementById("live-btn").onclick = () => {
       if (lbl) lbl.textContent = "Re-sequence";
     }
   };
+})();
+let staleOpen = false;
+let staleBusy = false;
+let staleReport = (ROADMAP_META && ROADMAP_META.startup_stale && typeof ROADMAP_META.startup_stale === "object")
+  ? ROADMAP_META.startup_stale
+  : null;
+let staleSelected = new Set();
+const staleStorageKey = `roadmap_stale_dismissed:${(ROADMAP_META && ROADMAP_META.roadmap_path) || "default"}`;
+const staleBannerKey = `roadmap_stale_banner_dismissed:${(ROADMAP_META && ROADMAP_META.roadmap_path) || "default"}`;
+let staleDismissed = new Set();
+try {
+  const savedDis = JSON.parse(sessionStorage.getItem(staleStorageKey) || "[]");
+  if (Array.isArray(savedDis)) staleDismissed = new Set(savedDis.map((x) => String(x).toUpperCase()));
+} catch (_) {}
+
+function saveStaleDismissed() {
+  try {
+    sessionStorage.setItem(staleStorageKey, JSON.stringify([...staleDismissed]));
+  } catch (_) {}
+}
+
+function visibleStaleEntries(report) {
+  if (!report || !Array.isArray(report.stale)) return [];
+  const openIds = new Set(ITEMS.filter((i) => i.status !== "done").map((i) => i.id.toUpperCase()));
+  return report.stale.filter((entry) => {
+    const uid = String(entry && entry.id || "").toUpperCase();
+    return uid && openIds.has(uid) && !staleDismissed.has(uid);
+  });
+}
+
+function renderStaleBanner() {
+  const banner = document.getElementById("stale-banner");
+  const txt = document.getElementById("stale-banner-text");
+  if (!banner || !txt) return;
+  const dismissedAt = sessionStorage.getItem(staleBannerKey) || "";
+  const checkedAt = (staleReport && staleReport.checked_at) || "";
+  const entries = visibleStaleEntries(staleReport);
+  if (!entries.length || (dismissedAt && checkedAt && dismissedAt === checkedAt)) {
+    banner.hidden = true;
+    return;
+  }
+  const n = entries.length;
+  const idsPreview = entries.slice(0, 3).map((e) => e.id).join(", ") + (n > 3 ? ` +${n - 3} more` : "");
+  txt.textContent = `${n} open ${n === 1 ? "ticket looks" : "tickets look"} stale (${idsPreview}).`;
+  banner.hidden = false;
+}
+
+function staleKindLabel(kind) {
+  switch (kind) {
+    case "merged_branch": return "Merged Branch";
+    case "commit_ref": return "Commit Ref";
+    case "deleted_file": return "Deleted File";
+    case "missing_file": return "Missing File";
+    case "llm_review": return "LLM Review";
+    default: return kind || "Signal";
+  }
+}
+
+function syncStaleApplyBtn() {
+  const applyBtn = document.getElementById("stale-apply");
+  const selAllBtn = document.getElementById("stale-select-all");
+  const entries = visibleStaleEntries(staleReport);
+  const validSel = [...staleSelected].filter((id) => entries.some((e) => e.id.toUpperCase() === id));
+  staleSelected = new Set(validSel);
+  if (applyBtn) {
+    applyBtn.disabled = staleBusy || staleSelected.size === 0;
+    applyBtn.textContent = `Mark Selected Done (${staleSelected.size})`;
+  }
+  if (selAllBtn) {
+    selAllBtn.hidden = entries.length === 0;
+    selAllBtn.textContent = staleSelected.size === entries.length && entries.length > 0 ? "Select None" : "Select All";
+  }
+}
+
+function renderStaleModalBody() {
+  const body = document.getElementById("stale-body");
+  const sub = document.getElementById("stale-subtitle");
+  if (!body) return;
+  if (staleBusy) {
+    if (sub) sub.textContent = "Scanning open tickets against git branches, commit history, and repo files...";
+    body.innerHTML = `<div class="audit-empty">Scanning repository for stale tickets…</div>`;
+    syncStaleApplyBtn();
+    return;
+  }
+  const entries = visibleStaleEntries(staleReport);
+  const modeLbl = staleReport && staleReport.mode === "llm" ? "Deterministic + LLM review" : "Deterministic scan";
+  const openCount = Number((staleReport && staleReport.open_count) || ITEMS.filter((i) => i.status !== "done").length);
+  if (sub) {
+    sub.textContent = `${modeLbl} · ${entries.length} flagged out of ${openCount} open ticket${openCount === 1 ? "" : "s"}.`;
+  }
+  if (!entries.length) {
+    body.innerHTML = `<div class="audit-empty">All open tickets look current — no merged branches, commit references, or missing files detected.<br /><span style="font-size:11.5px;">Click <strong>Run LLM Review</strong> below to check for semantically shipped or obsolete tickets.</span></div>`;
+    syncStaleApplyBtn();
+    return;
+  }
+  body.innerHTML = `<div class="stale-list">${entries.map((entry) => {
+    const uid = entry.id.toUpperCase();
+    const checked = staleSelected.has(uid) ? "checked" : "";
+    const conf = entry.confidence === "high" ? "high" : "medium";
+    const sigsHtml = (entry.signals || []).map((sig) => `
+      <div class="stale-sig">
+        <span class="stale-sig-kind">${esc(staleKindLabel(sig.kind))}</span>
+        <span class="stale-sig-text">${esc(sig.summary || "")}</span>
+      </div>
+    `).join("");
+    return `
+      <div class="stale-card" data-stale-id="${esc(uid)}">
+        <input type="checkbox" class="stale-chk" data-stale-chk="${esc(uid)}" aria-label="Select ${esc(entry.id)}" ${checked} style="margin-top:3px;width:15px;height:15px;cursor:pointer;" />
+        <div class="stale-card-body">
+          <div class="stale-card-head">
+            <span class="id">${esc(entry.id)}</span>
+            <span class="badge">${esc(entry.status || "todo")}</span>
+            <span class="stale-conf stale-conf-${conf}">${conf === "high" ? "High confidence" : "Medium confidence"}</span>
+            <span class="stale-card-title">${esc(entry.title || "")}</span>
+          </div>
+          <div class="stale-sigs">${sigsHtml}</div>
+        </div>
+        <button type="button" class="btn stale-dismiss-btn" data-stale-dismiss="${esc(uid)}" title="Dismiss this ticket from stale review">Dismiss</button>
+      </div>
+    `;
+  }).join("")}</div>`;
+  body.querySelectorAll("[data-stale-chk]").forEach((chk) => {
+    chk.addEventListener("change", () => {
+      const uid = chk.dataset.staleChk;
+      if (chk.checked) staleSelected.add(uid);
+      else staleSelected.delete(uid);
+      syncStaleApplyBtn();
+    });
+  });
+  body.querySelectorAll("[data-stale-dismiss]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const uid = btn.dataset.staleDismiss;
+      staleDismissed.add(uid);
+      staleSelected.delete(uid);
+      saveStaleDismissed();
+      renderStaleModalBody();
+      renderStaleBanner();
+    });
+  });
+  syncStaleApplyBtn();
+}
+
+function seedStaleSelection(report) {
+  staleSelected = new Set();
+  for (const entry of visibleStaleEntries(report)) {
+    if (entry.confidence === "high") {
+      staleSelected.add(entry.id.toUpperCase());
+    }
+  }
+}
+
+function openStaleModal(report) {
+  if (report) {
+    staleReport = report;
+    seedStaleSelection(report);
+  }
+  staleOpen = true;
+  document.getElementById("stale-backdrop").classList.add("open");
+  renderStaleModalBody();
+  document.getElementById("stale-close").focus();
+}
+
+function closeStaleModal() {
+  staleOpen = false;
+  document.getElementById("stale-backdrop").classList.remove("open");
+}
+
+async function runStaleCheck(mode = "deterministic") {
+  if (location.protocol !== "http:" && location.protocol !== "https:") {
+    showToast("Start the local board server (roadmap.py serve) to check stale tickets.");
+    return;
+  }
+  const btn = document.getElementById("stale-btn");
+  const lbl = document.getElementById("stale-btn-lbl");
+  const llmBtn = document.getElementById("stale-run-llm");
+  staleBusy = true;
+  if (btn) btn.disabled = true;
+  if (lbl) lbl.textContent = mode === "llm" ? "Checking (LLM)..." : "Checking...";
+  if (llmBtn) llmBtn.disabled = true;
+  // Reset per-ticket dismissals when the user explicitly runs a fresh check
+  staleDismissed.clear();
+  saveStaleDismissed();
+  try {
+    sessionStorage.removeItem(staleBannerKey);
+  } catch (_) {}
+  openStaleModal(null);
+  try {
+    const res = await fetch("/api/check-stale", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({ mode }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d && d.ok) {
+      staleReport = d;
+      seedStaleSelection(d);
+      renderStaleBanner();
+    } else {
+      showToast((d && (d.error || d.message)) || "Could not run stale ticket check.", "danger");
+    }
+  } catch (_) {
+    showToast("Network error while checking stale tickets.", "danger");
+  } finally {
+    staleBusy = false;
+    if (btn) btn.disabled = false;
+    if (lbl) lbl.textContent = "Check Stale";
+    if (llmBtn) llmBtn.disabled = false;
+    renderStaleModalBody();
+  }
+}
+
+async function applySelectedStale() {
+  const entries = visibleStaleEntries(staleReport).filter((e) => staleSelected.has(e.id.toUpperCase()));
+  if (!entries.length) return;
+  const applyBtn = document.getElementById("stale-apply");
+  if (applyBtn) {
+    applyBtn.disabled = true;
+    applyBtn.textContent = "Marking Done...";
+  }
+  try {
+    const res = await fetch("/api/check-stale/apply", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({
+        tickets: entries.map((e) => ({
+          id: e.id,
+          sha: e.suggested_sha || "",
+          summary: e.suggested_summary || "Marked done via stale check.",
+        })),
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d && d.ok) {
+      const markedIds = Array.isArray(d.marked) ? d.marked : [];
+      const errList = Array.isArray(d.errors) ? d.errors : [];
+      await pollBoardState(true);
+      if (staleReport && Array.isArray(staleReport.stale)) {
+        const doneSet = new Set(markedIds.map((x) => String(x).toUpperCase()));
+        staleReport.stale = staleReport.stale.filter((e) => !doneSet.has(String(e.id || "").toUpperCase()));
+        staleReport.stale_count = staleReport.stale.length;
+      }
+      staleSelected.clear();
+      renderStaleBanner();
+      if (markedIds.length && !errList.length) {
+        closeStaleModal();
+        showToast(`Marked ${markedIds.length} stale ticket${markedIds.length === 1 ? "" : "s"} done: ${markedIds.join(", ")}.`);
+      } else if (errList.length) {
+        renderStaleModalBody();
+        showToast(`Marked ${markedIds.length} done; ${errList.length} error(s): ${errList[0].error || "failed"}`, "danger");
+      } else {
+        closeStaleModal();
+      }
+    } else {
+      showToast((d && d.error) || "Could not mark selected tickets done.", "danger");
+      syncStaleApplyBtn();
+    }
+  } catch (_) {
+    showToast("Network error while marking tickets done.", "danger");
+    syncStaleApplyBtn();
+  }
+}
+
+(function initCheckStaleUI() {
+  const btn = document.getElementById("stale-btn");
+  if (btn) {
+    btn.onclick = (e) => runStaleCheck(e.shiftKey ? "llm" : "deterministic");
+  }
+  const revBtn = document.getElementById("stale-banner-review");
+  if (revBtn) revBtn.onclick = () => openStaleModal(staleReport);
+  const disBtn = document.getElementById("stale-banner-dismiss");
+  if (disBtn) {
+    disBtn.onclick = () => {
+      try {
+        sessionStorage.setItem(staleBannerKey, (staleReport && staleReport.checked_at) || "1");
+      } catch (_) {}
+      const banner = document.getElementById("stale-banner");
+      if (banner) banner.hidden = true;
+    };
+  }
+  const closeBtn = document.getElementById("stale-close");
+  if (closeBtn) closeBtn.onclick = closeStaleModal;
+  const cancelBtn = document.getElementById("stale-cancel");
+  if (cancelBtn) cancelBtn.onclick = closeStaleModal;
+  const backdrop = document.getElementById("stale-backdrop");
+  if (backdrop) backdrop.onclick = (e) => { if (e.target.id === "stale-backdrop") closeStaleModal(); };
+  const llmBtn = document.getElementById("stale-run-llm");
+  if (llmBtn) llmBtn.onclick = () => runStaleCheck("llm");
+  const selAllBtn = document.getElementById("stale-select-all");
+  if (selAllBtn) {
+    selAllBtn.onclick = () => {
+      const entries = visibleStaleEntries(staleReport);
+      if (staleSelected.size === entries.length) {
+        staleSelected.clear();
+      } else {
+        staleSelected = new Set(entries.map((e) => e.id.toUpperCase()));
+      }
+      renderStaleModalBody();
+    };
+  }
+  const applyBtn = document.getElementById("stale-apply");
+  if (applyBtn) applyBtn.onclick = applySelectedStale;
+  renderStaleBanner();
 })();
 (function initRestartBtn() {
   const btn = document.getElementById("restart-btn");
@@ -3255,6 +3627,8 @@ let currentAutoPush = (ROADMAP_META && typeof ROADMAP_META.auto_push === "boolea
 let draftAutoPush = currentAutoPush;
 let currentAutoFailover = (ROADMAP_META && typeof ROADMAP_META.auto_failover === "boolean") ? ROADMAP_META.auto_failover : false;
 let draftAutoFailover = currentAutoFailover;
+let currentCheckStaleOnStartup = (ROADMAP_META && typeof ROADMAP_META.check_stale_on_startup === "boolean") ? ROADMAP_META.check_stale_on_startup : false;
+let draftCheckStaleOnStartup = currentCheckStaleOnStartup;
 
 function populateModelSelect(role, cli, selectedVal) {
   const sel = document.getElementById(`ag-model-${role}`);
@@ -3366,7 +3740,7 @@ function renderAgentsPreview() {
   if (b !== "none") stages.push({ role: "Builder", cli: b, model: bm });
   if (t !== "none") stages.push({ role: "Tester", cli: t, model: tm });
   document.getElementById("ag-preview-pills").innerHTML = stages.length
-    ? stages.map((s, idx) => `<span class="sp ${idx === 0 ? "live" : ""}">${idx + 1}/${stages.length} ${s.role}: ${esc(s.cli)}${s.model ? ` · ${esc(s.model)}` : ""}</span>`).join("") + (draftWorktrees ? `<span class="sp">worktree: isolated</span>` : `<span class="sp">worktree: main checkout</span>`) + (draftWorktrees && draftMaxParallel > 1 ? `<span class="sp">parallel: ${draftMaxParallel}x</span>` : "") + (draftPlanApproval && p !== "none" ? `<span class="sp">plan gate: human approval</span>` : "") + (!draftMockupFirst ? `<span class="sp">mockups: off</span>` : "") + (draftAutoPush ? `<span class="sp">auto-push: on</span>` : "") + (draftAutoFailover ? `<span class="sp">failover: on</span>` : "")
+    ? stages.map((s, idx) => `<span class="sp ${idx === 0 ? "live" : ""}">${idx + 1}/${stages.length} ${s.role}: ${esc(s.cli)}${s.model ? ` · ${esc(s.model)}` : ""}</span>`).join("") + (draftWorktrees ? `<span class="sp">worktree: isolated</span>` : `<span class="sp">worktree: main checkout</span>`) + (draftWorktrees && draftMaxParallel > 1 ? `<span class="sp">parallel: ${draftMaxParallel}x</span>` : "") + (draftPlanApproval && p !== "none" ? `<span class="sp">plan gate: human approval</span>` : "") + (!draftMockupFirst ? `<span class="sp">mockups: off</span>` : "") + (draftAutoPush ? `<span class="sp">auto-push: on</span>` : "") + (draftAutoFailover ? `<span class="sp">failover: on</span>` : "") + (draftCheckStaleOnStartup ? `<span class="sp">startup stale check: on</span>` : "")
     : `<span class="sp">No coding CLI detected on PATH</span>`;
 }
 
@@ -3420,6 +3794,13 @@ function syncAutoFailoverSwitch() {
   const lbl = document.getElementById("ag-auto-failover-lbl");
   if (btn) btn.setAttribute("aria-checked", draftAutoFailover ? "true" : "false");
   if (lbl) lbl.textContent = draftAutoFailover ? "ON" : "OFF";
+}
+
+function syncCheckStaleStartupSwitch() {
+  const btn = document.getElementById("ag-check-stale-startup-btn");
+  const lbl = document.getElementById("ag-check-stale-startup-lbl");
+  if (btn) btn.setAttribute("aria-checked", draftCheckStaleOnStartup ? "true" : "false");
+  if (lbl) lbl.textContent = draftCheckStaleOnStartup ? "ON" : "OFF";
 }
 
 function openAgentsModal() {
@@ -3484,6 +3865,8 @@ function openAgentsModal() {
   syncAutoPushSwitch();
   draftAutoFailover = currentAutoFailover;
   syncAutoFailoverSwitch();
+  draftCheckStaleOnStartup = currentCheckStaleOnStartup;
+  syncCheckStaleStartupSwitch();
   renderAgentsPreview();
   if (!modelsLoaded) fetchDiscoveredModels(false);
   lastAgentsTrigger = document.activeElement;
@@ -3535,6 +3918,11 @@ document.getElementById("ag-auto-push-btn").onclick = () => {
 document.getElementById("ag-auto-failover-btn").onclick = () => {
   draftAutoFailover = !draftAutoFailover;
   syncAutoFailoverSwitch();
+  renderAgentsPreview();
+};
+document.getElementById("ag-check-stale-startup-btn").onclick = () => {
+  draftCheckStaleOnStartup = !draftCheckStaleOnStartup;
+  syncCheckStaleStartupSwitch();
   renderAgentsPreview();
 };
 document.querySelectorAll("[data-agtab]").forEach((tab) => {
@@ -3605,6 +3993,7 @@ document.getElementById("ag-save").onclick = () => {
     mockup_first: draftMockupFirst,
     auto_push: draftAutoPush,
     auto_failover: draftAutoFailover,
+    check_stale_on_startup: draftCheckStaleOnStartup,
   };
   if (location.protocol !== "http:" && location.protocol !== "https:") {
     showToast("Static view: start the local board server (roadmap.py serve) to save settings.");
@@ -3626,6 +4015,7 @@ document.getElementById("ag-save").onclick = () => {
       if (d && typeof d.mockup_first === "boolean") currentMockupFirst = d.mockup_first;
       if (d && typeof d.auto_push === "boolean") currentAutoPush = d.auto_push;
       if (d && typeof d.auto_failover === "boolean") currentAutoFailover = d.auto_failover;
+      if (d && typeof d.check_stale_on_startup === "boolean") currentCheckStaleOnStartup = d.check_stale_on_startup;
       updateAgentsBtnLabel();
       closeAgentsModal();
       showToast("Saved Agent & Pipeline settings.");
@@ -4274,7 +4664,8 @@ document.getElementById("aud-import-btn").onclick = async () => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    if (auditOpen) closeAuditModal();
+    if (staleOpen) closeStaleModal();
+    else if (auditOpen) closeAuditModal();
     else if (agentsOpen) closeAgentsModal();
     else if (activeId) closeModal();
     return;
@@ -4316,6 +4707,7 @@ window.addEventListener("scroll", () => {
 }, { passive: true });
 async function pollBoardState(force = false) {
   if (!force && (paused || activeId || agentsOpen || auditOpen || canvasDragging)) return;
+  if (!force && staleOpen) return;
   const focused = document.activeElement;
   if (!force && focused && (focused.id === "search" || focused.id === "epic-select")) return;
   if (location.protocol !== "http:" && location.protocol !== "https:") {
@@ -4344,8 +4736,13 @@ async function pollBoardState(force = false) {
     if (typeof ROADMAP_META.mockup_first === "boolean") currentMockupFirst = ROADMAP_META.mockup_first;
     if (typeof ROADMAP_META.auto_push === "boolean") currentAutoPush = ROADMAP_META.auto_push;
     if (typeof ROADMAP_META.auto_failover === "boolean") currentAutoFailover = ROADMAP_META.auto_failover;
+    if (typeof ROADMAP_META.check_stale_on_startup === "boolean") currentCheckStaleOnStartup = ROADMAP_META.check_stale_on_startup;
+    if (ROADMAP_META.startup_stale && typeof ROADMAP_META.startup_stale === "object") {
+      staleReport = ROADMAP_META.startup_stale;
+    }
     updateAgentsBtnLabel();
     updateCommitsNavBadge();
+    renderStaleBanner();
     render();
   } catch (_) {}
 }

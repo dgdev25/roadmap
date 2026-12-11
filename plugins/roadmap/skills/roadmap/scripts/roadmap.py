@@ -7,6 +7,7 @@ Zero external dependencies (Python stdlib only); delegates core logic to `script
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -166,6 +167,8 @@ from roadmap_pkg.audit import (  # noqa: E402,F401
     audit_log_path_for,
     build_audit_prompt,
     cancel_active_audit,
+    check_stale_tickets,
+    check_stale_tickets_llm,
     delete_all_audit_reports,
     delete_audit_report,
     import_audit_findings_to_roadmap,
@@ -242,6 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_agents.add_argument("--mockup-first", dest="mockup_first", choices=["on", "off"], default=None, help="Pause [UI: HTML Mockup First] tickets for mockup approval before building production UI (default: on)")
     p_agents.add_argument("--auto-push", dest="auto_push", choices=["on", "off"], default=None, help="Auto-commit ROADMAP.md and push to origin after finishing a ticket (default: off)")
     p_agents.add_argument("--auto-failover", dest="auto_failover", choices=["on", "off"], default=None, help="Automatically fail over a stage to another installed CLI if its pinned agent fails (default: off)")
+    p_agents.add_argument("--check-stale-on-startup", dest="check_stale_on_startup", choices=["on", "off"], default=None, help="Run fast deterministic stale-ticket check when the board server starts (default: off)")
     p_agents.add_argument("--timeout", type=int, default=None, help="Per-stage timeout in seconds (0 disables, default: 1800)")
     p_agents.add_argument("--max-parallel", type=int, default=None, help="Max concurrent ticket worktree pipelines (default: 1)")
     p_agents.add_argument("file", nargs="?", default="ROADMAP.md")
@@ -279,6 +283,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_reseq = sub.add_parser("resequence", help="Wire missing [depends:] edges across open tickets to prevent build-order drift")
     p_reseq.add_argument("file", nargs="?", default="ROADMAP.md")
     p_reseq.add_argument("--llm", action="store_true", help="Also run a Planner LLM pass for semantic dependencies and drift notes")
+
+    p_stale = sub.add_parser("check-stale", help="Scan open tickets against git history and repo files to flag already-shipped or obsolete tickets")
+    p_stale.add_argument("file", nargs="?", default="ROADMAP.md")
+    p_stale.add_argument("--llm", action="store_true", help="Also run a Planner LLM pass to detect semantically shipped or obsolete tickets")
+    p_stale.add_argument("--json", action="store_true", help="Print the stale-ticket report as JSON")
 
     p_doctor = sub.add_parser("doctor", help="Check prerequisites (Python, git, agent CLIs) and recommend OS-specific installs")
     p_doctor.add_argument("--json", action="store_true", help="Print the report as JSON")
@@ -401,6 +410,8 @@ def main() -> int:
             save_config(roadmap_path, {"auto_push": args.auto_push == "on"})
         if getattr(args, "auto_failover", None) is not None:
             save_config(roadmap_path, {"auto_failover": args.auto_failover == "on"})
+        if getattr(args, "check_stale_on_startup", None) is not None:
+            save_config(roadmap_path, {"check_stale_on_startup": args.check_stale_on_startup == "on"})
         if getattr(args, "timeout", None) is not None:
             save_config(roadmap_path, {"stage_timeout_sec": max(0, int(args.timeout))})
         if getattr(args, "max_parallel", None) is not None:
@@ -409,10 +420,11 @@ def main() -> int:
         wt_on = saved_cfg.get("worktrees", True)
         pa_on = saved_cfg.get("plan_approval", False)
         af_on = saved_cfg.get("auto_failover", False)
+        cs_on = saved_cfg.get("check_stale_on_startup", False)
         t_sec = int(saved_cfg.get("stage_timeout_sec", 1800) or 0)
         mp = clamp_max_parallel(saved_cfg.get("max_parallel", 1))
         print(f"Detected CLIs: {', '.join(installed) if installed else '(none)'}")
-        print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}  plan_approval={'on' if pa_on else 'off'}  auto_failover={'on' if af_on else 'off'}  timeout={t_sec}s  max_parallel={mp}")
+        print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}  plan_approval={'on' if pa_on else 'off'}  auto_failover={'on' if af_on else 'off'}  check_stale_on_startup={'on' if cs_on else 'off'}  timeout={t_sec}s  max_parallel={mp}")
     elif cmd == "_run-ticket":
         return run_ticket_pipeline(
             roadmap_path,
@@ -450,6 +462,18 @@ def main() -> int:
             print(f"  [drift] {note['id']}: {note['note']}")
         if res.get("cycles"):
             print(f"  WARNING: dependency cycles detected: {', '.join(res['cycles'])}")
+        return 0
+    elif cmd == "check-stale":
+        res = check_stale_tickets_llm(roadmap_path) if getattr(args, "llm", False) else check_stale_tickets(roadmap_path)
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+            return 0
+        print(res.get("message", "Done."))
+        for entry in res.get("stale", []):
+            conf = str(entry.get("confidence", "medium")).upper()
+            print(f"  [{conf}] {entry['id']} ({entry['status']}): {entry['title']}")
+            for sig in entry.get("signals", []):
+                print(f"      - {sig.get('summary', '')}")
         return 0
     elif cmd == "prune-worktrees":
         pruned = prune_orphan_worktrees(roadmap_path, force=getattr(args, "force", False))

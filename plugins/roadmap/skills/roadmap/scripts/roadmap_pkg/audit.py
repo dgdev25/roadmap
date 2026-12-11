@@ -21,12 +21,14 @@ from .cli_models import (
     effective_models,
     effective_roles,
 )
+from .git_ops import is_git_repo, worktree_branch_for, worktree_path_for
 from .parser import RoadmapItem, analyze_dependencies, derive_project_prefix, parse_roadmap
 from .runner import (
     _detached_popen_kwargs,
     _format_stream_line,
     _pid_is_alive,
     _terminate_pid,
+    active_runs_info,
 )
 from .storage import (
     _ensure_safe_target,
@@ -725,6 +727,422 @@ def resequence_backlog_llm(roadmap_path: Path) -> dict:
             f"Re-sequenced backlog ({planner_cli}): wired {total_edges} dependency edge(s)"
             + (f", flagged {len(drift_notes)} drift note(s)." if drift_notes else ".")
         ),
+    }
+
+
+_STALE_PATH_RE = re.compile(
+    r"(?<!://)(?:`|\b)((?:\./)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})(:\d+)?(?:`|\b)"
+)
+_CREATE_VERB_RE = re.compile(
+    r"\b(?:add|adding|create|creating|new|write|writing|introduce|introducing|scaffold|scaffolding|generate|generating|save|saving|output)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+)?(?:file\s+)?$",
+    re.IGNORECASE,
+)
+_URL_HOST_PREFIX_RE = re.compile(
+    r"^(?:www\.|[a-z0-9-]+\.(?:com|org|net|io|dev|app|ai|edu|gov|co)/)",
+    re.IGNORECASE,
+)
+_ROADMAP_CHORE_RE = re.compile(r"^(?:chore|docs)\(roadmap\):", re.IGNORECASE)
+
+
+def _extract_ticket_file_refs(it: RoadmapItem) -> list[tuple[str, bool, bool]]:
+    """Return list of (posix_rel_path, has_line_num, preceded_by_create_verb) preserving case."""
+    seen: dict[str, tuple[bool, bool]] = {}
+    chunks = [it.title or ""] + list(it.details or [])
+    for chunk in chunks:
+        for m in _STALE_PATH_RE.finditer(chunk):
+            start = m.start()
+            # Skip URLs (e.g. https://host/a/b.js or user@host/path.py)
+            before = chunk[max(0, start - 12):start]
+            if "://" in before or before.endswith("@"):
+                continue
+            raw_fp = m.group(1)
+            if raw_fp.startswith("./"):
+                raw_fp = raw_fp[2:]
+            fp = raw_fp.replace("\\", "/")
+            if not fp or _URL_HOST_PREFIX_RE.match(fp):
+                continue
+            fp_lower = fp.lower()
+            if fp_lower.startswith(("docs/audits/", "docs/mockups/", ".roadmap/")):
+                continue
+            has_line = bool(m.group(2))
+            prefix_ctx = chunk[max(0, start - 40):start]
+            is_create = bool(_CREATE_VERB_RE.search(prefix_ctx))
+            prev = seen.get(fp)
+            if prev is None:
+                seen[fp] = (has_line, is_create)
+            else:
+                # If any reference has a line number or isn't a create verb, keep the stronger signal
+                seen[fp] = (prev[0] or has_line, prev[1] and is_create)
+    return [(fp, info[0], info[1]) for fp, info in seen.items()]
+
+
+def _git_output(repo_root: Path, args: list[str], *, timeout: int = 10) -> str:
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(repo_root), *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+        return res.stdout if res.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def _worktree_is_dirty(wt: Path) -> bool:
+    if not (wt.exists() and (wt / ".git").exists()):
+        return False
+    out = _git_output(wt, ["status", "--porcelain"])
+    for ln in out.splitlines():
+        if ln.strip():
+            return True
+    return False
+
+
+def _build_stale_summary(signals: list[dict]) -> str:
+    if not signals:
+        return "Marked done via stale check."
+    top = signals[0].get("summary", "").strip()
+    if len(signals) == 1:
+        return f"Marked done via stale check: {top}"
+    return f"Marked done via stale check: {top} (+{len(signals) - 1} more signal(s))"
+
+
+def check_stale_tickets(roadmap_path: Path) -> dict:
+    """Fast deterministic scan of open tickets against git branches, commit history, and repo files."""
+    resolved_rm = roadmap_path.resolve()
+    repo_root = resolved_rm.parent
+    items = parse_roadmap(resolved_rm)
+    open_items = [it for it in items if it.status != "done"]
+    checked_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    if not open_items:
+        return {
+            "ok": True,
+            "mode": "deterministic",
+            "open_count": 0,
+            "stale": [],
+            "stale_count": 0,
+            "checked_at": checked_at,
+            "message": "No open tickets to check.",
+        }
+
+    in_git = is_git_repo(repo_root)
+    active_ids = {str(r.get("id", "")).upper() for r in active_runs_info(resolved_rm) if r.get("id")}
+
+    head_sha = ""
+    head_subject = ""
+    merged_branches: dict[str, str] = {}
+    merge_commits: list[tuple[str, str]] = []
+    recent_commits: list[tuple[str, str]] = []
+
+    if in_git:
+        head_line = _git_output(repo_root, ["log", "-n", "1", "--format=%h%x09%s"]).strip()
+        if "\t" in head_line:
+            head_sha, head_subject = head_line.split("\t", 1)
+        elif head_line:
+            head_sha = head_line
+
+        for ln in _git_output(
+            repo_root,
+            ["branch", "--merged", "HEAD", "--format=%(refname:short)\t%(objectname:short)"],
+        ).splitlines():
+            parts = ln.split("\t", 1)
+            if len(parts) == 2 and parts[0].strip():
+                merged_branches[parts[0].strip()] = parts[1].strip()
+
+        for ln in _git_output(repo_root, ["log", "-n", "200", "--merges", "--format=%h%x09%s"]).splitlines():
+            parts = ln.split("\t", 1)
+            if len(parts) == 2:
+                merge_commits.append((parts[0].strip(), parts[1].strip()))
+
+        for ln in _git_output(repo_root, ["log", "-n", "300", "--format=%h%x09%s"]).splitlines():
+            parts = ln.split("\t", 1)
+            if len(parts) == 2:
+                subj = parts[1].strip()
+                if not _ROADMAP_CHORE_RE.match(subj):
+                    recent_commits.append((parts[0].strip(), subj))
+
+    deleted_cache: dict[str, tuple[str, str] | None] = {}
+
+    def lookup_deleted_in_git(fp: str) -> tuple[str, str] | None:
+        if not in_git:
+            return None
+        if fp in deleted_cache:
+            return deleted_cache[fp]
+        out = _git_output(
+            repo_root,
+            ["log", "-n", "1", "--diff-filter=D", "--format=%h%x09%s", "--", fp],
+        ).strip()
+        if out:
+            parts = out.split("\t", 1)
+            val = (parts[0].strip(), parts[1].strip() if len(parts) > 1 else "")
+        else:
+            val = None
+        deleted_cache[fp] = val
+        return val
+
+    stale_entries: list[dict] = []
+
+    for it in open_items:
+        uid = it.id.upper()
+        signals: list[dict] = []
+        id_re = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(it.id)}(?![A-Za-z0-9_-])", re.IGNORECASE)
+
+        # 1. Already-merged ticket branch (local branch or merge commit in HEAD)
+        if in_git and uid not in active_ids:
+            branch = worktree_branch_for(it.id)
+            wt = worktree_path_for(repo_root, it.id)
+            wt_dirty = _worktree_is_dirty(wt)
+            found_merge = False
+            if branch in merged_branches and not wt_dirty:
+                b_sha = merged_branches[branch]
+                wt_exists = wt.exists() and (wt / ".git").exists()
+                # Avoid flagging a brand-new worktree just branched at HEAD with 0 commits
+                if b_sha != head_sha or not wt_exists or bool(id_re.search(head_subject)):
+                    signals.append({
+                        "kind": "merged_branch",
+                        "summary": f"Ticket branch '{branch}' is already merged into HEAD ({b_sha})",
+                        "sha": b_sha or None,
+                        "path": None,
+                    })
+                    found_merge = True
+            if not found_merge:
+                branch_re = re.compile(rf"(?<![A-Za-z0-9/_-]){re.escape(branch)}(?![A-Za-z0-9/_-])", re.IGNORECASE)
+                for m_sha, m_subj in merge_commits:
+                    if branch_re.search(m_subj):
+                        signals.append({
+                            "kind": "merged_branch",
+                            "summary": f"Merge commit {m_sha} merged '{branch}': {m_subj}",
+                            "sha": m_sha or None,
+                            "path": None,
+                        })
+                        break
+
+        # 2. Git log commit references matching ticket ID
+        if in_git:
+            matched_commits = [(c_sha, c_subj) for c_sha, c_subj in recent_commits if id_re.search(c_subj)]
+            if matched_commits:
+                top_sha, top_subj = matched_commits[0]
+                extra = f" (+{len(matched_commits) - 1} more)" if len(matched_commits) > 1 else ""
+                signals.append({
+                    "kind": "commit_ref",
+                    "summary": f"Referenced in commit {top_sha}: {top_subj}{extra}",
+                    "sha": top_sha,
+                    "path": None,
+                })
+
+        # 3. Missing / deleted file paths referenced in open tickets
+        for fp, has_line, is_create in _extract_ticket_file_refs(it):
+            target = repo_root / fp
+            if target.exists():
+                continue
+            del_info = lookup_deleted_in_git(fp)
+            if del_info:
+                d_sha, d_subj = del_info
+                signals.append({
+                    "kind": "deleted_file",
+                    "summary": f"Referenced file '{fp}' was deleted in commit {d_sha}" + (f" ({d_subj})" if d_subj else ""),
+                    "sha": d_sha or None,
+                    "path": fp,
+                })
+            elif has_line or not is_create:
+                signals.append({
+                    "kind": "missing_file",
+                    "summary": f"Referenced file '{fp}' does not exist in the repository",
+                    "sha": None,
+                    "path": fp,
+                })
+
+        if signals:
+            high_kinds = {"merged_branch", "commit_ref", "deleted_file"}
+            confidence = "high" if any(s["kind"] in high_kinds for s in signals) else "medium"
+            suggested_sha = next((s["sha"] for s in signals if s.get("sha")), None)
+            stale_entries.append({
+                "id": it.id,
+                "title": it.title,
+                "status": it.status,
+                "section": it.section,
+                "confidence": confidence,
+                "signals": signals,
+                "suggested_sha": suggested_sha,
+                "suggested_summary": _build_stale_summary(signals),
+            })
+
+    msg = (
+        f"Found {len(stale_entries)} potentially stale ticket(s) out of {len(open_items)} open."
+        if stale_entries
+        else f"All {len(open_items)} open ticket(s) look current — no stale signals detected."
+    )
+    return {
+        "ok": True,
+        "mode": "deterministic",
+        "open_count": len(open_items),
+        "stale": stale_entries,
+        "stale_count": len(stale_entries),
+        "checked_at": checked_at,
+        "message": msg,
+    }
+
+
+def check_stale_tickets_llm(roadmap_path: Path) -> dict:
+    """Run deterministic stale check, then ask the Planner CLI to flag semantically shipped/obsolete tickets."""
+    base = check_stale_tickets(roadmap_path)
+    resolved_rm = roadmap_path.resolve()
+    repo_root = resolved_rm.parent
+    items = parse_roadmap(resolved_rm)
+    open_items = [it for it in items if it.status != "done"]
+    if not open_items:
+        return base
+
+    cfg = load_config(resolved_rm)
+    installed = detect_installed_clis()
+    roles = effective_roles(cfg, installed)
+    models = effective_models(cfg)
+    planner_cli = (roles.get("planner") or "").strip().lower()
+    planner_model = _sanitize_model_id(models.get("planner", ""))
+    if not planner_cli or planner_cli == "none":
+        planner_cli = (roles.get("builder") or "").strip().lower()
+        planner_model = _sanitize_model_id(models.get("builder", ""))
+    if not planner_cli or planner_cli == "none":
+        base["message"] = f"{base['message']} (No CLI available for LLM review.)"
+        return base
+
+    recent_log = _git_output(repo_root, ["log", "-n", "40", "--oneline"]).strip() if is_git_repo(repo_root) else ""
+    ticket_lines = []
+    for it in open_items[:60]:
+        tags = f" [{', '.join(it.tags)}]" if it.tags else ""
+        details_snip = (" — " + " | ".join(it.details[:2])) if it.details else ""
+        ticket_lines.append(f"- {it.id} ({it.status}, {it.section}){tags}: {it.title}{details_snip}")
+
+    det_notes = [
+        f"- {s['id']}: " + "; ".join(sig["summary"] for sig in s["signals"])
+        for s in base["stale"]
+    ]
+    prompt = (
+        "You are a software architect reviewing open ROADMAP.md tickets against recent repository activity.\n"
+        "Identify ONLY open tickets that are clearly already shipped, superseded, or obsolete based on the "
+        "recent git log and codebase context. Do not flag tickets that are still genuinely unbuilt.\n\n"
+        + (f"RECENT GIT LOG:\n{recent_log}\n\n" if recent_log else "")
+        + "OPEN TICKETS:\n" + "\n".join(ticket_lines) + "\n\n"
+        + (f"DETERMINISTIC SIGNALS ALREADY FOUND:\n" + "\n".join(det_notes) + "\n\n" if det_notes else "")
+        + "Respond with ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:\n"
+        '{"stale": [{"id": "TICKET_ID", "confidence": "high|medium", "reason": "short concrete reason", "sha": "optional short sha"}]}\n'
+        'If no tickets look stale, return {"stale": []}.'
+    )
+    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
+    resolved = _cmd_fn(planner_cli, prompt, model=planner_model) if planner_model else _cmd_fn(planner_cli, prompt)
+    if not resolved:
+        return base
+    _, cmd = resolved
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(repo_root),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=90,
+            check=False,
+        )
+        raw_out = proc.stdout.decode("utf-8", errors="replace")
+    except Exception:
+        return base
+
+    parsed_obj: dict | None = None
+    candidates = [raw_out]
+    for line in raw_out.splitlines():
+        s = line.strip()
+        if s.startswith("{") and s.endswith("}"):
+            try:
+                ev = json.loads(s)
+                if isinstance(ev, dict):
+                    if "stale" in ev and isinstance(ev["stale"], list):
+                        parsed_obj = ev
+                        break
+                    txt = ev.get("result") or ev.get("text") or ""
+                    if isinstance(txt, str) and "{" in txt:
+                        candidates.append(txt)
+            except Exception:
+                pass
+    if parsed_obj is None:
+        for cand in reversed(candidates):
+            m = re.search(r"\{[\s\S]*\"stale\"[\s\S]*\}", cand)
+            if m:
+                try:
+                    obj = json.loads(m.group(0))
+                    if isinstance(obj, dict) and isinstance(obj.get("stale"), list):
+                        parsed_obj = obj
+                        break
+                except Exception:
+                    continue
+
+    if not parsed_obj:
+        base["mode"] = "llm"
+        base["message"] = f"{base['message']} (LLM review returned no structured findings.)"
+        return base
+
+    open_by_id = {it.id.upper(): it for it in open_items}
+    stale_by_id: dict[str, dict] = {entry["id"].upper(): entry for entry in base["stale"]}
+    merged_stale: list[dict] = list(base["stale"])
+
+    for raw in parsed_obj.get("stale") or []:
+        if not isinstance(raw, dict):
+            continue
+        tid = str(raw.get("id", "")).strip().upper()
+        reason = str(raw.get("reason", "")).strip()
+        if not tid or tid not in open_by_id or not reason:
+            continue
+        conf = str(raw.get("confidence", "medium")).strip().lower()
+        if conf not in ("high", "medium"):
+            conf = "medium"
+        sha_raw = str(raw.get("sha") or "").strip()
+        sha_val = sha_raw if re.fullmatch(r"[0-9a-fA-F]{6,40}", sha_raw) else None
+        sig = {
+            "kind": "llm_review",
+            "summary": f"LLM review ({planner_cli}): {reason}",
+            "sha": sha_val,
+            "path": None,
+        }
+        if tid in stale_by_id:
+            entry = stale_by_id[tid]
+            entry["signals"].append(sig)
+            if conf == "high":
+                entry["confidence"] = "high"
+            if not entry.get("suggested_sha") and sha_val:
+                entry["suggested_sha"] = sha_val
+        else:
+            it = open_by_id[tid]
+            entry = {
+                "id": it.id,
+                "title": it.title,
+                "status": it.status,
+                "section": it.section,
+                "confidence": conf,
+                "signals": [sig],
+                "suggested_sha": sha_val,
+                "suggested_summary": _build_stale_summary([sig]),
+            }
+            stale_by_id[tid] = entry
+            merged_stale.append(entry)
+
+    msg = (
+        f"Stale check ({planner_cli}): flagged {len(merged_stale)} ticket(s) out of {len(open_items)} open."
+        if merged_stale
+        else f"Stale check ({planner_cli}): all {len(open_items)} open ticket(s) look current."
+    )
+    return {
+        "ok": True,
+        "mode": "llm",
+        "open_count": base["open_count"],
+        "stale": merged_stale,
+        "stale_count": len(merged_stale),
+        "checked_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "message": msg,
     }
 
 
