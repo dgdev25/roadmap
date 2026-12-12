@@ -16,6 +16,37 @@ A zero-dependency skill that turns any repository's `ROADMAP.md` into a live, de
 
 See [Features](docs/features.md) for the full tour and animated previews.
 
+## Features
+
+| Feature | What it does |
+|---|---|
+| **Live Kanban Board** | Serves `ROADMAP.md` locally with 5 columns (`To Do`, `In Progress`, `Blocked`, `Parked`, `Done`), epic swimlanes, search, quick filters, and a clickable **Parked** KPI card. |
+| **Collapsible Columns** | Collapse `Blocked`, `Parked`, and `Done` into 48px vertical rails with state persisted across reloads. |
+| **Structured Tickets & `✦ Enrich`** | Clean human-readable titles, User Story summary (`As a ..., I want ... so I can ...`), Technical Context, code file chips, `Verify`, and `Guardrails`. One-click **✦ Enrich** checks staleness first, then drafts structured fields via the Planner LLM and auto-commits only `ROADMAP.md`. |
+| **Dependency Map & Hover Popover** | Horizontal swimlane chains (`Step 1 → Step N`), collapsible independent-tickets tray, and a floating hover popover showing upstream/downstream links. |
+| **Chronological Chain Guards** | For linked `[depends: ID]` chains, blocks out-of-order runs in both UI (`Run <ID> First →` / `Run <ID> Next →`) and API (`409`), and links Previous/Next buttons strictly along the chain. |
+| **Check Stale Scanner** | Fast deterministic scan against merged branches, commit references, missing/deleted files, and archived/completed ticket history, plus optional Shift+Click LLM review and 1-click Mark Done. |
+| **Archive & History Drawer** | Archive tickets (`- [-]` in `ROADMAP.md`) out of the board UI while preserving full history for **Check Stale** duplicate detection, with an **Archived (N)** search & restore drawer. |
+| **3-Stage Agent Pipeline & SSE Console** | Runs `Planner → Builder → Tester` across `claude`, `codex`, `agy`, and `grok` with live SSE streaming, ticket comments, resume-from-stopped-stage, and automatic follow-up ticket creation for scoping/ADR-only tasks. |
+| **Audit Repo & Convergence Loops** | Built-in `Read-Only Audit`, `Bug-Fix Loop (Until Clean)`, and `Sweep Loop (Bugs + Refactor)` running on an isolated `audit/run-YYYY-MM-DD` branch with pass-over-pass HTML diffing, stagnation/cycle guards, and a one-click **Merge & Push** bar. |
+| **Run Commits & Analytics** | Dedicated `/commits` workspace to inspect unmerged worktree commits and `/analytics` for throughput, cycle times, and completion trends. |
+| **Cross-Platform `doctor`** | Checks Python 3.13+, Git 2.20+, and installed coding CLIs on macOS, Linux, and Windows. |
+
+## Toggles & Automation Controls
+
+| Toggle | Default | Where | What it controls |
+|---|---|---|---|
+| **Auto-Start** | OFF | Toolbar | Automatically promotes and runs the next ready backlog ticket whenever capacity is free. |
+| **Auto-Start Next in Chain** (`Auto-Chain`) | OFF | Agents → Automation & Gates, & chained ticket modals | Automatically starts only the next ready direct dependent in the same dependency chain when a step finishes (stops at chain end or human gates). |
+| **Git Worktree Isolation** | ON | Agents → Automation & Gates | Runs each ticket in an isolated git worktree (`roadmap/<id>`) and merges into the default branch on finish. |
+| **Max Parallel Pipelines** | `1` (1–4) | Agents → Automation & Gates | Number of tickets that can run concurrently in isolated worktrees. |
+| **Human Plan Approval Gate** | OFF | Agents → Automation & Gates | Pauses after Stage 1 (Planner) for your approval before Stage 2 (Builder) writes code. |
+| **HTML Mockup First** | ON | Agents → Automation & Gates | Pauses `[UI: HTML Mockup First]` tickets for standalone HTML mockup approval before building production UI. |
+| **Auto-Push** | OFF | Agents → Automation & Gates | Auto-commits `ROADMAP.md` and pushes the default branch to `origin` when a ticket finishes. |
+| **Auto-Failover** | OFF | Agents → Automation & Gates | Automatically retries a failed stage (auth, rate limit, timeout, crash) on another installed CLI. |
+| **Check Stale on Startup** | OFF | Agents → Automation & Gates | Runs the fast deterministic stale-ticket check on board startup and shows a dismissible banner if any tickets look stale. |
+| **Auto-merge & push when clean** | OFF | Audit Repo modal (Loop modes) | Automatically merges `audit/run-*` into the default branch, pushes to `origin`, and deletes the branch when an Audit Loop converges to 0 findings. |
+
 ## Quick start
 
 In Claude Code:
