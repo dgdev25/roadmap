@@ -1,0 +1,84 @@
+name: Retry jobs that never started
+
+# When GitHub cannot find a hosted runner for a job (usually macOS during a capacity shortage), it
+# cancels the job before any step runs and annotates it with "The job was not acquired by Runner of
+# type hosted even after multiple attempts". This workflow re-runs the failed jobs of such a run, at
+# most twice (run attempts 1 and 2), and only when:
+#
+# - at least one job carries that annotation,
+# - no job failed after it started (a real failure is never retried),
+# - and the run is still the latest of its workflow for that branch and event, because re-running an
+#   older run would cancel the newer one through the workflow's concurrency group.
+#
+# It never checks out or runs code from the run it inspects; it only reads the API and asks for a
+# re-run. workflow_run workflows only fire from the default branch, so this takes effect once merged.
+
+on:
+  workflow_run:
+    workflows: [CI, Agent CLI lifecycle]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+concurrency:
+  group: retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Retry unstarted jobs
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
+      && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Re-run jobs that never got a runner
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          set -euo pipefail
+          latest="$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" \
+            -f branch="$BRANCH" -f event="$EVENT" -F per_page=1 --jq '.workflow_runs[0].id')"
+          if [[ "$latest" != "$RUN_ID" ]]; then
+            echo "Run $RUN_ID was superseded by run $latest; not retrying."
+            exit 0
+          fi
+
+          unstarted=0
+          real_failures=0
+          # Failed or cancelled jobs of this attempt: id, number of steps that ran, name.
+          while IFS=$'\t' read -r id steps name; do
+            [[ -z "$id" ]] && continue
+            # Capture first: with pipefail, `gh ... | grep -q` can report no match when grep exits
+            # early and gh dies of SIGPIPE.
+            messages="$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')"
+            if [[ "$messages" == *"was not acquired by Runner"* ]]; then
+              echo "never started: $name"
+              unstarted=$((unstarted + 1))
+            elif [[ "$steps" -gt 0 && "$name" != *" result" ]]; then
+              # The "... result" gate jobs fail whenever another job does; re-runs include them anyway.
+              echo "failed after starting: $name"
+              real_failures=$((real_failures + 1))
+            fi
+          done < <(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled")
+                  | [.id, ([.steps[]? | select(.conclusion != null and .conclusion != "skipped")] | length), .name] | @tsv')
+
+          if (( unstarted == 0 )); then
+            echo "No job was left without a runner; nothing to retry."
+          elif (( real_failures > 0 )); then
+            echo "::notice::$unstarted job(s) never started, but $real_failures failed for real; not retrying."
+          else
+            echo "::notice::Re-running $unstarted job(s) that never got a runner (attempt $ATTEMPT of run $RUN_ID)."
+            gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"
+          fi

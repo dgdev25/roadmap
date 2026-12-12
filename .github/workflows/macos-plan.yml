@@ -1,0 +1,84 @@
+name: macOS coverage plan
+
+# Decides whether a run includes macOS jobs. CI and Agent CLI lifecycle call it.
+#
+# GitHub lets an account run only 5 macOS jobs at once, shared across all of its repositories, and
+# macOS arm64 capacity is often short. A job that waits too long is cancelled before any step runs
+# ("The job was not acquired by Runner of type hosted even after multiple attempts"), and GitHub then
+# shows the run as failed even though nothing in it failed. Even a 3-job macOS smoke run on pull
+# requests rarely got a runner, so pull requests carry no macOS jobs by default.
+#
+# - off: no macOS jobs. Ubuntu and Windows still run every Python and Node version.
+# - full: every macOS job.
+#
+# With macos=auto (the default), pull requests and pushes to main get off, and a pull request
+# labelled ci:macos-full gets full. Scheduled runs (CI nightly, agents weekly) and manual dispatch
+# get full. The label is read when the run starts, so after adding it you can re-run the workflow
+# instead of pushing again.
+
+on:
+  workflow_call:
+    inputs:
+      macos:
+        description: "auto, off or full"
+        type: string
+        default: auto
+    outputs:
+      full:
+        description: "'true' when the run includes every macOS job, 'false' when it has none"
+        value: ${{ jobs.plan.outputs.full }}
+      exclude:
+        description: "JSON matrix exclude list: [] for full, or one entry that drops macos-latest"
+        value: ${{ jobs.plan.outputs.exclude }}
+
+permissions:
+  pull-requests: read
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.plan.outputs.full }}
+      exclude: ${{ steps.plan.outputs.exclude }}
+    steps:
+      - name: Choose macOS coverage
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REQUESTED: ${{ inputs.macos }}
+        run: |
+          set -euo pipefail
+          full=true
+          case "$REQUESTED" in
+            full) ;;
+            off) full=false ;;
+            auto|"")
+              if [[ "$EVENT" == pull_request ]]; then
+                full=false
+                # Capture first: with pipefail, `gh ... | grep -q` can miss a match through SIGPIPE.
+                labels="$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.labels[].name')"
+                if grep -qx 'ci:macos-full' <<< "$labels"; then
+                  full=true
+                fi
+              elif [[ "$EVENT" == push ]]; then
+                full=false
+              fi
+              ;;
+            *) echo "::error::macos must be auto, off or full, not '$REQUESTED'"; exit 1 ;;
+          esac
+          if [[ "$full" == true ]]; then exclude='[]'; else exclude='[{"os":"macos-latest"}]'; fi
+          {
+            echo "full=$full"
+            echo "exclude=$exclude"
+          } | tee -a "$GITHUB_OUTPUT"
+          {
+            echo "### macOS coverage: $([[ $full == true ]] && echo full || echo off)"
+            echo
+            echo "Event \`$EVENT\`, requested \`${REQUESTED:-auto}\`. To run every macOS job on a pull request, add the \`ci:macos-full\` label and re-run."
+          } >> "$GITHUB_STEP_SUMMARY"

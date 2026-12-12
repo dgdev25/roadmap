@@ -77,17 +77,29 @@ cd plugins/roadmap && claude plugin eval . --trust-plugin --scaffold --allow-too
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every push and pull request:
+`.github/workflows/ci.yml` runs on every push and pull request, and nightly at 02:17 UTC:
 
 - **Lint:** actionlint, ruff, byte-compilation, shell syntax, and a parse check of the embedded board JavaScript.
 - **Plugin:** `claude plugin validate --strict` for the marketplace and the plugin.
-- **Tests:** all Python suites on Ubuntu, macOS and Windows × Python 3.13, 3.14 and 3.15, with coverage.
+- **Tests:** all Python suites on Ubuntu, macOS and Windows × Python 3.13, 3.14 and 3.15, with coverage (macOS jobs depend on the event; see below).
 - **Install check:** on Ubuntu, macOS and Windows × Node.js 22, 24 and 26 (the Claude Code CLI runs on Node). It installs from the GitHub marketplace and from the local checkout, smoke-tests the installed copy, upgrades, uninstalls, and runs `install.sh` / `install.ps1` (including under Windows PowerShell 5.1).
 - **UI:** the Playwright suite on Ubuntu, macOS and Windows × Node.js 22, 24 and 26.
 
 Every action is pinned to a full commit SHA, with the release tag in a trailing comment.
 
 `.github/workflows/agents.yml` runs the agent lifecycle suite for claude, codex, agy and grok on Ubuntu, macOS and Windows. It runs on every push and pull request, and weekly so that a new CLI release that breaks the skill is caught before users hit it.
+
+### macOS coverage
+
+GitHub runs at most 5 macOS jobs at once per account, and macOS runners are often short of capacity. A job that waits too long is cancelled before it starts, with the annotation "The job was not acquired by Runner of type hosted even after multiple attempts", and GitHub then shows the run as failed. Even a 3-job macOS smoke run on pull requests rarely got a runner, so both workflows choose macOS coverage by event. `.github/workflows/macos-plan.yml` makes the choice:
+
+- **Pull requests and pushes to `main` (off):** no macOS jobs. Ubuntu and Windows still run every Python and Node version.
+- **The nightly CI run (02:17 UTC), the weekly agents run, and manual runs (full):** every macOS job, so a macOS-only bug is caught within a day. To leave macOS out of a manual run, set the `macos` input to `off`.
+- **The `ci:macos-full` label:** gives a pull request every macOS job. Use it for changes to installers, paths, git or process handling. The label is read when the run starts, so you can add it and re-run instead of pushing again.
+
+Each workflow ends with a gate job, **CI result** and **Agent lifecycle result** (`.github/scripts/ci-gate.sh`). It fails if any other job failed, was cancelled or timed out, with one exception. On a pull request or a push to `main` (macOS jobs run there only with the `ci:macos-full` label), a macOS job that GitHub never started (no runner was assigned) shows as a warning and does not block. A macOS job that started and failed still blocks. In the nightly and manual full runs, every job counts, so the nightly run is the backstop for macOS coverage. Require these two checks in branch protection rather than individual matrix legs, which come and go with the plan.
+
+`.github/workflows/retry-unstarted-jobs.yml` re-runs a run's failed jobs, at most twice, when a job never got a runner. It does not retry when a job failed after it started, or when a newer run has replaced the run.
 
 `.github/workflows/skill-evals.yml` runs the LLM evals weekly and on demand, when an `ANTHROPIC_API_KEY` repository secret is set.
 

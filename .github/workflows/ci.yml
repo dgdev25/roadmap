@@ -4,13 +4,22 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 2 * * *" # nightly 02:17 UTC: the full macOS matrix (see macos-plan.yml)
   workflow_dispatch:
+    inputs:
+      macos:
+        description: "macOS coverage (see macos-plan.yml)"
+        type: choice
+        options: [full, off]
+        default: full
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # The event is part of the group so that a push to main and the nightly run never cancel each other.
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -21,8 +30,19 @@ env:
 # Actions are pinned to full commit SHAs (latest releases, verified 2026-12-10); Dependabot keeps them current.
 # Version policy: test the three newest in-support (non-EOL) lines of Python (3.13-3.15) and Node.js (22-26).
 # Single-version jobs use the newest line from .python-version and .nvmrc.
+# macOS: pull requests and pushes to main run no macOS jobs (all of them with the ci:macos-full label);
+# the nightly run and manual runs run every macOS job. See macos-plan.yml.
 
 jobs:
+  macos:
+    name: macOS plan
+    uses: ./.github/workflows/macos-plan.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      macos: ${{ inputs.macos || 'auto' }}
+
   lint:
     name: Lint & static checks
     runs-on: ubuntu-latest
@@ -47,6 +67,7 @@ jobs:
       - name: Shell syntax
         run: |
           bash -n install.sh
+          for f in .github/scripts/*.sh; do bash -n "$f"; done
           for f in plugins/roadmap/evals/*/scaffold.sh; do bash -n "$f"; done
       - name: Embedded board JavaScript parses
         run: |
@@ -80,6 +101,7 @@ jobs:
 
   test:
     name: Tests · ${{ matrix.os }} · Python ${{ matrix.python }}
+    needs: macos
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -88,6 +110,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         # Version policy: the three newest in-support (non-EOL) Python lines.
         python: ["3.13", "3.14", "3.15"]
+        exclude: ${{ fromJSON(needs.macos.outputs.exclude) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -135,6 +158,7 @@ jobs:
 
   install:
     name: Install check · ${{ matrix.os }} · Node ${{ matrix.node }}
+    needs: macos
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -143,6 +167,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         # Version policy: the three newest in-support (non-EOL) Node.js lines; the Claude Code CLI runs on Node.
         node: ["22", "24", "26"]
+        exclude: ${{ fromJSON(needs.macos.outputs.exclude) }}
     env:
       PLUGIN_ID: roadmap@roadmap-marketplace
     steps:
@@ -246,6 +271,7 @@ jobs:
 
   ui:
     name: UI (Playwright) · ${{ matrix.os }} · Node ${{ matrix.node }}
+    needs: macos
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -253,6 +279,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         node: ["22", "24", "26"]
+        exclude: ${{ fromJSON(needs.macos.outputs.exclude) }}
     defaults:
       run:
         working-directory: tests/ui
@@ -289,3 +316,24 @@ jobs:
             tests/ui/test-results
           retention-days: 14
           if-no-files-found: ignore
+
+  # The one check to require in branch protection: matrix legs come and go with the macOS plan,
+  # and a required check that never reports blocks merging forever. See .github/scripts/ci-gate.sh.
+  result:
+    name: CI result
+    if: always()
+    needs: [macos, lint, plugin, test, install, ui]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+      - name: Every job passed (macOS jobs GitHub never started do not block pull requests)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/ci-gate.sh

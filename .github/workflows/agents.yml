@@ -6,6 +6,9 @@ name: Agent CLI lifecycle
 # No sign-in and no model calls. See tests/test_agent_lifecycle.py.
 #
 # The weekly run catches a new CLI release that breaks the skill before users hit it.
+#
+# macOS legs run on the weekly run, manual dispatch and pull requests labelled ci:macos-full, but not
+# on other pull requests or pushes to main: macOS runners are scarce (see macos-plan.yml).
 
 on:
   push:
@@ -14,12 +17,19 @@ on:
   schedule:
     - cron: "17 7 * * 1" # Mondays 07:17 UTC
   workflow_dispatch:
+    inputs:
+      macos:
+        description: "macOS coverage (see macos-plan.yml)"
+        type: choice
+        options: [full, off]
+        default: full
 
 permissions:
   contents: read
 
 concurrency:
-  group: agents-${{ github.workflow }}-${{ github.ref }}
+  # The event is part of the group so that a push to main and the weekly run never cancel each other.
+  group: agents-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -27,8 +37,18 @@ env:
   PYTHONIOENCODING: utf-8
 
 jobs:
+  macos:
+    name: macOS plan
+    uses: ./.github/workflows/macos-plan.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      macos: ${{ inputs.macos || 'auto' }}
+
   lifecycle:
     name: ${{ matrix.agent }} · ${{ matrix.os }}
+    needs: macos
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -36,6 +56,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         agent: [claude, codex, agy, grok]
+        exclude: ${{ fromJSON(needs.macos.outputs.exclude) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -53,3 +74,23 @@ jobs:
         env:
           ROADMAP_AGENT_LIFECYCLE: ${{ matrix.agent }}
         run: python -m unittest discover -s tests -p test_agent_lifecycle.py -v
+
+  # The one check to require in branch protection (see the same job in ci.yml).
+  result:
+    name: Agent lifecycle result
+    if: always()
+    needs: [macos, lifecycle]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+      - name: Every job passed (macOS jobs GitHub never started do not block pull requests)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/ci-gate.sh
