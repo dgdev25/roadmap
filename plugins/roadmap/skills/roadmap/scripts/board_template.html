@@ -4559,7 +4559,23 @@ function openModal(id, preferredTab) {
         }
         if (cur && cur.id.toUpperCase() !== it.id.toUpperCase()) earliestUnmet = cur;
       }
+      const isTitleOnlyTicket = (targetIt) => !(
+        (Array.isArray(targetIt.details) && targetIt.details.some((d) => String(d || "").trim()))
+        || (targetIt.story && String(targetIt.story).trim())
+        || (Array.isArray(targetIt.technical_context) && targetIt.technical_context.length > 0)
+        || (Array.isArray(targetIt.files) && targetIt.files.length > 0)
+        || (targetIt.verify && String(targetIt.verify).trim())
+        || (targetIt.guardrails && String(targetIt.guardrails).trim())
+        || (Array.isArray(targetIt.criteria) && targetIt.criteria.length > 0)
+      );
+      const isTitleOnlyHere = isTitleOnlyTicket(it);
       const startTicketById = async (targetIt) => {
+        if (isTitleOnlyTicket(targetIt) && !(targetIt.id === it.id && stoppedStageLabel)) {
+          closeModal();
+          showToast(`${targetIt.id} only has a title — running Enrich first so you can review and Run Now.`);
+          await runEnrichDraft([targetIt.id]);
+          return;
+        }
         showModalErr("");
         const res = await fetch(`/api/ticket/${encodeURIComponent(targetIt.id)}/start`, {
           method: "POST", headers: apiHeaders(), body: JSON.stringify({}),
@@ -4589,6 +4605,10 @@ function openModal(id, preferredTab) {
                 title: `${it.id} depends on ${it.waiting_on.join(", ")} — run prerequisite ${earliestUnmet.id} first to preserve chain order`,
               });
             }
+          } else if (isTitleOnlyHere && !stoppedStageLabel) {
+            addAction("✦ Enrich & Run", "btn-approve", () => startTicketById(it), {
+              title: "This ticket only has a title — runs Enrich first to check staleness and draft structured context before starting",
+            });
           } else {
             const startLabel = stoppedStageLabel ? `Resume from ${stoppedStageLabel}` : "Run Ticket";
             addAction(startLabel, "btn-approve", () => startTicketById(it));
@@ -4620,7 +4640,7 @@ function openModal(id, preferredTab) {
             }
           }
         }
-        if (it.status !== "done" && !isRunningHere) {
+        if (it.status !== "done" && !isRunningHere && !(isTitleOnlyHere && !earliestUnmet && !stoppedStageLabel)) {
           addAction("✦ Enrich", "btn-enrich", async () => {
             closeModal();
             await runEnrichDraft([it.id]);
