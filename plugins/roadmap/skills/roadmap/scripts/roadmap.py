@@ -185,6 +185,7 @@ from roadmap_pkg.audit import (  # noqa: E402,F401
     resequence_backlog_dependencies,
     resequence_backlog_llm,
     resolve_audit_md_path,
+    run_audit_sequence,
     run_audit_task,
     spawn_audit_task,
 )
@@ -272,6 +273,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_run_audit.add_argument("--mode", default="readonly")
     p_run_audit.add_argument("--max-passes", dest="max_passes", type=int, default=None)
     p_run_audit.add_argument("--auto-merge-push", dest="auto_merge_push", action="store_true", default=False)
+    p_run_audit.add_argument("--auto-import", dest="auto_import", action="store_true", default=False)
+    p_run_audit.add_argument("--auto-sequence", dest="auto_sequence", action="store_true", default=False)
     p_run_audit.add_argument("--focus", default="")
 
     p_chain_delay = sub.add_parser("_chain-delay", help=argparse.SUPPRESS)
@@ -468,6 +471,8 @@ def main() -> int:
             mode=getattr(args, "mode", "readonly"),
             max_passes=getattr(args, "max_passes", None),
             auto_merge_push=bool(getattr(args, "auto_merge_push", False)),
+            auto_import=bool(getattr(args, "auto_import", False)),
+            auto_sequence=bool(getattr(args, "auto_sequence", False)),
         )
     elif cmd == "_chain-delay":
         return run_chain_delay_worker(

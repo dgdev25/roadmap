@@ -43,6 +43,7 @@ from .audit import (
     resequence_backlog_dependencies,
     resequence_backlog_llm,
     resolve_audit_md_path,
+    run_audit_sequence,
     spawn_audit_task,
 )
 from .cli_models import (
@@ -1165,6 +1166,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     mode=str(incoming.get("mode", "readonly")).strip().lower() or "readonly",
                     max_passes=incoming.get("max_passes"),
                     auto_merge_push=bool(incoming.get("auto_merge_push", False)),
+                    auto_import=bool(incoming.get("auto_import", True)),
+                    auto_sequence=bool(incoming.get("auto_sequence", False)),
                 )
                 if not run_info:
                     self._send_json(400, {"ok": False, "error": "No supported coding CLI available for audit."})
@@ -1219,6 +1222,18 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     return
                 regenerate()
                 self._send_json(200, {"ok": True, "added": added, "count": len(added)})
+            elif path == "/api/audit/run-sequence":
+                incoming, _ = self._read_json_body(16384, allow_empty=True)
+                incoming = incoming or {}
+                raw_nums = incoming.get("nums")
+                nums = [int(n) for n in raw_nums if str(n).isdigit()] if isinstance(raw_nums, list) and raw_nums else None
+                rel_file = str(incoming.get("file", "")).strip() or None
+                res = run_audit_sequence(roadmap_path, rel_file=rel_file, nums=nums)
+                if not res.get("ok"):
+                    self._send_json(400, res)
+                    return
+                regenerate()
+                self._send_json(200, res)
             elif path.startswith("/api/ticket/") and path.endswith("/comments"):
                 tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/comments")].strip("/"))).name
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", tid):

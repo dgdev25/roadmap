@@ -1327,6 +1327,68 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIn("return !f.done && !isFindingInRoadmap(f);", tpl)
         self.assertIn("visibleAuditFindings().filter(isFindingSelectable)", tpl)
 
+    def test_audit_auto_import_and_run_sequence(self) -> None:
+        rm = self.root / "SEQ_ROADMAP.md"
+        rm.write_text("# Demo\n\n## Now\n- [ ] `SQ-01` Already synced bug\n\n## Next\n", encoding="utf-8")
+        roadmap.save_config(rm, {"roles": {"planner": "none", "builder": "codex", "tester": "none"}, "worktrees": False})
+        aud_dir = self.root / "docs" / "audits"
+        aud_dir.mkdir(parents=True, exist_ok=True)
+        (aud_dir / "audit-2026-12-12.md").write_text(
+            "# Codebase Audit — 2026-12-12\n\n"
+            "## Bugs\n\n"
+            "- [ ] **[1] [P2] Bug** — Already synced bug\n"
+            "      Already on board.\n"
+            "      📍 src/a.ts:1\n\n"
+            "- [ ] **[2] [P0] Security** — Critical auth bypass\n"
+            "      Missing token check.\n"
+            "      📍 src/auth.ts:12\n\n"
+            "- [x] **[3] [P1] Bug** — ~~Already resolved in loop~~ **COMPLETED 2026-12-12**\n"
+            "      Done already.\n"
+            "      📍 src/old.ts:5\n\n"
+            "## Features\n\n"
+            "- [ ] **[4] [P1] Gap** — Trial metadata field missing\n"
+            "      Needs trial field.\n"
+            "      📍 src/plan.ts:20\n",
+            encoding="utf-8",
+        )
+
+        # Readonly auto_import adds open un-imported findings without duplicating SQ-01 or importing done #3
+        def fake_cmd(cli: str, prompt: str, model: str | None = None):
+            return cli, [sys.executable, "-c", "print('=== Phase 3: Report ===')"]
+
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_cmd):
+            rc = roadmap.run_audit_task(rm, cli="claude", model="", scope=["bugs", "features"], depth="quick", auto_import=True)
+        self.assertEqual(rc, 0)
+        items_after_import = {it.id: it for it in roadmap.parse_roadmap(rm)}
+        self.assertIn("SQ-02", items_after_import)  # Critical auth bypass (P0)
+        self.assertIn("SQ-03", items_after_import)  # Trial metadata field missing (P1)
+        self.assertNotIn("SQ-04", items_after_import)  # #1 deduplicated, #3 done skipped
+
+        # run_audit_sequence chains open findings P0 -> P1 -> P2, enables Auto-Chain, and spawns P0 (SQ-02)
+        spawned: list[str] = []
+
+        def fake_spawn(rp: Path, it: roadmap.RoadmapItem, **kwargs):
+            spawned.append(it.id)
+            return {"id": it.id, "stage": "builder", "agent": "codex"}
+
+        with mock.patch.object(roadmap, "spawn_agent_for_ticket", side_effect=fake_spawn):
+            seq_res = roadmap.run_audit_sequence(rm, rel_file="docs/audits/audit-2026-12-12.md")
+        self.assertTrue(seq_res["ok"])
+        self.assertEqual(seq_res["added"], [])
+        self.assertEqual(seq_res["chained_ids"], ["SQ-02", "SQ-03", "SQ-01"])
+        self.assertEqual(seq_res["started_id"], "SQ-02")
+        self.assertEqual(spawned, ["SQ-02"])
+        self.assertTrue(roadmap.load_config(rm).get("auto_start_chain"))
+
+        by_id = {it.id: it for it in roadmap.parse_roadmap(rm)}
+        self.assertEqual(by_id["SQ-02"].status, "in_progress")
+        self.assertIn("SQ-02", by_id["SQ-03"].depends_on)
+        self.assertIn("SQ-03", by_id["SQ-01"].depends_on)
+
+        tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        for needle in ("aud-auto-import", "aud-auto-seq", "aud-import-all-btn", "aud-run-seq-btn", "/api/audit/run-sequence"):
+            self.assertIn(needle, tpl)
+
     def test_priority_sort_and_backlog_resequence(self) -> None:
         rm = self.root / "ROADMAP.md"
         rm.write_text(

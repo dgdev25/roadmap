@@ -33,6 +33,7 @@ from .parser import (
     analyze_dependencies,
     derive_project_prefix,
     parse_roadmap,
+    set_item_status,
 )
 from .runner import (
     _detached_popen_kwargs,
@@ -41,14 +42,17 @@ from .runner import (
     _stream_process_output,
     _terminate_pid,
     active_runs_info,
+    spawn_agent_for_ticket,
 )
 from .storage import (
     _ensure_safe_target,
     _is_safe_contained_path,
+    clamp_max_parallel,
     load_config,
     record_completion_time,
     roadmap_lock,
     runs_dir_for,
+    save_config,
     write_text_atomic,
 )
 
@@ -1869,22 +1873,32 @@ def sync_audit_loop_findings_to_roadmap(
     return {"fixed": fixed_ids, "open": open_ids, "committed": committed}
 
 
+_AUDIT_SEV_ORDER = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+
+
+def _norm_audit_title(title: str) -> str:
+    stripped = re.sub(r"^\s*~~|~~\s*$", "", str(title or ""))
+    return _clean_display_title(stripped)[0].strip().lower()
+
+
 def import_audit_findings_to_roadmap(
     roadmap_path: Path,
     finding_nums: list[int],
     rel_file: str | None = None,
+    *,
+    auto_resequence: bool = True,
 ) -> list[str]:
     latest = parse_latest_audit(roadmap_path, rel_file=rel_file)
     if not latest.get("exists"):
         return []
     wanted = {int(n) for n in finding_nums}
     items = parse_roadmap(roadmap_path)
-    existing_titles = [_clean_display_title(it.title)[0].strip().lower() for it in items if it.title]
+    existing_titles = [_norm_audit_title(it.title) for it in items if it.title]
     selected = []
     for f in latest["findings"]:
         if int(f["num"]) not in wanted or f.get("done"):
             continue
-        clean_f = _clean_display_title(re.sub(r"^\s*~~|~~\s*$", "", str(f.get("title") or "")))[0].strip().lower()
+        clean_f = _norm_audit_title(f.get("title") or "")
         if not clean_f or any(clean_f in et for et in existing_titles):
             continue
         selected.append(f)
@@ -1940,8 +1954,123 @@ def import_audit_findings_to_roadmap(
 
     write_text_atomic(roadmap_path, "\n".join(lines) + "\n")
     # Auto-wire safe file/module dependency edges so imported tickets respect build order
-    resequence_backlog_dependencies(roadmap_path)
+    if auto_resequence:
+        resequence_backlog_dependencies(roadmap_path)
     return new_ids
+
+
+def run_audit_sequence(
+    roadmap_path: Path,
+    *,
+    rel_file: str | None = None,
+    nums: list[int] | None = None,
+) -> dict:
+    """Ensure open audit findings are on ROADMAP.md, chain them in priority order, enable Auto-Chain, and start the first ready ticket."""
+    latest = parse_latest_audit(roadmap_path, rel_file=rel_file)
+    if not latest.get("exists"):
+        return {"ok": False, "error": "No audit report found."}
+    wanted = {int(n) for n in nums} if nums else None
+    open_findings = [
+        f for f in latest["findings"]
+        if not f.get("done") and (wanted is None or int(f["num"]) in wanted)
+    ]
+    if not open_findings:
+        return {"ok": False, "error": "No open findings selected in this audit report."}
+
+    ordered_findings = sorted(
+        open_findings,
+        key=lambda f: (_AUDIT_SEV_ORDER.get(str(f.get("sev", "")).upper(), 9), int(f.get("num", 0))),
+    )
+    target_rel = latest.get("file") or rel_file
+    added = import_audit_findings_to_roadmap(
+        roadmap_path,
+        [int(f["num"]) for f in ordered_findings],
+        rel_file=target_rel,
+        auto_resequence=False,
+    )
+
+    items = parse_roadmap(roadmap_path)
+    open_items = [it for it in items if it.status in ("todo", "in_progress")]
+    matched: list[RoadmapItem] = []
+    seen_ids: set[str] = set()
+    for f in ordered_findings:
+        cf = _norm_audit_title(f.get("title") or "")
+        if not cf:
+            continue
+        for it in open_items:
+            uid = it.id.upper()
+            if uid in seen_ids:
+                continue
+            ct = _norm_audit_title(it.title)
+            if cf == ct or cf in ct:
+                matched.append(it)
+                seen_ids.add(uid)
+                break
+
+    if not matched:
+        return {"ok": False, "error": "All matching audit tickets are already Done, Blocked, Parked, or Archived."}
+
+    seq_pairs = [
+        (matched[i].id, matched[i - 1].id, f"Audit sequence ({target_rel or 'audit'})")
+        for i in range(1, len(matched))
+    ]
+    edges_added = _apply_dependency_edges(roadmap_path, seq_pairs) if seq_pairs else []
+
+    cfg = save_config(roadmap_path, {"auto_start_chain": True})
+    refreshed = {it.id.upper(): it for it in parse_roadmap(roadmap_path)}
+    seq_items = [refreshed[it.id.upper()] for it in matched if it.id.upper() in refreshed]
+
+    def _has_open_prereqs(it: RoadmapItem) -> bool:
+        return any(
+            dep_u in refreshed and refreshed[dep_u].status not in ("done", "archived")
+            for dep_u in (d.upper() for d in it.depends_on)
+        )
+
+    first_ready = next(
+        (it for it in seq_items if not _has_open_prereqs(it)),
+        seq_items[0],
+    )
+
+    roles = effective_roles(cfg)
+    has_agent = any(roles.get(r, "none") != "none" for r in ("planner", "builder", "tester"))
+    max_p = clamp_max_parallel(cfg.get("max_parallel", 1)) if cfg.get("worktrees", True) else 1
+    running = active_runs_info(roadmap_path)
+    already_here = any(str(ex.get("id", "")).upper() == first_ready.id.upper() for ex in running)
+
+    run_info = None
+    if already_here:
+        run_info = next(ex for ex in running if str(ex.get("id", "")).upper() == first_ready.id.upper())
+    elif has_agent and len(running) < max_p:
+        prev_status = first_ready.status
+        if prev_status != "in_progress":
+            set_item_status(roadmap_path, first_ready.id, "in_progress", None, None)
+        _spawn_fn = resolve_override("spawn_agent_for_ticket", spawn_agent_for_ticket)
+        run_info = _spawn_fn(roadmap_path, first_ready)
+        if not run_info and prev_status != "in_progress":
+            set_item_status(roadmap_path, first_ready.id, prev_status, None, None)
+
+    chained_ids = [it.id for it in seq_items]
+    added_note = f"Added {len(added)} new ticket(s), c" if added else "C"
+    if run_info:
+        msg = f"{added_note}hained {len(chained_ids)} ticket(s) in sequence and started {first_ready.id}."
+    elif not has_agent:
+        msg = f"{added_note}hained {len(chained_ids)} ticket(s) in sequence and enabled Auto-Chain (configure an agent CLI in Agents to auto-run)."
+    else:
+        msg = f"{added_note}hained {len(chained_ids)} ticket(s) in sequence and enabled Auto-Chain ({first_ready.id} queued behind active run)."
+
+    return {
+        "ok": True,
+        "file": target_rel or "",
+        "added": added,
+        "chained_ids": chained_ids,
+        "edges_added": edges_added,
+        "started": bool(run_info),
+        "started_id": first_ready.id if run_info else "",
+        "target_id": first_ready.id,
+        "stage": run_info.get("stage") if run_info else None,
+        "agent": run_info.get("agent") if run_info else None,
+        "message": msg,
+    }
 
 
 def _resolve_default_branch(repo_root: Path) -> str | None:
@@ -2156,6 +2285,8 @@ def run_audit_task(
     mode: str = "readonly",
     max_passes: int | None = None,
     auto_merge_push: bool = False,
+    auto_import: bool = False,
+    auto_sequence: bool = False,
 ) -> int:
     cfg = load_config(roadmap_path)
     acfg = effective_audit_config(cfg)
@@ -2280,6 +2411,17 @@ def run_audit_task(
                     )
 
                 if norm_mode == "readonly":
+                    if (auto_import or auto_sequence) and latest_md:
+                        parsed_ro = parse_audit_markdown_file(latest_md, repo_root)
+                        open_nums = [int(f["num"]) for f in (parsed_ro.get("findings") or []) if not f.get("done")]
+                        rel_ro = parsed_ro.get("file", "")
+                        if auto_sequence and open_nums:
+                            seq_res = run_audit_sequence(roadmap_path, rel_file=rel_ro, nums=open_nums)
+                            lf.write(f"=== Auto-sequence: {seq_res.get('message') or seq_res.get('error', '')} ===\n".encode("utf-8"))
+                        elif auto_import and open_nums:
+                            added_ro = import_audit_findings_to_roadmap(roadmap_path, open_nums, rel_file=rel_ro)
+                            if added_ro:
+                                lf.write(f"=== Auto-added {len(added_ro)} finding(s) to ROADMAP.md: {', '.join(added_ro)} ===\n".encode("utf-8"))
                     lf.write(f"\n=== Audit complete ({latest_md.name if latest_md else 'done'}) ===\n".encode("utf-8"))
                     lf.flush()
                     return 0
@@ -2360,6 +2502,8 @@ def spawn_audit_task(
     mode: str = "readonly",
     max_passes: int | None = None,
     auto_merge_push: bool = False,
+    auto_import: bool = False,
+    auto_sequence: bool = False,
 ) -> dict | None:
     running = active_audit_info(roadmap_path)
     if running:
@@ -2408,6 +2552,10 @@ def spawn_audit_task(
         cmd.extend(["--focus", focus.strip()])
     if auto_merge_push and norm_mode != "readonly":
         cmd.append("--auto-merge-push")
+    if auto_import and norm_mode == "readonly":
+        cmd.append("--auto-import")
+    if auto_sequence and norm_mode == "readonly":
+        cmd.append("--auto-sequence")
     proc = subprocess.Popen(
         cmd,
         cwd=str(roadmap_path.resolve().parent),
