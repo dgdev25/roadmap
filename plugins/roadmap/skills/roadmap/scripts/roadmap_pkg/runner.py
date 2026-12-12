@@ -1704,7 +1704,7 @@ def start_next_in_chain(
             return nxt, {"scheduled": True, "delay_seconds": int(delay_seconds), "next_id": nxt.id}
         cancel_pending_chain(roadmap_path)
         set_item_status(roadmap_path, nxt.id, "in_progress", None)
-    run_info = spawn_agent_for_ticket(roadmap_path, nxt.id)
+    run_info = resolve_override("spawn_agent_for_ticket", spawn_agent_for_ticket)(roadmap_path, nxt)
     return nxt, run_info
 
 

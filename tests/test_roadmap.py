@@ -2454,13 +2454,14 @@ class ArchivedTicketTests(unittest.TestCase):
         def fake_schedule(rm_path, from_id, next_id, delay_s):
             scheduled.append((from_id, next_id, delay_s))
 
-        def fake_spawn(rm_path, item_id, **_kwargs):
-            spawned.append(item_id)
-            return {"id": item_id, "pid": 99999}
+        def fake_spawn(rm_path, item, **_kwargs):
+            self.assertIsInstance(item, roadmap.RoadmapItem)
+            spawned.append(item.id)
+            return {"id": item.id, "pid": 99999}
 
         # Finishing PB-01 schedules a 10s countdown for PB-02 (does not start immediately)
         with mock.patch.object(runner_mod, "_spawn_chain_delay_worker", side_effect=fake_schedule), \
-             mock.patch.object(runner_mod, "spawn_agent_for_ticket", side_effect=fake_spawn):
+             mock.patch.object(roadmap, "spawn_agent_for_ticket", side_effect=fake_spawn):
             finished, nxt = runner_mod.finish_active(self.rm, "Done stage 1", None, item_id="PB-01")
         self.assertIsNotNone(finished)
         self.assertIsNotNone(nxt)
@@ -2475,7 +2476,7 @@ class ArchivedTicketTests(unittest.TestCase):
         self.assertEqual({it.id: it.status for it in roadmap.parse_roadmap(self.rm)}["PB-02"], "todo")
 
         # Before start_at, check_due_pending_chain does not fire
-        with mock.patch.object(runner_mod, "spawn_agent_for_ticket", side_effect=fake_spawn):
+        with mock.patch.object(roadmap, "spawn_agent_for_ticket", side_effect=fake_spawn):
             due_early, _ = runner_mod.check_due_pending_chain(self.rm)
         self.assertIsNone(due_early)
         self.assertEqual(spawned, [])
@@ -2485,7 +2486,7 @@ class ArchivedTicketTests(unittest.TestCase):
         pdata = json.loads(p_file.read_text(encoding="utf-8"))
         pdata["start_at"] = time.time() - 1.0
         p_file.write_text(json.dumps(pdata), encoding="utf-8")
-        with mock.patch.object(runner_mod, "spawn_agent_for_ticket", side_effect=fake_spawn):
+        with mock.patch.object(roadmap, "spawn_agent_for_ticket", side_effect=fake_spawn):
             nxt2, _ = runner_mod.check_due_pending_chain(self.rm)
         self.assertIsNotNone(nxt2)
         self.assertEqual(nxt2.id, "PB-02")
@@ -2496,6 +2497,37 @@ class ArchivedTicketTests(unittest.TestCase):
         self.assertEqual(by_id["PB-02"].status, "in_progress")
         self.assertEqual(by_id["ST-01"].status, "todo")
         self.assertEqual(by_id["PB-03"].status, "todo")
+
+    def test_start_next_in_chain_calls_real_spawn_without_type_error(self) -> None:
+        import roadmap_pkg.runner as runner_mod
+
+        self.rm.write_text(
+            "# Roadmap\n\n## Now\n"
+            "- [x] `RM-39` Xero integration\n"
+            "- [ ] `RM-40` QuickBooks integration [depends: RM-39]\n",
+            encoding="utf-8",
+        )
+        roadmap.save_config(self.rm, {"auto_start": False, "auto_start_chain": True, "roles": {"planner": "claude", "builder": "codex", "tester": "agy"}})
+
+        class _FakeProc:
+            pid = 42424
+
+            def poll(self):
+                return None
+
+            def wait(self):
+                return 0
+
+        with mock.patch.object(roadmap, "detect_installed_clis", return_value=["claude", "codex", "agy"]), \
+             mock.patch.object(runner_mod, "detect_installed_clis", return_value=["claude", "codex", "agy"]), \
+             mock.patch.object(runner_mod.subprocess, "Popen", return_value=_FakeProc()) as popen_mock:
+            nxt, info = runner_mod.start_next_in_chain(self.rm, "RM-39", delay_seconds=0)
+        self.assertIsNotNone(nxt)
+        self.assertEqual(nxt.id, "RM-40")
+        self.assertIsNotNone(info)
+        self.assertEqual(info["id"], "RM-40")
+        self.assertEqual(info["pid"], 42424)
+        self.assertTrue(popen_mock.called)
 
     def test_check_stale_ignores_external_absolute_paths_and_resolves_repo_abs_paths(self) -> None:
         (self.repo / "start.sh").write_text("#!/bin/bash\n", encoding="utf-8")

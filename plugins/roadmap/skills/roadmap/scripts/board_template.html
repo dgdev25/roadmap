@@ -6154,13 +6154,20 @@ function renderChainBanner() {
       clearInterval(chainCountdownTimer);
       chainCountdownTimer = null;
       txt.innerHTML = `<strong>Auto-Chain:</strong> Starting <code>${esc(targetNextId)}</code>…`;
-      setTimeout(async () => {
+      const waitAndOpen = async (triesLeft) => {
         await pollBoardState(true);
-        if (fromOpenId && activeId === fromOpenId) {
-          if (activeRunFor(targetNextId)) openModal(targetNextId, "agent");
-          else openModal(fromOpenId, modalTab);
+        if (activeRunFor(targetNextId)) {
+          if (fromOpenId && activeId === fromOpenId) openModal(targetNextId, "agent");
+          return;
         }
-      }, 800);
+        const stillPending = Boolean(ROADMAP_META && ROADMAP_META.pending_chain);
+        if (triesLeft > 0 && stillPending) {
+          setTimeout(() => waitAndOpen(triesLeft - 1), 800);
+          return;
+        }
+        if (fromOpenId && activeId === fromOpenId) openModal(fromOpenId, modalTab);
+      };
+      setTimeout(() => waitAndOpen(4), 600);
     }
   };
   updateText();
