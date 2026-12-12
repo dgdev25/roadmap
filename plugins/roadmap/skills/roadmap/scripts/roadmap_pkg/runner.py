@@ -1566,8 +1566,8 @@ def load_pending_chain(roadmap_path: Path) -> dict | None:
             return None
         start_at = float(data.get("start_at", 0))
         now = time.time()
-        # Expire stale pending entries more than 10s past their scheduled start
-        if start_at > 0 and now > start_at + 10.0:
+        # Expire abandoned pending entries more than 120s past their scheduled start
+        if start_at > 0 and now > start_at + 120.0:
             try:
                 p.unlink()
             except OSError:
@@ -1583,6 +1583,30 @@ def load_pending_chain(roadmap_path: Path) -> dict | None:
         }
     except Exception:
         return None
+
+
+def check_due_pending_chain(roadmap_path: Path) -> tuple[RoadmapItem | None, dict | None]:
+    """If a scheduled Auto-Chain countdown has reached start_at, fire it safely under roadmap_lock."""
+    p = pending_chain_path_for(roadmap_path)
+    if not p.exists() or p.is_symlink():
+        return None, None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return None, None
+    if not isinstance(data, dict) or not data.get("next_id"):
+        return None, None
+    start_at = float(data.get("start_at", 0))
+    if time.time() < start_at:
+        return None, None
+    from_id = str(data.get("from_id", "")).strip()
+    if not load_config(roadmap_path).get("auto_start_chain", False):
+        cancel_pending_chain(roadmap_path)
+        return None, None
+    if not from_id:
+        cancel_pending_chain(roadmap_path)
+        return None, None
+    return start_next_in_chain(roadmap_path, from_id, delay_seconds=0)
 
 
 def cancel_pending_chain(roadmap_path: Path) -> bool:

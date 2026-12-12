@@ -86,6 +86,7 @@ from .runner import (
     add_ticket_comment,
     cancel_active_run,
     cancel_pending_chain,
+    check_due_pending_chain,
     ensure_auto_started,
     find_ticket_mockups,
     last_stopped_stage,
@@ -482,8 +483,21 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             return
         try:
             ensure_auto_started(roadmap_path)
+            started_chain, _ = check_due_pending_chain(roadmap_path)
+            if started_chain:
+                regenerate()
         finally:
             auto_start_lock.release()
+
+    def _chain_watchdog() -> None:
+        while not stop_event.wait(1.0):
+            try:
+                if load_pending_chain(roadmap_path):
+                    maybe_auto_start()
+            except Exception:
+                pass
+
+    threading.Thread(target=_chain_watchdog, daemon=True).start()
 
     maybe_auto_start()
     regenerate(force_write=True)

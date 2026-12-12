@@ -6115,9 +6115,18 @@ function renderChainBanner() {
       modalBtn.textContent = `Run ${cur.next_id} Next (${rem}s) →`;
     }
     if (rem <= 0 && chainCountdownTimer) {
+      const targetNextId = cur.next_id;
+      const fromOpenId = activeId;
       clearInterval(chainCountdownTimer);
       chainCountdownTimer = null;
-      setTimeout(() => pollBoardState(true), 600);
+      txt.innerHTML = `<strong>Auto-Chain:</strong> Starting <code>${esc(targetNextId)}</code>…`;
+      setTimeout(async () => {
+        await pollBoardState(true);
+        if (fromOpenId && activeId === fromOpenId) {
+          if (activeRunFor(targetNextId)) openModal(targetNextId, "agent");
+          else openModal(fromOpenId, modalTab);
+        }
+      }, 800);
     }
   };
   updateText();

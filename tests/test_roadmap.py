@@ -2474,9 +2474,19 @@ class ArchivedTicketTests(unittest.TestCase):
         # During the 10s grace window, PB-02 is still todo and can be cancelled
         self.assertEqual({it.id: it.status for it in roadmap.parse_roadmap(self.rm)}["PB-02"], "todo")
 
-        # When the countdown expires (delay_seconds=0), ONLY PB-02 starts (not ST-01 or PB-03)
+        # Before start_at, check_due_pending_chain does not fire
         with mock.patch.object(runner_mod, "spawn_agent_for_ticket", side_effect=fake_spawn):
-            nxt2, _ = runner_mod.start_next_in_chain(self.rm, "PB-01", delay_seconds=0)
+            due_early, _ = runner_mod.check_due_pending_chain(self.rm)
+        self.assertIsNone(due_early)
+        self.assertEqual(spawned, [])
+
+        # Simulate countdown reaching 0 (start_at in the past) -> server watchdog fires PB-02
+        p_file = runner_mod.pending_chain_path_for(self.rm)
+        pdata = json.loads(p_file.read_text(encoding="utf-8"))
+        pdata["start_at"] = time.time() - 1.0
+        p_file.write_text(json.dumps(pdata), encoding="utf-8")
+        with mock.patch.object(runner_mod, "spawn_agent_for_ticket", side_effect=fake_spawn):
+            nxt2, _ = runner_mod.check_due_pending_chain(self.rm)
         self.assertIsNotNone(nxt2)
         self.assertEqual(nxt2.id, "PB-02")
         self.assertEqual(spawned, ["PB-02"])
