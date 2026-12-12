@@ -2047,10 +2047,16 @@ def merge_and_push_audit_branch(
     if target_branch == default_branch:
         return {"ok": False, "error": "Audit branch cannot be the default branch."}
 
+    # Leftover audit artifacts are saved, but never the tool's own runtime state: roadmap_lock below
+    # creates .roadmap/merge.lock in the repository, and on Windows that locked file can't be read.
+    not_runtime_state = ["--", ".", ":(exclude).roadmap"]
     with roadmap_lock(roadmap_path):
         cur_branch = _git_output(repo_root, ["rev-parse", "--abbrev-ref", "HEAD"]).strip()
-        if cur_branch == target_branch and _git_output(repo_root, ["status", "--porcelain"]).strip():
-            subprocess.run(["git", "-C", str(repo_root), "add", "-A"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if cur_branch == target_branch and _git_output(repo_root, ["status", "--porcelain", *not_runtime_state]).strip():
+            subprocess.run(
+                ["git", "-C", str(repo_root), "add", "-A", *not_runtime_state],
+                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
             c_res = subprocess.run(
                 ["git", "-C", str(repo_root), "commit", "-m", f"chore(audit): save audit artifacts from {target_branch}"],
                 stdout=subprocess.PIPE,

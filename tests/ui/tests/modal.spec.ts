@@ -45,10 +45,10 @@ test.describe("Ticket modal", () => {
     await expect.poll(() => board.readRoadmap()).toContain("Waiting on Stripe keys");
     expect(board.readRoadmap()).toContain("Owner adds live keys to .env");
 
-    // And back to In Progress from the modal.
+    // And back to In Progress from the modal's Status dropdown (it replaced the In Progress button).
     await page.keyboard.press("Escape");
     await card(page, "AA-03").click();
-    await page.locator("#m-actions button", { hasText: "In Progress" }).click();
+    await page.locator("#m-side-status").selectOption("in_progress");
     await expect(column(page, "In Progress").locator('.card[data-id="AA-03"]')).toBeVisible();
     expect(pageErrors).toEqual([]);
   });

@@ -2401,6 +2401,26 @@ class AuditLoopTests(unittest.TestCase):
         local_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
         self.assertEqual(remote_head, local_head)
 
+    def test_merge_audit_branch_saves_artifacts_but_never_commits_roadmap_state(self) -> None:
+        # roadmap_lock creates .roadmap/merge.lock in the repository while the merge runs. Saving the
+        # audit branch's leftover changes must not pick it up: on Windows the locked file can't be
+        # read, so checkout failed; elsewhere it was committed into the default branch.
+        import roadmap_pkg.audit as audit_mod
+
+        def_br = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=self.repo, text=True).strip()
+        subprocess.run(["git", "checkout", "-q", "-b", "audit/run-2026-12-12"], cwd=self.repo, check=True)
+        (self.repo / "fix.txt").write_text("fixed bug\n", encoding="utf-8")
+        commit_all(self.repo, "fix(audit): resolve bug")
+        (self.repo / "audit-report.md").write_text("# Audit\n", encoding="utf-8")  # left uncommitted
+
+        res = audit_mod.merge_and_push_audit_branch(self.rm, push=False)
+        self.assertTrue(res["ok"], res)
+        cur_br = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=self.repo, text=True).strip()
+        self.assertEqual(cur_br, def_br)
+        tracked = subprocess.check_output(["git", "ls-files"], cwd=self.repo, text=True).split()
+        self.assertIn("audit-report.md", tracked)
+        self.assertEqual([p for p in tracked if p.startswith(".roadmap/")], [])
+
 
 class ArchivedTicketTests(unittest.TestCase):
     def setUp(self) -> None:
