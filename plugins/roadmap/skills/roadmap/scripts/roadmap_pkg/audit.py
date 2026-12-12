@@ -846,9 +846,10 @@ _URL_HOST_PREFIX_RE = re.compile(
 _ROADMAP_CHORE_RE = re.compile(r"^(?:chore|docs)\(roadmap\):", re.IGNORECASE)
 
 
-def _extract_ticket_file_refs(it: RoadmapItem) -> list[tuple[str, bool, bool]]:
+def _extract_ticket_file_refs(it: RoadmapItem, repo_root: Path | None = None) -> list[tuple[str, bool, bool]]:
     """Return list of (posix_rel_path, has_line_num, preceded_by_create_verb) preserving case."""
     seen: dict[str, tuple[bool, bool]] = {}
+    repo_prefix = (repo_root.resolve().as_posix().rstrip("/") + "/") if repo_root is not None else ""
     chunks = [it.title or ""] + list(it.details or [])
     for chunk in chunks:
         for m in _STALE_PATH_RE.finditer(chunk):
@@ -861,6 +862,13 @@ def _extract_ticket_file_refs(it: RoadmapItem) -> list[tuple[str, bool, bool]]:
             if raw_fp.startswith("./"):
                 raw_fp = raw_fp[2:]
             fp = raw_fp.replace("\\", "/")
+            # Handle absolute POSIX paths (e.g. /data/dev/repo/start.sh) without false-positive missing-file flags
+            if start > 0 and chunk[start - 1] == "/":
+                abs_fp = "/" + fp.lstrip("/")
+                if repo_prefix and abs_fp.startswith(repo_prefix):
+                    fp = abs_fp[len(repo_prefix):]
+                else:
+                    continue
             if not fp or _URL_HOST_PREFIX_RE.match(fp):
                 continue
             fp_lower = fp.lower()
@@ -1039,7 +1047,7 @@ def check_stale_tickets(roadmap_path: Path) -> dict:
                 })
 
         # 3. Missing / deleted file paths referenced in open tickets
-        for fp, has_line, is_create in _extract_ticket_file_refs(it):
+        for fp, has_line, is_create in _extract_ticket_file_refs(it, repo_root=repo_root):
             target = repo_root / fp
             if target.exists():
                 continue
@@ -2050,15 +2058,15 @@ def run_audit_task(
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     env=env,
-                    bufsize=1,
                 )
                 assert proc.stdout is not None
                 delta_buf: list[str] = []
-                for raw_line in proc.stdout:
-                    decoded = raw_line.decode("utf-8", errors="replace")
-                    for formatted in _format_stream_line(actual_cli, decoded, delta_buf):
-                        lf.write((formatted + "\n").encode("utf-8"))
-                        lf.flush()
+                with proc.stdout:
+                    for raw_line in proc.stdout:
+                        decoded = raw_line.decode("utf-8", errors="replace")
+                        for formatted in _format_stream_line(actual_cli, decoded, delta_buf):
+                            lf.write((formatted + "\n").encode("utf-8"))
+                            lf.flush()
                 if delta_buf:
                     rem = "".join(delta_buf).strip()
                     if rem:

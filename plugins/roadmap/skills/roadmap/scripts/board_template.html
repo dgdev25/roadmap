@@ -1394,6 +1394,7 @@
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
         <button class="btn" id="stale-cancel" type="button">Dismiss</button>
+        <button class="btn" id="stale-archive" type="button" disabled title="Archive selected obsolete or duplicate tickets (preserves history in ROADMAP.md)">Archive Selected (0)</button>
         <button class="btn btn-primary" id="stale-apply" type="button" disabled>Mark Selected Done (0)</button>
       </div>
     </div>
@@ -1840,6 +1841,7 @@ function staleKindLabel(kind) {
 
 function syncStaleApplyBtn() {
   const applyBtn = document.getElementById("stale-apply");
+  const archBtn = document.getElementById("stale-archive");
   const selAllBtn = document.getElementById("stale-select-all");
   const entries = visibleStaleEntries(staleReport);
   const validSel = [...staleSelected].filter((id) => entries.some((e) => e.id.toUpperCase() === id));
@@ -1847,6 +1849,10 @@ function syncStaleApplyBtn() {
   if (applyBtn) {
     applyBtn.disabled = staleBusy || staleSelected.size === 0;
     applyBtn.textContent = `Mark Selected Done (${staleSelected.size})`;
+  }
+  if (archBtn) {
+    archBtn.disabled = staleBusy || staleSelected.size === 0;
+    archBtn.textContent = `Archive Selected (${staleSelected.size})`;
   }
   if (selAllBtn) {
     selAllBtn.hidden = entries.length === 0;
@@ -1991,19 +1997,25 @@ async function runStaleCheck(mode = "deterministic") {
   }
 }
 
-async function applySelectedStale() {
+async function applySelectedStale(action = "done") {
   const entries = visibleStaleEntries(staleReport).filter((e) => staleSelected.has(e.id.toUpperCase()));
   if (!entries.length) return;
   const applyBtn = document.getElementById("stale-apply");
+  const archBtn = document.getElementById("stale-archive");
   if (applyBtn) {
     applyBtn.disabled = true;
-    applyBtn.textContent = "Marking Done...";
+    if (action === "done") applyBtn.textContent = "Marking Done...";
+  }
+  if (archBtn) {
+    archBtn.disabled = true;
+    if (action === "archive") archBtn.textContent = "Archiving...";
   }
   try {
     const res = await fetch("/api/check-stale/apply", {
       method: "POST",
       headers: apiHeaders(),
       body: JSON.stringify({
+        action,
         tickets: entries.map((e) => ({
           id: e.id,
           sha: e.suggested_sha || "",
@@ -2080,7 +2092,9 @@ async function applySelectedStale() {
     };
   }
   const applyBtn = document.getElementById("stale-apply");
-  if (applyBtn) applyBtn.onclick = applySelectedStale;
+  if (applyBtn) applyBtn.onclick = () => applySelectedStale("done");
+  const archBtn = document.getElementById("stale-archive");
+  if (archBtn) archBtn.onclick = () => applySelectedStale("archive");
   renderStaleBanner();
 })();
 

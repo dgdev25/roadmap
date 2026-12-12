@@ -1042,6 +1042,9 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 if not ok or not isinstance(incoming, dict) or not isinstance(incoming.get("tickets"), list):
                     self._send_json(400, {"ok": False, "error": "Invalid JSON body; expected {\"tickets\": [...]}"})
                     return
+                action = str(incoming.get("action", "done")).strip().lower()
+                if action not in ("done", "archive"):
+                    action = "done"
                 marked: list[str] = []
                 errors: list[dict] = []
                 with roadmap_lock(roadmap_path):
@@ -1064,6 +1067,17 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         match_it = by_id.get(tid.upper())
                         if not match_it:
                             errors.append({"id": tid, "error": f"Ticket '{tid}' not found"})
+                            continue
+                        if action == "archive":
+                            if match_it.status == "archived":
+                                continue
+                            try:
+                                updated = set_item_status(roadmap_path, match_it.id, "archived", None)
+                            except RuntimeError as exc:
+                                errors.append({"id": match_it.id, "error": str(exc)})
+                                continue
+                            if updated:
+                                marked.append(match_it.id)
                             continue
                         if match_it.status == "done":
                             continue

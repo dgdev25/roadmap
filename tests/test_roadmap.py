@@ -2497,6 +2497,18 @@ class ArchivedTicketTests(unittest.TestCase):
         self.assertEqual(by_id["ST-01"].status, "todo")
         self.assertEqual(by_id["PB-03"].status, "todo")
 
+    def test_check_stale_ignores_external_absolute_paths_and_resolves_repo_abs_paths(self) -> None:
+        (self.repo / "start.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+        repo_abs = (self.repo / "start.sh").resolve().as_posix()
+        self.rm.write_text(
+            "# Roadmap\n\n## Now\n"
+            "- [ ] `AB-01` Fix startup script\n"
+            f"  - **Blocked:** Local edits in {repo_abs} and /tmp/external/notes.md\n",
+            encoding="utf-8",
+        )
+        report = roadmap.check_stale_tickets(self.rm)
+        self.assertEqual(report["stale"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
