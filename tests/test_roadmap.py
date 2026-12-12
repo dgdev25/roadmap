@@ -2529,6 +2529,66 @@ class ArchivedTicketTests(unittest.TestCase):
         self.assertEqual(info["pid"], 42424)
         self.assertTrue(popen_mock.called)
 
+    def test_start_next_in_chain_auto_enriches_bare_ticket_and_rolls_back_on_spawn_failure(self) -> None:
+        import roadmap_pkg.audit as audit_mod
+        import roadmap_pkg.runner as runner_mod
+
+        self.rm.write_text(
+            "# Roadmap\n\n## Now\n"
+            "- [x] `CH-01` Done foundation\n"
+            "- [ ] `CH-02` Bare title only chained ticket [depends: CH-01]\n",
+            encoding="utf-8",
+        )
+        commit_all(self.repo, "add ch-02")
+        roadmap.save_config(self.rm, {"auto_start": False, "auto_start_chain": True})
+        spawned_items: list[roadmap.RoadmapItem] = []
+
+        def fake_enrich_cmd(cli: str, prompt: str, model: str | None = None):
+            payload = json.dumps({
+                "enriched": [{
+                    "id": "CH-02",
+                    "status_check": "needed",
+                    "stale_reason": "",
+                    "stale_sha": "",
+                    "title": "Bare title only chained ticket",
+                    "story": "As a developer, I want CH-02 enriched so agents have full context.",
+                    "technical_context": "Adds implementation on top of CH-01.",
+                    "files": ["ROADMAP.md"],
+                    "verify": "python3 -m unittest",
+                    "guardrails": "Keep CH-01 working.",
+                }]
+            })
+            return cli, [sys.executable, "-c", "import sys; print(sys.argv[1])", payload]
+
+        def fake_spawn(rm_path, item, **_kwargs):
+            spawned_items.append(item)
+            return {"id": item.id, "pid": 51515}
+
+        with mock.patch.object(roadmap, "command_for_cli", side_effect=fake_enrich_cmd), \
+             mock.patch.object(audit_mod, "detect_installed_clis", return_value=["claude"]), \
+             mock.patch.object(roadmap, "spawn_agent_for_ticket", side_effect=fake_spawn):
+            nxt, info = runner_mod.start_next_in_chain(self.rm, "CH-01", delay_seconds=0)
+        self.assertIsNotNone(nxt)
+        self.assertIsNotNone(info)
+        self.assertEqual(len(spawned_items), 1)
+        self.assertIn("Enriched", spawned_items[0].tags)
+        raw = self.rm.read_text(encoding="utf-8")
+        self.assertIn("As a developer, I want CH-02 enriched", raw)
+
+        # Now verify rollback from in_progress back to todo if spawning raises or returns None
+        self.rm.write_text(
+            "# Roadmap\n\n## Now\n"
+            "- [x] `CH-01` Done foundation\n"
+            "- [ ] `CH-03` Detailed ticket [depends: CH-01]\n"
+            "  - **Story:** As a dev, I want X so I can Y.\n",
+            encoding="utf-8",
+        )
+        with mock.patch.object(roadmap, "spawn_agent_for_ticket", side_effect=RuntimeError("boom")):
+            nxt_fail, info_fail = runner_mod.start_next_in_chain(self.rm, "CH-01", delay_seconds=0)
+        self.assertIsNone(nxt_fail)
+        self.assertIsNone(info_fail)
+        self.assertEqual({it.id: it.status for it in roadmap.parse_roadmap(self.rm)}["CH-03"], "todo")
+
     def test_check_stale_ignores_external_absolute_paths_and_resolves_repo_abs_paths(self) -> None:
         (self.repo / "start.sh").write_text("#!/bin/bash\n", encoding="utf-8")
         repo_abs = (self.repo / "start.sh").resolve().as_posix()

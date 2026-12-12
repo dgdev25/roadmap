@@ -4521,6 +4521,27 @@ function openModal(id, preferredTab) {
     form.querySelector("#m-blk-reason").focus();
   };
 
+  const analyzeChainFor = (targetIt) => {
+    const byIdMap = new Map(ITEMS.filter((x) => x.status !== "archived").map((x) => [x.id.toUpperCase(), x]));
+    const prereqs = (targetIt.depends_on || []).map((d) => byIdMap.get(String(d).toUpperCase())).filter(Boolean).sort((a, b) => a.order - b.order);
+    const nextDeps = ITEMS.filter((x) => x.status !== "archived" && (x.depends_on || []).some((d) => String(d).toUpperCase() === targetIt.id.toUpperCase())).sort((a, b) => a.order - b.order);
+    const inChain = prereqs.length > 0 || nextDeps.length > 0;
+    let earliestUnmet = null;
+    if (targetIt.waiting_on && targetIt.waiting_on.length > 0) {
+      let cur = targetIt;
+      const seen = new Set([cur.id.toUpperCase()]);
+      while (cur && cur.waiting_on && cur.waiting_on.length > 0) {
+        const nxtId = String(cur.waiting_on[0]).toUpperCase();
+        if (seen.has(nxtId) || !byIdMap.has(nxtId)) break;
+        seen.add(nxtId);
+        cur = byIdMap.get(nxtId);
+      }
+      if (cur && cur.id.toUpperCase() !== targetIt.id.toUpperCase()) earliestUnmet = cur;
+    }
+    return { prereqs, nextDeps, inChain, earliestUnmet };
+  };
+  const chainInfo = analyzeChainFor(it);
+
   renderModalBody();
   const actionsEl = document.getElementById("m-actions");
   if (actionsEl) {
@@ -4543,22 +4564,7 @@ function openModal(id, preferredTab) {
       const runningLock = isRunningHere
         ? { disabled: true, title: "Agent is running — cancel the run first to change status" }
         : {};
-      const byIdMap = new Map(ITEMS.filter((x) => x.status !== "archived").map((x) => [x.id.toUpperCase(), x]));
-      const prereqs = (it.depends_on || []).map((d) => byIdMap.get(String(d).toUpperCase())).filter(Boolean).sort((a, b) => a.order - b.order);
-      const nextDeps = ITEMS.filter((x) => x.status !== "archived" && (x.depends_on || []).some((d) => String(d).toUpperCase() === it.id.toUpperCase())).sort((a, b) => a.order - b.order);
-      const inChain = prereqs.length > 0 || nextDeps.length > 0;
-      let earliestUnmet = null;
-      if (it.waiting_on && it.waiting_on.length > 0) {
-        let cur = it;
-        const seen = new Set([cur.id.toUpperCase()]);
-        while (cur && cur.waiting_on && cur.waiting_on.length > 0) {
-          const nxtId = String(cur.waiting_on[0]).toUpperCase();
-          if (seen.has(nxtId) || !byIdMap.has(nxtId)) break;
-          seen.add(nxtId);
-          cur = byIdMap.get(nxtId);
-        }
-        if (cur && cur.id.toUpperCase() !== it.id.toUpperCase()) earliestUnmet = cur;
-      }
+      const { nextDeps, inChain, earliestUnmet } = chainInfo;
       const isTitleOnlyTicket = (targetIt) => !(
         (Array.isArray(targetIt.details) && targetIt.details.some((d) => String(d || "").trim()))
         || (targetIt.story && String(targetIt.story).trim())
@@ -4691,10 +4697,7 @@ function openModal(id, preferredTab) {
       }
     }
   }
-  const byIdNav = new Map(ITEMS.filter((x) => x.status !== "archived").map((x) => [x.id.toUpperCase(), x]));
-  const navPrereqs = (it.depends_on || []).map((d) => byIdNav.get(String(d).toUpperCase())).filter(Boolean).sort((a, b) => a.order - b.order);
-  const navNextDeps = ITEMS.filter((x) => x.status !== "archived" && (x.depends_on || []).some((d) => String(d).toUpperCase() === it.id.toUpperCase())).sort((a, b) => a.order - b.order);
-  const navInChain = navPrereqs.length > 0 || navNextDeps.length > 0;
+  const { prereqs: navPrereqs, nextDeps: navNextDeps, inChain: navInChain } = chainInfo;
   const prevBtn = document.getElementById("m-prev");
   const nextBtn = document.getElementById("m-next");
   if (navInChain) {

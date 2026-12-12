@@ -482,10 +482,16 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
         if not auto_start_lock.acquire(blocking=False):
             return
         try:
-            ensure_auto_started(roadmap_path)
-            started_chain, _ = check_due_pending_chain(roadmap_path)
-            if started_chain:
-                regenerate()
+            try:
+                ensure_auto_started(roadmap_path)
+            except Exception as exc:
+                sys.stderr.write(f"[roadmap] auto-start error: {exc}\n")
+            try:
+                started_chain, _ = check_due_pending_chain(roadmap_path)
+                if started_chain:
+                    regenerate()
+            except Exception as exc:
+                sys.stderr.write(f"[roadmap] auto-chain error: {exc}\n")
         finally:
             auto_start_lock.release()
 

@@ -1668,9 +1668,9 @@ def start_next_in_chain(
     *,
     delay_seconds: int = 0,
 ) -> tuple[RoadmapItem | None, dict | None]:
-    """Promote and spawn the next ready direct dependent in the same dependency chain (optionally after a grace delay)."""
+    """Promote, auto-enrich if bare, and spawn the next ready direct dependent in the same chain."""
     cfg = load_config(roadmap_path)
-    max_p = clamp_max_parallel(cfg.get("max_parallel", 1))
+    max_p = clamp_max_parallel(cfg.get("max_parallel", 1)) if cfg.get("worktrees", True) else 1
     with roadmap_lock(roadmap_path):
         running = active_runs_info(roadmap_path)
         if len(running) >= max_p:
@@ -1683,6 +1683,7 @@ def start_next_in_chain(
                 it for it in items
                 if it.status == "todo"
                 and not it.waiting_on
+                and not _is_owner_gated(it)
                 and it.id.upper() not in running_ids
                 and any(d.upper() == fin_u for d in it.depends_on)
             ),
@@ -1703,8 +1704,50 @@ def start_next_in_chain(
             _spawn_chain_delay_worker(roadmap_path, finished_id, nxt.id, int(delay_seconds))
             return nxt, {"scheduled": True, "delay_seconds": int(delay_seconds), "next_id": nxt.id}
         cancel_pending_chain(roadmap_path)
+
+    # Auto-enrich bare title-only chained tickets before starting (never pauses the chain)
+    enrich_note = ""
+    try:
+        from . import audit as _audit_mod
+        if _audit_mod._is_title_only_item(nxt):
+            nxt, enrich_state = _audit_mod.auto_enrich_ticket_if_bare(roadmap_path, nxt)
+            if enrich_state == "enriched":
+                enrich_note = "Auto-enriched bare ticket before starting chain step."
+    except Exception:
+        pass
+
+    with roadmap_lock(roadmap_path):
+        running_now = active_runs_info(roadmap_path)
+        if len(running_now) >= max_p:
+            return None, None
+        cur_items = parse_roadmap(roadmap_path)
+        cur_nxt = next((i for i in cur_items if i.id.upper() == nxt.id.upper()), None)
+        if not cur_nxt or cur_nxt.status != "todo" or cur_nxt.waiting_on:
+            return None, None
+        nxt = cur_nxt
         set_item_status(roadmap_path, nxt.id, "in_progress", None)
-    run_info = resolve_override("spawn_agent_for_ticket", spawn_agent_for_ticket)(roadmap_path, nxt)
+
+    if enrich_note:
+        try:
+            add_ticket_comment(roadmap_path, nxt.id, enrich_note, author="System", role="system", kind="activity")
+        except Exception:
+            pass
+
+    try:
+        run_info = resolve_override("spawn_agent_for_ticket", spawn_agent_for_ticket)(roadmap_path, nxt)
+    except Exception as exc:
+        run_info = None
+        try:
+            add_ticket_comment(roadmap_path, nxt.id, f"Auto-Chain spawn failed: {exc}", author="System", role="system", kind="activity")
+        except Exception:
+            pass
+    if not run_info:
+        with roadmap_lock(roadmap_path):
+            cur_items = parse_roadmap(roadmap_path)
+            cur_nxt = next((i for i in cur_items if i.id.upper() == nxt.id.upper()), None)
+            if cur_nxt and cur_nxt.status == "in_progress":
+                set_item_status(roadmap_path, nxt.id, "todo", None)
+        return None, None
     return nxt, run_info
 
 

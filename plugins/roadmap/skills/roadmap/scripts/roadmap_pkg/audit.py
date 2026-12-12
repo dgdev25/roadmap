@@ -1533,6 +1533,44 @@ _ENRICH_MANAGED_RE = re.compile(
 )
 
 
+def _is_title_only_item(it: RoadmapItem) -> bool:
+    if any(str(d or "").strip() for d in (it.details or [])):
+        return False
+    st = _extract_structured_sections(it.title, it.details)
+    return not any([
+        (st.get("story") or "").strip(),
+        st.get("technical_context"),
+        st.get("files"),
+        (st.get("verify") or "").strip(),
+        (st.get("guardrails") or "").strip(),
+        st.get("criteria"),
+    ])
+
+
+def auto_enrich_ticket_if_bare(roadmap_path: Path, item: RoadmapItem) -> tuple[RoadmapItem, str]:
+    """If `item` only has a title, silently enrich it via Planner LLM without pausing."""
+    if not _is_title_only_item(item):
+        return item, "skipped"
+    try:
+        draft_res = draft_ticket_enrichments(roadmap_path, [item.id])
+    except Exception as exc:
+        return item, f"error: {exc}"
+    if not draft_res.get("ok"):
+        return item, str(draft_res.get("error") or "enrichment failed")
+    drafts = [d for d in (draft_res.get("drafts") or []) if str(d.get("id", "")).upper() == item.id.upper()]
+    if not drafts:
+        return item, "no draft returned"
+    d = drafts[0]
+    has_fields = any([d.get("story"), d.get("technical_context"), d.get("files"), d.get("verify"), d.get("guardrails")])
+    if not has_fields:
+        return item, str(d.get("stale_reason") or "no structured fields returned")
+    apply_res = apply_ticket_enrichments(roadmap_path, [d])
+    if not apply_res.get("ok"):
+        return item, str(apply_res.get("error") or "apply failed")
+    refreshed = next((i for i in parse_roadmap(roadmap_path) if i.id.upper() == item.id.upper()), None)
+    return (refreshed or item), "enriched"
+
+
 def apply_ticket_enrichments(roadmap_path: Path, drafts: list[dict]) -> dict:
     """Safely write approved enriched ticket sections into ROADMAP.md while preserving IDs, tags, and depends."""
     if not drafts:
