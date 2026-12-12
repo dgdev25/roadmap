@@ -83,4 +83,4 @@ claude plugin validate . && claude plugin validate plugins/roadmap --strict
 - **No AI attribution anywhere in history.** That rules out `Co-Authored-By:` lines naming an AI model, session links such as `Claude-Session:` or claude.ai/code URLs, and "Generated with ..." footers. It applies to commit messages and PR descriptions, even if your tooling adds these lines by default. Naming a supported CLI in the content is fine (for example `fix(claude): ...`).
 - Use Conventional Commit subjects, as in the history: `feat(scope): ...`, `fix(scope): ...`, `docs: ...`, `test: ...`, `ci: ...`.
 - One logical change per commit, with a body that says why.
-- PRs target `main`. CI must be green on Ubuntu, macOS and Windows.
+- PRs target `main`. CI must be green on Ubuntu and Windows. PRs and pushes to `main` run no macOS jobs unless the PR has the `ci:macos-full` label; every macOS job that runs must pass, but one that GitHub never started (no runner was assigned) does not block a PR or a push to `main`. The nightly full macOS run must be green. See [docs/development.md](docs/development.md#macos-coverage).
