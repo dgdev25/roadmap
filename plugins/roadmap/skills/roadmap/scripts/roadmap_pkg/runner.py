@@ -1549,6 +1549,34 @@ def ensure_auto_started(roadmap_path: Path) -> tuple[RoadmapItem | None, dict | 
 
 
 
+def start_next_in_chain(roadmap_path: Path, finished_id: str) -> tuple[RoadmapItem | None, dict | None]:
+    """Promote and spawn the next ready direct dependent in the same dependency chain."""
+    cfg = load_config(roadmap_path)
+    max_p = clamp_max_parallel(cfg.get("max_parallel", 1))
+    with roadmap_lock(roadmap_path):
+        running = active_runs_info(roadmap_path)
+        if len(running) >= max_p:
+            return None, None
+        running_ids = {str(r.get("id", "")).upper() for r in running}
+        items = parse_roadmap(roadmap_path)
+        fin_u = finished_id.strip().upper()
+        nxt = next(
+            (
+                it for it in items
+                if it.status == "todo"
+                and not it.waiting_on
+                and it.id.upper() not in running_ids
+                and any(d.upper() == fin_u for d in it.depends_on)
+            ),
+            None,
+        )
+        if not nxt:
+            return None, None
+        set_item_status(roadmap_path, nxt.id, "in_progress", None)
+    run_info = spawn_agent_for_ticket(roadmap_path, nxt.id)
+    return nxt, run_info
+
+
 def finish_active(
     roadmap_path: Path,
     summary: str | None,
@@ -1607,6 +1635,8 @@ def finish_active(
     next_started = None
     if cfg.get("auto_start"):
         next_started, _ = ensure_auto_started(roadmap_path)
+    elif cfg.get("auto_start_chain"):
+        next_started, _ = start_next_in_chain(roadmap_path, active.id)
     return active, next_started
 
 

@@ -153,6 +153,7 @@ def load_config(roadmap_path: Path) -> dict:
             if isinstance(data, dict):
                 out = dict(data)
                 out["auto_start"] = bool(out.get("auto_start", False))
+                out["auto_start_chain"] = bool(out.get("auto_start_chain", False))
                 out["worktrees"] = bool(out.get("worktrees", True))
                 out["plan_approval"] = bool(out.get("plan_approval", False))
                 out["mockup_first"] = bool(out.get("mockup_first", True))
@@ -163,6 +164,7 @@ def load_config(roadmap_path: Path) -> dict:
             pass
     return {
         "auto_start": False,
+        "auto_start_chain": False,
         "worktrees": True,
         "plan_approval": False,
         "mockup_first": True,
@@ -176,6 +178,7 @@ def save_config(roadmap_path: Path, updates: dict) -> dict:
     merged = load_config(roadmap_path)
     merged.update(updates)
     merged["auto_start"] = bool(merged.get("auto_start", False))
+    merged["auto_start_chain"] = bool(merged.get("auto_start_chain", False))
     merged["worktrees"] = bool(merged.get("worktrees", True))
     merged["plan_approval"] = bool(merged.get("plan_approval", False))
     merged["mockup_first"] = bool(merged.get("mockup_first", True))

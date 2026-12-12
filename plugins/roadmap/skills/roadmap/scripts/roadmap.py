@@ -251,6 +251,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_agents.add_argument("--auto-push", dest="auto_push", choices=["on", "off"], default=None, help="Auto-commit ROADMAP.md and push to origin after finishing a ticket (default: off)")
     p_agents.add_argument("--auto-failover", dest="auto_failover", choices=["on", "off"], default=None, help="Automatically fail over a stage to another installed CLI if its pinned agent fails (default: off)")
     p_agents.add_argument("--check-stale-on-startup", dest="check_stale_on_startup", choices=["on", "off"], default=None, help="Run fast deterministic stale-ticket check when the board server starts (default: off)")
+    p_agents.add_argument("--auto-start-chain", dest="auto_start_chain", choices=["on", "off"], default=None, help="Automatically start the next ready ticket in the same dependency chain when a ticket finishes (default: off)")
     p_agents.add_argument("--timeout", type=int, default=None, help="Per-stage timeout in seconds (0 disables, default: 1800)")
     p_agents.add_argument("--max-parallel", type=int, default=None, help="Max concurrent ticket worktree pipelines (default: 1)")
     p_agents.add_argument("file", nargs="?", default="ROADMAP.md")
@@ -424,6 +425,8 @@ def main() -> int:
             save_config(roadmap_path, {"auto_push": args.auto_push == "on"})
         if getattr(args, "auto_failover", None) is not None:
             save_config(roadmap_path, {"auto_failover": args.auto_failover == "on"})
+        if getattr(args, "auto_start_chain", None) is not None:
+            save_config(roadmap_path, {"auto_start_chain": args.auto_start_chain == "on"})
         if getattr(args, "check_stale_on_startup", None) is not None:
             save_config(roadmap_path, {"check_stale_on_startup": args.check_stale_on_startup == "on"})
         if getattr(args, "timeout", None) is not None:

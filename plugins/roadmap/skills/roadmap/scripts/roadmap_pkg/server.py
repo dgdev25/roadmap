@@ -94,6 +94,7 @@ from .runner import (
     resume_ticket,
     server_state_path,
     spawn_agent_for_ticket,
+    start_next_in_chain,
 )
 from .storage import (
     _is_safe_contained_path,
@@ -235,6 +236,7 @@ def build_board_state(
         "updated_at": now_str,
         "roadmap_path": str(roadmap_path.resolve()),
         "auto_start": bool(cfg.get("auto_start", False)),
+        "auto_start_chain": bool(cfg.get("auto_start_chain", False)),
         "worktrees": bool(cfg.get("worktrees", True)),
         "plan_approval": bool(cfg.get("plan_approval", False)),
         "mockup_first": bool(cfg.get("mockup_first", True)),
@@ -259,6 +261,7 @@ def build_board_state(
         {
             "items": enriched,
             "auto_start": meta["auto_start"],
+            "auto_start_chain": meta["auto_start_chain"],
             "worktrees": meta["worktrees"],
             "plan_approval": meta["plan_approval"],
             "auto_failover": meta["auto_failover"],
@@ -955,6 +958,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     updates["auto_failover"] = bool(incoming.get("auto_failover"))
                 if "check_stale_on_startup" in incoming:
                     updates["check_stale_on_startup"] = bool(incoming.get("check_stale_on_startup"))
+                if "auto_start_chain" in incoming:
+                    updates["auto_start_chain"] = bool(incoming.get("auto_start_chain"))
                 if "max_parallel" in incoming:
                     updates["max_parallel"] = clamp_max_parallel(incoming.get("max_parallel"))
                 if isinstance(incoming.get("audit"), dict):
@@ -986,6 +991,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "auto_push": bool(saved.get("auto_push", False)),
                     "auto_failover": bool(saved.get("auto_failover", False)),
                     "check_stale_on_startup": bool(saved.get("check_stale_on_startup", False)),
+                    "auto_start_chain": bool(saved.get("auto_start_chain", False)),
                     "installed_clis": installed,
                 })
             elif path == "/api/resequence":
@@ -1261,20 +1267,24 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 except Exception:
                     pass
                 push_msg = ""
-                if new_status == "done" and load_config(roadmap_path).get("auto_push"):
-                    push_ok, push_msg = auto_commit_and_push_roadmap(roadmap_path, match_it.id)
-                    if push_msg:
-                        try:
-                            add_ticket_comment(
-                                roadmap_path,
-                                match_it.id,
-                                push_msg if push_ok else f"Warning: {push_msg}",
-                                author="System",
-                                role="system",
-                                kind="activity",
-                            )
-                        except Exception:
-                            pass
+                if new_status == "done":
+                    cfg_done = load_config(roadmap_path)
+                    if cfg_done.get("auto_push"):
+                        push_ok, push_msg = auto_commit_and_push_roadmap(roadmap_path, match_it.id)
+                        if push_msg:
+                            try:
+                                add_ticket_comment(
+                                    roadmap_path,
+                                    match_it.id,
+                                    push_msg if push_ok else f"Warning: {push_msg}",
+                                    author="System",
+                                    role="system",
+                                    kind="activity",
+                                )
+                            except Exception:
+                                pass
+                    if cfg_done.get("auto_start_chain") and not cfg_done.get("auto_start"):
+                        start_next_in_chain(roadmap_path, match_it.id)
                 regenerate()
                 self._send_json(200, {"ok": True, "id": match_it.id, "status": new_status, "merged_branch": merged_branch, "push_message": push_msg})
             elif path.startswith("/api/ticket/") and path.endswith("/start"):

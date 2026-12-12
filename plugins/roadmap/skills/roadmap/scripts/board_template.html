@@ -1304,6 +1304,19 @@
               <span id="ag-check-stale-startup-lbl">OFF</span>
             </label>
           </div>
+          <div class="setting-row" style="margin-top:8px;">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:var(--ink);">Auto-Start Next in Chain</div>
+              <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
+                <strong>ON:</strong> When a ticket in a dependency chain finishes, automatically starts the next ready linked ticket in that chain (stops cleanly at the end of the chain or on human gates).<br />
+                <strong>OFF:</strong> Waits for you to click <strong>Run &lt;ID&gt; Next</strong> manually.
+              </div>
+            </div>
+            <label class="toggle-lbl" for="ag-auto-chain-btn">
+              <button type="button" role="switch" aria-checked="false" id="ag-auto-chain-btn" class="toggle-switch"></button>
+              <span id="ag-auto-chain-lbl">OFF</span>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -4578,6 +4591,43 @@ function openModal(id, preferredTab) {
         if (it.status !== "blocked" && it.status !== "done") addAction("Block", "btn-block", showBlockForm, runningLock);
         if (it.status !== "done") addAction("Mark Done", "btn-done", () => setStatus("done", "Done"), runningLock);
         addAction("Archive", "", () => setStatus("archived", "Archived"), runningLock);
+        if (inChain) {
+          const lbl = document.createElement("label");
+          lbl.className = "toggle-lbl";
+          lbl.style.marginLeft = "6px";
+          lbl.title = "Automatically start the next ready linked ticket in this dependency chain when a step finishes";
+          const sw = document.createElement("button");
+          sw.type = "button";
+          sw.setAttribute("role", "switch");
+          sw.id = "m-auto-chain-btn";
+          sw.className = "toggle-switch";
+          sw.setAttribute("aria-checked", currentAutoStartChain ? "true" : "false");
+          const txt = document.createElement("span");
+          txt.textContent = "Auto-Chain";
+          sw.onclick = async () => {
+            const nextVal = !currentAutoStartChain;
+            sw.disabled = true;
+            try {
+              const res = await fetch("/api/agents", {
+                method: "POST",
+                headers: apiHeaders(),
+                body: JSON.stringify({ auto_start_chain: nextVal }),
+              });
+              if (res.ok) {
+                currentAutoStartChain = nextVal;
+                sw.setAttribute("aria-checked", nextVal ? "true" : "false");
+                showToast(`Auto-Start Chain ${nextVal ? "enabled" : "disabled"}`);
+              } else {
+                showToast("Could not update Auto-Start Chain.", "danger");
+              }
+            } finally {
+              sw.disabled = false;
+            }
+          };
+          lbl.appendChild(sw);
+          lbl.appendChild(txt);
+          actionsEl.appendChild(lbl);
+        }
       }
     }
   }
@@ -4661,6 +4711,8 @@ let currentAutoFailover = (ROADMAP_META && typeof ROADMAP_META.auto_failover ===
 let draftAutoFailover = currentAutoFailover;
 let currentCheckStaleOnStartup = (ROADMAP_META && typeof ROADMAP_META.check_stale_on_startup === "boolean") ? ROADMAP_META.check_stale_on_startup : false;
 let draftCheckStaleOnStartup = currentCheckStaleOnStartup;
+let currentAutoStartChain = (ROADMAP_META && typeof ROADMAP_META.auto_start_chain === "boolean") ? ROADMAP_META.auto_start_chain : false;
+let draftAutoStartChain = currentAutoStartChain;
 
 function populateModelSelect(role, cli, selectedVal) {
   const sel = document.getElementById(`ag-model-${role}`);
@@ -4834,6 +4886,12 @@ function syncCheckStaleStartupSwitch() {
   if (btn) btn.setAttribute("aria-checked", draftCheckStaleOnStartup ? "true" : "false");
   if (lbl) lbl.textContent = draftCheckStaleOnStartup ? "ON" : "OFF";
 }
+function syncAutoChainSwitch() {
+  const btn = document.getElementById("ag-auto-chain-btn");
+  const lbl = document.getElementById("ag-auto-chain-lbl");
+  if (btn) btn.setAttribute("aria-checked", draftAutoStartChain ? "true" : "false");
+  if (lbl) lbl.textContent = draftAutoStartChain ? "ON" : "OFF";
+}
 
 function openAgentsModal() {
   agentsOpen = true;
@@ -4899,6 +4957,8 @@ function openAgentsModal() {
   syncAutoFailoverSwitch();
   draftCheckStaleOnStartup = currentCheckStaleOnStartup;
   syncCheckStaleStartupSwitch();
+  draftAutoStartChain = currentAutoStartChain;
+  syncAutoChainSwitch();
   renderAgentsPreview();
   if (!modelsLoaded) fetchDiscoveredModels(false);
   lastAgentsTrigger = document.activeElement;
@@ -4955,6 +5015,11 @@ document.getElementById("ag-auto-failover-btn").onclick = () => {
 document.getElementById("ag-check-stale-startup-btn").onclick = () => {
   draftCheckStaleOnStartup = !draftCheckStaleOnStartup;
   syncCheckStaleStartupSwitch();
+  renderAgentsPreview();
+};
+document.getElementById("ag-auto-chain-btn").onclick = () => {
+  draftAutoStartChain = !draftAutoStartChain;
+  syncAutoChainSwitch();
   renderAgentsPreview();
 };
 document.querySelectorAll("[data-agtab]").forEach((tab) => {
@@ -5026,6 +5091,7 @@ document.getElementById("ag-save").onclick = () => {
     auto_push: draftAutoPush,
     auto_failover: draftAutoFailover,
     check_stale_on_startup: draftCheckStaleOnStartup,
+    auto_start_chain: draftAutoStartChain,
   };
   if (location.protocol !== "http:" && location.protocol !== "https:") {
     showToast("Static view: start the local board server (roadmap.py serve) to save settings.");
@@ -5048,6 +5114,7 @@ document.getElementById("ag-save").onclick = () => {
       if (d && typeof d.auto_push === "boolean") currentAutoPush = d.auto_push;
       if (d && typeof d.auto_failover === "boolean") currentAutoFailover = d.auto_failover;
       if (d && typeof d.check_stale_on_startup === "boolean") currentCheckStaleOnStartup = d.check_stale_on_startup;
+      if (d && typeof d.auto_start_chain === "boolean") currentAutoStartChain = d.auto_start_chain;
       updateAgentsBtnLabel();
       closeAgentsModal();
       showToast("Saved Agent & Pipeline settings.");
@@ -5892,6 +5959,7 @@ async function pollBoardState(force = false) {
     if (typeof ROADMAP_META.auto_push === "boolean") currentAutoPush = ROADMAP_META.auto_push;
     if (typeof ROADMAP_META.auto_failover === "boolean") currentAutoFailover = ROADMAP_META.auto_failover;
     if (typeof ROADMAP_META.check_stale_on_startup === "boolean") currentCheckStaleOnStartup = ROADMAP_META.check_stale_on_startup;
+    if (typeof ROADMAP_META.auto_start_chain === "boolean") currentAutoStartChain = ROADMAP_META.auto_start_chain;
     if (ROADMAP_META.startup_stale && typeof ROADMAP_META.startup_stale === "object") {
       staleReport = ROADMAP_META.startup_stale;
     }

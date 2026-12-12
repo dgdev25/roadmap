@@ -2436,6 +2436,36 @@ class ArchivedTicketTests(unittest.TestCase):
         self.assertIn("SCOPING / DESIGN / ADR-ONLY TICKET RULE", prompts["builder"])
         self.assertIn("- [p]", prompts["builder"])
 
+    def test_auto_start_chain_promotes_only_linked_next_ticket(self) -> None:
+        import roadmap_pkg.runner as runner_mod
+
+        self.rm.write_text(
+            "# Roadmap\n\n## Now\n"
+            "- [~] `PB-01` Stage 1\n"
+            "- [ ] `ST-01` Unrelated standalone ticket\n"
+            "- [ ] `PB-02` Stage 2 [depends: PB-01]\n"
+            "- [ ] `PB-03` Stage 3 [depends: PB-02]\n",
+            encoding="utf-8",
+        )
+        roadmap.save_config(self.rm, {"auto_start": False, "auto_start_chain": True})
+        spawned: list[str] = []
+
+        def fake_spawn(rm_path, item_id, **_kwargs):
+            spawned.append(item_id)
+            return {"id": item_id, "pid": 99999}
+
+        with mock.patch.object(runner_mod, "spawn_agent_for_ticket", side_effect=fake_spawn):
+            finished, nxt = runner_mod.finish_active(self.rm, "Done stage 1", None, item_id="PB-01")
+        self.assertIsNotNone(finished)
+        self.assertIsNotNone(nxt)
+        self.assertEqual(nxt.id, "PB-02")
+        self.assertEqual(spawned, ["PB-02"])
+        by_id = {it.id: it for it in roadmap.parse_roadmap(self.rm)}
+        self.assertEqual(by_id["PB-01"].status, "done")
+        self.assertEqual(by_id["PB-02"].status, "in_progress")
+        self.assertEqual(by_id["ST-01"].status, "todo")
+        self.assertEqual(by_id["PB-03"].status, "todo")
+
 
 if __name__ == "__main__":
     unittest.main()
