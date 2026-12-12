@@ -78,15 +78,18 @@ from .parser import (
     set_item_status,
 )
 from .runner import (
+    CHAIN_DELAY_SECONDS,
     _detached_popen_kwargs,
     _server_alive,
     active_run_info,
     active_runs_info,
     add_ticket_comment,
     cancel_active_run,
+    cancel_pending_chain,
     ensure_auto_started,
     find_ticket_mockups,
     last_stopped_stage,
+    load_pending_chain,
     load_run_statuses,
     load_ticket_comments,
     plan_path_for,
@@ -237,6 +240,7 @@ def build_board_state(
         "roadmap_path": str(roadmap_path.resolve()),
         "auto_start": bool(cfg.get("auto_start", False)),
         "auto_start_chain": bool(cfg.get("auto_start_chain", False)),
+        "pending_chain": load_pending_chain(roadmap_path),
         "worktrees": bool(cfg.get("worktrees", True)),
         "plan_approval": bool(cfg.get("plan_approval", False)),
         "mockup_first": bool(cfg.get("mockup_first", True)),
@@ -262,6 +266,7 @@ def build_board_state(
             "items": enriched,
             "auto_start": meta["auto_start"],
             "auto_start_chain": meta["auto_start_chain"],
+            "pending_chain": meta["pending_chain"],
             "worktrees": meta["worktrees"],
             "plan_approval": meta["plan_approval"],
             "auto_failover": meta["auto_failover"],
@@ -960,6 +965,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     updates["check_stale_on_startup"] = bool(incoming.get("check_stale_on_startup"))
                 if "auto_start_chain" in incoming:
                     updates["auto_start_chain"] = bool(incoming.get("auto_start_chain"))
+                    if not updates["auto_start_chain"]:
+                        cancel_pending_chain(roadmap_path)
                 if "max_parallel" in incoming:
                     updates["max_parallel"] = clamp_max_parallel(incoming.get("max_parallel"))
                 if isinstance(incoming.get("audit"), dict):
@@ -1099,6 +1106,11 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 if res.get("applied"):
                     regenerate()
                 self._send_json(200 if res.get("ok") else 400, res)
+            elif path == "/api/chain/cancel":
+                self._read_json_body(1024, allow_empty=True)
+                cancelled = cancel_pending_chain(roadmap_path)
+                regenerate()
+                self._send_json(200, {"ok": True, "cancelled": cancelled})
             elif path == "/api/audit/run":
                 incoming, _ = self._read_json_body(4096, allow_empty=True)
                 incoming = incoming or {}
@@ -1284,7 +1296,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                             except Exception:
                                 pass
                     if cfg_done.get("auto_start_chain") and not cfg_done.get("auto_start"):
-                        start_next_in_chain(roadmap_path, match_it.id)
+                        start_next_in_chain(roadmap_path, match_it.id, delay_seconds=CHAIN_DELAY_SECONDS)
                 regenerate()
                 self._send_json(200, {"ok": True, "id": match_it.id, "status": new_status, "merged_branch": merged_branch, "push_message": push_msg})
             elif path.startswith("/api/ticket/") and path.endswith("/start"):
@@ -1296,6 +1308,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 if not item:
                     self._send_json(404, {"ok": False, "error": f"Ticket '{tid}' not found"})
                     return
+                cancel_pending_chain(roadmap_path)
                 if item.waiting_on:
                     by_id = {i.id.upper(): i for i in items}
                     cur = item

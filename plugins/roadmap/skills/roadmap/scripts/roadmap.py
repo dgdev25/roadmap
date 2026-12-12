@@ -155,6 +155,7 @@ from roadmap_pkg.runner import (  # noqa: E402,F401
     resolve_ticket_mockup,
     resume_ticket,
     run_status_path_for,
+    run_chain_delay_worker,
     run_ticket_pipeline,
     server_state_path,
     spawn_agent_for_ticket,
@@ -272,6 +273,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_run_audit.add_argument("--max-passes", dest="max_passes", type=int, default=None)
     p_run_audit.add_argument("--auto-merge-push", dest="auto_merge_push", action="store_true", default=False)
     p_run_audit.add_argument("--focus", default="")
+
+    p_chain_delay = sub.add_parser("_chain-delay", help=argparse.SUPPRESS)
+    p_chain_delay.add_argument("file", nargs="?", default="ROADMAP.md")
+    p_chain_delay.add_argument("--from", dest="from_id", required=True)
+    p_chain_delay.add_argument("--next", dest="next_id", required=True)
+    p_chain_delay.add_argument("--delay", type=int, default=10)
 
     p_serve = sub.add_parser("serve", help="Run lightweight local HTTP bridge so the UI Auto-Start toggle writes to disk")
     p_serve.add_argument("file", nargs="?", default="ROADMAP.md")
@@ -461,6 +468,13 @@ def main() -> int:
             mode=getattr(args, "mode", "readonly"),
             max_passes=getattr(args, "max_passes", None),
             auto_merge_push=bool(getattr(args, "auto_merge_push", False)),
+        )
+    elif cmd == "_chain-delay":
+        return run_chain_delay_worker(
+            roadmap_path,
+            getattr(args, "from_id", ""),
+            getattr(args, "next_id", ""),
+            int(getattr(args, "delay", 10)),
         )
     elif cmd == "serve":
         return serve_board(roadmap_path, args.port, args.open)

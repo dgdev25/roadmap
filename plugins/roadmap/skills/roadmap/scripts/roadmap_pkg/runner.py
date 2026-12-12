@@ -1549,8 +1549,102 @@ def ensure_auto_started(roadmap_path: Path) -> tuple[RoadmapItem | None, dict | 
 
 
 
-def start_next_in_chain(roadmap_path: Path, finished_id: str) -> tuple[RoadmapItem | None, dict | None]:
-    """Promote and spawn the next ready direct dependent in the same dependency chain."""
+CHAIN_DELAY_SECONDS = 10
+
+
+def pending_chain_path_for(roadmap_path: Path) -> Path:
+    return runs_dir_for(roadmap_path) / "chain_pending.json"
+
+
+def load_pending_chain(roadmap_path: Path) -> dict | None:
+    p = pending_chain_path_for(roadmap_path)
+    if not p.exists() or p.is_symlink():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+        if not isinstance(data, dict) or not data.get("next_id"):
+            return None
+        start_at = float(data.get("start_at", 0))
+        now = time.time()
+        # Expire stale pending entries more than 10s past their scheduled start
+        if start_at > 0 and now > start_at + 10.0:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+            return None
+        rem = max(0, int(round(start_at - now)))
+        return {
+            "from_id": str(data.get("from_id", "")),
+            "next_id": str(data.get("next_id", "")),
+            "start_at": start_at,
+            "delay_seconds": int(data.get("delay_seconds", CHAIN_DELAY_SECONDS)),
+            "remaining_seconds": rem,
+        }
+    except Exception:
+        return None
+
+
+def cancel_pending_chain(roadmap_path: Path) -> bool:
+    p = pending_chain_path_for(roadmap_path)
+    if p.exists() and not p.is_symlink():
+        try:
+            p.unlink()
+            return True
+        except OSError:
+            return False
+    return False
+
+
+def _spawn_chain_delay_worker(roadmap_path: Path, finished_id: str, next_id: str, delay_seconds: int) -> None:
+    cmd = [
+        sys.executable,
+        "-B",
+        str(ROADMAP_SCRIPT),
+        "_chain-delay",
+        str(roadmap_path.resolve()),
+        "--from", finished_id,
+        "--next", next_id,
+        "--delay", str(delay_seconds),
+    ]
+    subprocess.Popen(
+        cmd,
+        cwd=str(roadmap_path.resolve().parent),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        **_detached_popen_kwargs(),
+    )
+
+
+def run_chain_delay_worker(roadmap_path: Path, finished_id: str, next_id: str, delay_seconds: int = CHAIN_DELAY_SECONDS) -> int:
+    deadline = time.time() + max(0, int(delay_seconds))
+    while time.time() < deadline:
+        cur = load_pending_chain(roadmap_path)
+        if not cur or cur.get("next_id", "").upper() != next_id.upper():
+            return 0
+        if not load_config(roadmap_path).get("auto_start_chain", False):
+            cancel_pending_chain(roadmap_path)
+            return 0
+        time.sleep(min(0.5, max(0.05, deadline - time.time())))
+    cur = load_pending_chain(roadmap_path)
+    if not cur or cur.get("next_id", "").upper() != next_id.upper():
+        return 0
+    if not load_config(roadmap_path).get("auto_start_chain", False):
+        cancel_pending_chain(roadmap_path)
+        return 0
+    cancel_pending_chain(roadmap_path)
+    start_next_in_chain(roadmap_path, finished_id, delay_seconds=0)
+    return 0
+
+
+def start_next_in_chain(
+    roadmap_path: Path,
+    finished_id: str,
+    *,
+    delay_seconds: int = 0,
+) -> tuple[RoadmapItem | None, dict | None]:
+    """Promote and spawn the next ready direct dependent in the same dependency chain (optionally after a grace delay)."""
     cfg = load_config(roadmap_path)
     max_p = clamp_max_parallel(cfg.get("max_parallel", 1))
     with roadmap_lock(roadmap_path):
@@ -1572,6 +1666,19 @@ def start_next_in_chain(roadmap_path: Path, finished_id: str) -> tuple[RoadmapIt
         )
         if not nxt:
             return None, None
+        if delay_seconds > 0:
+            rdir = runs_dir_for(roadmap_path)
+            rdir.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "from_id": finished_id,
+                "next_id": nxt.id,
+                "delay_seconds": int(delay_seconds),
+                "start_at": time.time() + int(delay_seconds),
+            }
+            write_text_atomic(pending_chain_path_for(roadmap_path), json.dumps(payload, indent=2) + "\n", allowed_root=rdir)
+            _spawn_chain_delay_worker(roadmap_path, finished_id, nxt.id, int(delay_seconds))
+            return nxt, {"scheduled": True, "delay_seconds": int(delay_seconds), "next_id": nxt.id}
+        cancel_pending_chain(roadmap_path)
         set_item_status(roadmap_path, nxt.id, "in_progress", None)
     run_info = spawn_agent_for_ticket(roadmap_path, nxt.id)
     return nxt, run_info
@@ -1636,7 +1743,7 @@ def finish_active(
     if cfg.get("auto_start"):
         next_started, _ = ensure_auto_started(roadmap_path)
     elif cfg.get("auto_start_chain"):
-        next_started, _ = start_next_in_chain(roadmap_path, active.id)
+        next_started, _ = start_next_in_chain(roadmap_path, active.id, delay_seconds=CHAIN_DELAY_SECONDS)
     return active, next_started
 
 

@@ -2448,18 +2448,39 @@ class ArchivedTicketTests(unittest.TestCase):
             encoding="utf-8",
         )
         roadmap.save_config(self.rm, {"auto_start": False, "auto_start_chain": True})
+        scheduled: list[tuple[str, str, int]] = []
         spawned: list[str] = []
+
+        def fake_schedule(rm_path, from_id, next_id, delay_s):
+            scheduled.append((from_id, next_id, delay_s))
 
         def fake_spawn(rm_path, item_id, **_kwargs):
             spawned.append(item_id)
             return {"id": item_id, "pid": 99999}
 
-        with mock.patch.object(runner_mod, "spawn_agent_for_ticket", side_effect=fake_spawn):
+        # Finishing PB-01 schedules a 10s countdown for PB-02 (does not start immediately)
+        with mock.patch.object(runner_mod, "_spawn_chain_delay_worker", side_effect=fake_schedule), \
+             mock.patch.object(runner_mod, "spawn_agent_for_ticket", side_effect=fake_spawn):
             finished, nxt = runner_mod.finish_active(self.rm, "Done stage 1", None, item_id="PB-01")
         self.assertIsNotNone(finished)
         self.assertIsNotNone(nxt)
         self.assertEqual(nxt.id, "PB-02")
+        self.assertEqual(scheduled, [("PB-01", "PB-02", 10)])
+        self.assertEqual(spawned, [])
+        pc = runner_mod.load_pending_chain(self.rm)
+        self.assertIsNotNone(pc)
+        self.assertEqual(pc["next_id"], "PB-02")
+        self.assertEqual(pc["delay_seconds"], 10)
+        # During the 10s grace window, PB-02 is still todo and can be cancelled
+        self.assertEqual({it.id: it.status for it in roadmap.parse_roadmap(self.rm)}["PB-02"], "todo")
+
+        # When the countdown expires (delay_seconds=0), ONLY PB-02 starts (not ST-01 or PB-03)
+        with mock.patch.object(runner_mod, "spawn_agent_for_ticket", side_effect=fake_spawn):
+            nxt2, _ = runner_mod.start_next_in_chain(self.rm, "PB-01", delay_seconds=0)
+        self.assertIsNotNone(nxt2)
+        self.assertEqual(nxt2.id, "PB-02")
         self.assertEqual(spawned, ["PB-02"])
+        self.assertIsNone(runner_mod.load_pending_chain(self.rm))
         by_id = {it.id: it for it in roadmap.parse_roadmap(self.rm)}
         self.assertEqual(by_id["PB-01"].status, "done")
         self.assertEqual(by_id["PB-02"].status, "in_progress")

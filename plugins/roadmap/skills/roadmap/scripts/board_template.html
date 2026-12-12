@@ -1073,6 +1073,17 @@
 <div id="toast" role="status" aria-live="polite" aria-atomic="true" style="display:none;position:fixed;bottom:18px;right:18px;z-index:400;background:var(--surface);border:1px solid var(--brand);color:var(--ink);padding:10px 14px;border-radius:var(--radius);box-shadow:var(--shadow-md);font-size:12.5px;max-width:420px;"></div>
 <div class="dep-popover" id="dep-popover" role="tooltip" hidden></div>
 
+<div class="stale-banner" id="chain-banner" role="status" hidden style="border-color:rgba(34,197,94,.45);background:var(--green-bg);">
+  <div class="stale-banner-main">
+    <span class="stale-banner-dot" style="background:var(--green);" aria-hidden="true"></span>
+    <span id="chain-banner-text"></span>
+  </div>
+  <div class="stale-banner-actions">
+    <button type="button" class="btn btn-approve" id="chain-banner-now" style="padding:4px 10px;font-size:12px;">Start Now</button>
+    <button type="button" class="btn" id="chain-banner-cancel" style="padding:4px 9px;font-size:12px;">Cancel</button>
+  </div>
+</div>
+
 <div class="stale-banner" id="stale-banner" role="status" hidden>
   <div class="stale-banner-main">
     <span class="stale-banner-dot" aria-hidden="true"></span>
@@ -1308,7 +1319,7 @@
             <div>
               <div style="font-size:13px;font-weight:700;color:var(--ink);">Auto-Start Next in Chain</div>
               <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
-                <strong>ON:</strong> When a ticket in a dependency chain finishes, automatically starts the next ready linked ticket in that chain (stops cleanly at the end of the chain or on human gates).<br />
+                <strong>ON:</strong> When a ticket in a dependency chain finishes, waits 10 seconds (cancelable) then automatically starts the next ready linked ticket in that chain (stops cleanly at the end of the chain or on human gates).<br />
                 <strong>OFF:</strong> Waits for you to click <strong>Run &lt;ID&gt; Next</strong> manually.
               </div>
             </div>
@@ -4574,9 +4585,24 @@ function openModal(id, preferredTab) {
             if (activeRunFor(nextReadyDep.id)) {
               addAction(`View ${nextReadyDep.id} (Running) →`, "btn-approve", () => openModal(nextReadyDep.id, "agent"));
             } else {
-              addAction(`Run ${nextReadyDep.id} Next →`, "btn-approve", () => startTicketById(nextReadyDep), {
-                title: `Start the next ticket in this dependency chain (${nextReadyDep.id})`,
+              const pc = ROADMAP_META && ROADMAP_META.pending_chain;
+              const isCountingDown = Boolean(pc && pc.next_id && String(pc.next_id).toUpperCase() === nextReadyDep.id.toUpperCase());
+              const remSec = isCountingDown ? Math.max(0, Math.ceil((Number(pc.start_at || 0) * 1000 - Date.now()) / 1000)) : 0;
+              const lblNext = isCountingDown ? `Run ${nextReadyDep.id} Next (${remSec}s) →` : `Run ${nextReadyDep.id} Next →`;
+              addAction(lblNext, "btn-approve", () => startTicketById(nextReadyDep), {
+                title: isCountingDown
+                  ? `Auto-Chain will start ${nextReadyDep.id} in ${remSec}s — click to start immediately`
+                  : `Start the next ticket in this dependency chain (${nextReadyDep.id})`,
               });
+              if (isCountingDown) {
+                addAction("Cancel Auto-Start", "", async () => {
+                  await fetch("/api/chain/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
+                  if (ROADMAP_META) ROADMAP_META.pending_chain = null;
+                  renderChainBanner();
+                  showToast(`Cancelled auto-start for ${nextReadyDep.id}`);
+                  openModal(it.id, modalTab);
+                });
+              }
             }
           }
         }
@@ -5967,6 +5993,7 @@ async function pollBoardState(force = false) {
     updateCommitsNavBadge();
     updateEnrichToolbarBadge();
     renderStaleBanner();
+    renderChainBanner();
     render();
   } catch (_) {}
 }
@@ -6060,6 +6087,68 @@ if (kpiParkedCard) {
   };
 }
 
+let chainCountdownTimer = null;
+function renderChainBanner() {
+  const bar = document.getElementById("chain-banner");
+  const txt = document.getElementById("chain-banner-text");
+  const nowBtn = document.getElementById("chain-banner-now");
+  const cancelBtn = document.getElementById("chain-banner-cancel");
+  if (!bar || !txt) return;
+  const pc = ROADMAP_META && ROADMAP_META.pending_chain;
+  if (!pc || !pc.next_id) {
+    bar.hidden = true;
+    if (chainCountdownTimer) { clearInterval(chainCountdownTimer); chainCountdownTimer = null; }
+    return;
+  }
+  const updateText = () => {
+    const cur = ROADMAP_META && ROADMAP_META.pending_chain;
+    if (!cur || !cur.next_id) {
+      bar.hidden = true;
+      if (chainCountdownTimer) { clearInterval(chainCountdownTimer); chainCountdownTimer = null; }
+      return;
+    }
+    const rem = Math.max(0, Math.ceil((Number(cur.start_at || 0) * 1000 - Date.now()) / 1000));
+    txt.innerHTML = `<strong>Auto-Chain:</strong> Starting <code>${esc(cur.next_id)}</code> in <strong>${rem}s</strong>…`;
+    bar.hidden = false;
+    const modalBtn = document.querySelector("#m-actions .btn-approve");
+    if (modalBtn && modalBtn.textContent.includes(cur.next_id) && modalBtn.textContent.includes("Next")) {
+      modalBtn.textContent = `Run ${cur.next_id} Next (${rem}s) →`;
+    }
+    if (rem <= 0 && chainCountdownTimer) {
+      clearInterval(chainCountdownTimer);
+      chainCountdownTimer = null;
+      setTimeout(() => pollBoardState(true), 600);
+    }
+  };
+  updateText();
+  if (!chainCountdownTimer) chainCountdownTimer = setInterval(updateText, 500);
+  if (nowBtn) {
+    nowBtn.onclick = async () => {
+      nowBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/ticket/${encodeURIComponent(pc.next_id)}/start`, {
+          method: "POST", headers: apiHeaders(), body: JSON.stringify({}),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (ROADMAP_META) ROADMAP_META.pending_chain = null;
+        renderChainBanner();
+        showToast(res.ok ? `Started ${pc.next_id}` : ((d && d.error) || "Could not start next ticket."));
+        if (res.ok) { await pollBoardState(true); openModal(pc.next_id, "agent"); }
+      } finally {
+        nowBtn.disabled = false;
+      }
+    };
+  }
+  if (cancelBtn) {
+    cancelBtn.onclick = async () => {
+      await fetch("/api/chain/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
+      if (ROADMAP_META) ROADMAP_META.pending_chain = null;
+      renderChainBanner();
+      showToast(`Cancelled auto-start for ${pc.next_id}`);
+    };
+  }
+}
+renderChainBanner();
 updateCommitsNavBadge();
 setInterval(() => pollBoardState(false), 3000);
 </script>
