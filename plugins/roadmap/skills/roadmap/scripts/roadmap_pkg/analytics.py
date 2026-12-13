@@ -66,14 +66,17 @@ def _compute_hotspots(repo_root: Path, days: int | None) -> list[dict]:
     cmd = ["git", "-C", str(repo_root), "log", "-n", "60", "--format=__COMMIT__", "--numstat"]
     if days is not None:
         cmd.insert(4, f"--since={days} days ago")
-    res = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True, encoding="utf-8", errors="replace",
-        timeout=8,
-        check=False,
-    )
+    try:
+        res = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="replace",
+            timeout=8,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return []
     if res.returncode != 0:
         return []
     stats: dict[str, dict] = {}
@@ -168,11 +171,12 @@ def compute_analytics(
     today = datetime.date.today()
     hist = load_history(roadmap_path)
 
-    total = len(items)
-    done_items = [i for i in items if i.status == "done"]
-    open_items = [i for i in items if i.status != "done"]
-    in_prog_items = [i for i in items if i.status == "in_progress"]
-    blocked_items = [i for i in items if i.status == "blocked"]
+    active_items = [i for i in items if i.status != "archived"]
+    total = len(active_items)
+    done_items = [i for i in active_items if i.status == "done"]
+    open_items = [i for i in active_items if i.status != "done"]
+    in_prog_items = [i for i in active_items if i.status == "in_progress"]
+    blocked_items = [i for i in active_items if i.status == "blocked"]
 
     # Map completion dates
     done_dates: list[tuple[datetime.date, str]] = []
@@ -241,7 +245,7 @@ def compute_analytics(
     }
     p0_p1_open = 0
     p2_open = 0
-    for it in items:
+    for it in active_items:
         tags = getattr(it, "tags", []) or []
         cat = _classify_category(tags)
         if it.status == "done":
@@ -256,7 +260,7 @@ def compute_analytics(
 
     # Epic breakdown
     epic_map: dict[str, dict] = {}
-    for it in items:
+    for it in active_items:
         _slug, label = _epic_slug_and_label(it.section)
         rec = epic_map.setdefault(label, {"name": label, "done": 0, "prog": 0, "blk": 0, "todo": 0})
         if it.status == "done":
