@@ -653,6 +653,11 @@
     border-radius: 999px; padding: 2px 9px; font-family: var(--mono); font-size: 11px; font-weight: 700; cursor: pointer;
   }
   .dep-chip:hover { background: var(--brand); color: #fff; }
+  .dep-chip.dep-done {
+    border-color: var(--green); background: var(--green-bg); color: var(--green);
+  }
+  .dep-chip.dep-done:hover { background: var(--green); color: #fff; }
+  [data-theme="dark"] .dep-chip.dep-done:hover { color: #0C131C; }
   .modal-blocked {
     background: rgba(239, 68, 68, 0.09);
     border: 1px solid rgba(239, 68, 68, 0.35);
@@ -4056,8 +4061,16 @@ function openModal(id, preferredTab) {
 
   function renderModalBody() {
     stopConsoleStream();
+    const depChipHtml = (d) => {
+      const target = ITEMS.find((x) => x.id.toUpperCase() === String(d).toUpperCase());
+      const isDone = Boolean(target && (target.status === "done" || target.status === "archived"));
+      const cls = isDone ? "dep-chip dep-done" : "dep-chip";
+      const stLbl = target ? (STATUS_BADGE[target.status] ? STATUS_BADGE[target.status][0] : target.status) : "";
+      const title = stLbl ? `${target.id} (${stLbl})` : d;
+      return `<button type="button" class="${cls}" data-jump="${esc(d)}" title="${esc(title)}">${esc(d)}</button>`;
+    };
     const deps = it.depends_on.length
-      ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><strong style="font-size:12px;color:var(--ink-muted);">Depends on:</strong>${it.depends_on.map((d) => `<button type="button" class="dep-chip" data-jump="${esc(d)}">${esc(d)}</button>`).join("")}</div>`
+      ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><strong style="font-size:12px;color:var(--ink-muted);">Depends on:</strong>${it.depends_on.map(depChipHtml).join("")}</div>`
       : `<div class="badge badge-green" style="width:fit-content;">No unmet dependencies — ready in dev order</div>`;
 
     const detailsBullets = (it.details || []).length
@@ -4293,7 +4306,7 @@ function openModal(id, preferredTab) {
       return `<div class="jira-stage"><span>○ ${stageLabels[r]}</span><span style="font-family:var(--mono);font-size:10.5px;">${esc(cli)} · queued</span></div>`;
     }).join("");
     const sideDepsHtml = it.depends_on.length
-      ? it.depends_on.map((d) => `<button type="button" class="dep-chip" data-jump="${esc(d)}">${esc(d)}</button>`).join(" ")
+      ? it.depends_on.map(depChipHtml).join(" ")
       : `<span style="color:var(--green);">None</span>`;
     const isHttp = location.protocol === "http:" || location.protocol === "https:";
     const sideCommitLinkText = mCommitInfo && mCommitInfo.count > 0

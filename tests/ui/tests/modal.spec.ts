@@ -94,4 +94,29 @@ test.describe("Ticket modal", () => {
     await expect(page.locator("#m-actions button", { hasText: "Resume from Tester" })).toBeVisible();
     expect(pageErrors).toEqual([]);
   });
+
+  test("completed dependency pills are styled green while open ones stay blue", async ({ page, board, pageErrors }) => {
+    await openBoard(page, board);
+
+    // AA-02 depends on AA-01 (already Done) -> pill should have dep-done class in overview and sidebar.
+    await card(page, "AA-02").click();
+    await page.locator(".modal-tab", { hasText: /overview/i }).click();
+    const aa01SideChip = page.locator('.jira-side .dep-chip[data-jump="AA-01"]');
+    const aa01MainChip = page.locator('.jira-main .dep-chip[data-jump="AA-01"]');
+    await expect(aa01SideChip).toHaveClass(/dep-done/);
+    await expect(aa01MainChip).toHaveClass(/dep-done/);
+    const doneColor = await aa01SideChip.evaluate((el) => getComputedStyle(el).color);
+
+    // AA-03 depends on AA-02 (In Progress) -> pill should not have dep-done class.
+    await page.keyboard.press("Escape");
+    await card(page, "AA-03").click();
+    const aa02SideChip = page.locator('.jira-side .dep-chip[data-jump="AA-02"]');
+    const aa02MainChip = page.locator('.jira-main .dep-chip[data-jump="AA-02"]');
+    await expect(aa02SideChip).not.toHaveClass(/dep-done/);
+    await expect(aa02MainChip).not.toHaveClass(/dep-done/);
+    const openColor = await aa02SideChip.evaluate((el) => getComputedStyle(el).color);
+    expect(doneColor).not.toBe(openColor);
+
+    expect(pageErrors).toEqual([]);
+  });
 });
