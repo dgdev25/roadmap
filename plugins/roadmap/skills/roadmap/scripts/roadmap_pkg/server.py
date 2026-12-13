@@ -606,6 +606,11 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             if not self._validate_host():
                 return
             path = self.path.split("?")[0]
+            if path.startswith("/api/"):
+                sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+                if sfs and sfs not in ("same-origin", "none"):
+                    self._send_json(403, {"ok": False, "code": "cross_site", "error": f"Forbidden cross-site API request ({sfs})"})
+                    return
             if path == "/health":
                 self._send_json(200, {"ok": True, "roadmap": str(roadmap_path.resolve()), "pid": os.getpid()})
             elif path == "/api/state":
