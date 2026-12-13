@@ -480,7 +480,7 @@ def delete_audit_report(roadmap_path: Path, rel_file: str) -> tuple[bool, str, l
     if target.suffix.lower() not in (".md", ".html") or not _is_safe_contained_path(target, audits_dir):
         return False, "Invalid audit report path.", []
     stem = target.stem
-    candidates = [audits_dir / f"{stem}{ext}" for ext in (".md", ".html", ".json")]
+    candidates = [audits_dir / f"{stem}{ext}" for ext in (".md", ".html", ".json", ".live.js")]
     deleted: list[str] = []
     for cand in candidates:
         if cand.exists() and cand.is_file() and not cand.is_symlink() and _is_safe_contained_path(cand, audits_dir):
@@ -514,7 +514,7 @@ def delete_all_audit_reports(roadmap_path: Path) -> tuple[bool, str, list[str]]:
             if (
                 cand.is_file()
                 and not cand.is_symlink()
-                and cand.suffix.lower() in (".md", ".html", ".json")
+                and (cand.suffix.lower() in (".md", ".html", ".json") or cand.name.lower().endswith(".live.js"))
                 and _is_safe_contained_path(cand, audits_dir)
             ):
                 try:
