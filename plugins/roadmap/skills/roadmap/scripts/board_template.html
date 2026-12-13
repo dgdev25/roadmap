@@ -6484,7 +6484,7 @@ function renderArchivedModal() {
   `).join("");
   listEl.querySelectorAll("[data-arch-open]").forEach((el) => {
     el.onclick = () => {
-      document.getElementById("archived-backdrop").classList.remove("open");
+      closeArchivedModal();
       openModal(el.dataset.archOpen);
     };
   });
