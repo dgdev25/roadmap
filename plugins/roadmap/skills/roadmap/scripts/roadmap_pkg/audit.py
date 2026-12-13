@@ -105,7 +105,8 @@ def _clamp_audit_max_passes(val: object, mode: str) -> int:
     return max(1, min(20, n))
 
 
-def _ensure_audit_loop_branch(repo_root: Path) -> str | None:
+def _ensure_audit_loop_worktree(repo_root: Path) -> tuple[Path, str] | None:
+    """Create an isolated git worktree on a fresh audit/run-YYYY-MM-DD branch."""
     if not is_git_repo(repo_root):
         return None
     today = datetime.date.today().isoformat()
@@ -118,13 +119,25 @@ def _ensure_audit_loop_branch(repo_root: Path) -> str | None:
     ).returncode == 0:
         candidate = f"{base}-{suffix}"
         suffix += 1
+    wt_name = candidate.replace("/", "-")
+    wt = repo_root / ".roadmap" / "worktrees" / wt_name
+    if not _is_safe_contained_path(wt, repo_root):
+        return None
+    wt.parent.mkdir(parents=True, exist_ok=True)
     res = subprocess.run(
-        ["git", "-C", str(repo_root), "checkout", "-b", candidate],
+        ["git", "-C", str(repo_root), "worktree", "add", "-b", candidate, str(wt), "HEAD"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
     )
-    return candidate if res.returncode == 0 else None
+    if res.returncode != 0:
+        return None
+    return wt, candidate
+
+
+def _ensure_audit_loop_branch(repo_root: Path) -> str | None:
+    wt_info = _ensure_audit_loop_worktree(repo_root)
+    return wt_info[1] if wt_info else None
 
 
 def _audit_finding_signature(findings: list[dict], *, only_open: bool = False) -> tuple[tuple[str, str, str], ...]:
@@ -2292,7 +2305,16 @@ def run_audit_task(
     _ensure_safe_target(log_path, rdir)
 
     _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-    audit_branch = _ensure_audit_loop_branch(repo_root) if norm_mode in ("bug-loop", "loop") else None
+    audit_wt: Path | None = None
+    audit_branch: str | None = None
+    if norm_mode in ("bug-loop", "loop") and is_git_repo(repo_root):
+        wt_info = _ensure_audit_loop_worktree(repo_root)
+        if not wt_info:
+            with open(log_path, "ab") as lf:
+                lf.write(b"\n=== Aborted Audit Loop: could not create isolated audit/run-* worktree ===\n")
+            return 1
+        audit_wt, audit_branch = wt_info
+    audit_cwd = audit_wt if audit_wt is not None else repo_root
     started_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     seen_sigs: set[tuple[tuple[str, str, str], ...]] = set()
     prev_pass_md: Path | None = None
@@ -2361,11 +2383,12 @@ def run_audit_task(
                 env["NO_COLOR"] = "1"
                 proc = subprocess.Popen(
                     cmd,
-                    cwd=str(repo_root),
+                    cwd=str(audit_cwd),
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     env=env,
+                    start_new_session=(os.name != "nt"),
                 )
                 assert proc.stdout is not None
                 hb_sec = float(cfg.get("heartbeat_sec", 30.0) or 30.0)
