@@ -5382,13 +5382,52 @@ function renderAuditStepper() {
   }).join("");
 }
 
-function drawAuditLog() {
+let auditDrawRaf = null;
+let auditRenderedCount = 0;
+let auditRenderedFilter = "";
+function drawAuditLog(forceFull = false) {
   const box = document.getElementById("aud-log-body");
   if (!box) return;
   const q = (document.getElementById("aud-filter").value || "").toLowerCase();
+  if (!forceFull && q === auditRenderedFilter && auditLines.length >= auditRenderedCount && auditRenderedCount > 0) {
+    const added = auditLines.slice(auditRenderedCount);
+    if (added.length) {
+      const frag = document.createDocumentFragment();
+      for (const l of added) {
+        if (q && !l.txt.toLowerCase().includes(q)) continue;
+        const div = document.createElement("div");
+        div.className = `clog-line ${l.cls}`;
+        div.textContent = l.txt;
+        frag.appendChild(div);
+      }
+      box.appendChild(frag);
+      while (box.childElementCount > 2000) box.firstElementChild.remove();
+    }
+    auditRenderedCount = auditLines.length;
+    if (auditAutoScroll) box.scrollTop = box.scrollHeight;
+    return;
+  }
   const filtered = q ? auditLines.filter((l) => l.txt.toLowerCase().includes(q)) : auditLines;
-  box.innerHTML = filtered.map((l) => `<div class="clog-line ${l.cls}">${esc(l.txt)}</div>`).join("");
+  const frag = document.createDocumentFragment();
+  for (const l of filtered) {
+    const div = document.createElement("div");
+    div.className = `clog-line ${l.cls}`;
+    div.textContent = l.txt;
+    frag.appendChild(div);
+  }
+  box.textContent = "";
+  box.appendChild(frag);
+  auditRenderedCount = auditLines.length;
+  auditRenderedFilter = q;
   if (auditAutoScroll) box.scrollTop = box.scrollHeight;
+}
+function scheduleAuditLogDraw() {
+  if (auditDrawRaf) return;
+  auditDrawRaf = requestAnimationFrame(() => {
+    auditDrawRaf = null;
+    renderAuditStepper();
+    drawAuditLog(false);
+  });
 }
 
 function switchAuditTab(tab) {
@@ -5817,9 +5856,11 @@ function connectAuditStream() {
           else if (/Phase\s*4|Remediation|Fix & Loop/i.test(txt)) auditPhase = Math.max(auditPhase, 4);
           auditLines.push({ txt, cls: classifyLogLine(txt) });
         }
-        if (auditLines.length > 2000) auditLines = auditLines.slice(-2000);
-        renderAuditStepper();
-        drawAuditLog();
+        if (auditLines.length > 2000) {
+          auditLines = auditLines.slice(-2000);
+          auditRenderedCount = 0;
+        }
+        scheduleAuditLogDraw();
       }
     } catch (_) {}
   });
