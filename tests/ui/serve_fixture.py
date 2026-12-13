@@ -132,7 +132,7 @@ def main() -> int:
         except OSError:
             pass
         shutdown()
-    state_runs_dir = str(state / "roadmap" / hashlib.sha256(str((repo / "ROADMAP.md").resolve()).encode("utf-8")).hexdigest()[:16] / "runs")
+    state_runs_dir = str((tmp / "state") / "roadmap" / hashlib.sha256(str((repo / "ROADMAP.md").resolve()).encode("utf-8")).hexdigest()[:16] / "runs")
     print(json.dumps({"url": url, "repo": str(repo), "roadmap": str(repo / "ROADMAP.md"), "stateRunsDir": state_runs_dir}), flush=True)
     try:
         # Exit when the parent closes our stdin (works on every OS, even if signals are not delivered).
