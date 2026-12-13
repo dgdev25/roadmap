@@ -2946,6 +2946,24 @@ class ArchivedTicketTests(unittest.TestCase):
         self.assertIn("AB-001", added[0].depends_on)
         self.assertIn("P1", added[0].tags)
 
+    def test_analytics_cycle_time_and_stage_durations(self) -> None:
+        from roadmap_pkg.analytics import compute_analytics
+
+        self.rm.write_text("# Roadmap\n\n## Core\n- [x] `AB-001` Shipped item\n", encoding="utf-8")
+        roadmap.record_run_status(self.rm, "AB-001", "running", stage="planner", duration_sec=12.5)
+        roadmap.record_run_status(self.rm, "AB-001", "running", stage="builder", duration_sec=45.0)
+        roadmap.record_run_status(self.rm, "AB-001", "completed", stage="tester", exit_code=0, duration_sec=10.0)
+        statuses = roadmap.load_run_statuses(self.rm)
+        st = statuses["AB-001"]
+        self.assertIn("started_at", st)
+        self.assertIn("completed_at", st)
+        self.assertEqual(st["stage_durations"]["planner"], 12.5)
+        self.assertEqual(st["stage_durations"]["builder"], 45.0)
+        data = compute_analytics(self.rm, roadmap.parse_roadmap(self.rm), statuses, {"planner": "claude", "builder": "codex", "tester": "claude"})
+        self.assertEqual(data["cycle_time"]["samples"], 1)
+        self.assertIsNotNone(data["cycle_time"]["median_sec"])
+        self.assertTrue(any(k["lbl"] == "Median Cycle Time" for k in data["kpis"]))
+
 
 if __name__ == "__main__":
     unittest.main()

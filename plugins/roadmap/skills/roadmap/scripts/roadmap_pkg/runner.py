@@ -260,9 +260,31 @@ def record_run_status(
     question: str = "",
     agent: str | None = None,
     failover_from: str | None = None,
+    duration_sec: float | None = None,
 ) -> None:
     rdir = runs_dir_for(roadmap_path)
     sp = run_status_path_for(roadmap_path, item_id)
+    now_dt = datetime.datetime.now(datetime.timezone.utc)
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    existing: dict = {}
+    if sp.exists():
+        try:
+            loaded = json.loads(sp.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                existing = loaded
+        except Exception:
+            existing = {}
+
+    started_at = str(existing.get("started_at") or "").strip() or now_iso
+    stage_durations = existing.get("stage_durations")
+    if not isinstance(stage_durations, dict):
+        stage_durations = {}
+    else:
+        stage_durations = {str(k): v for k, v in stage_durations.items() if isinstance(v, (int, float))}
+    if stage and duration_sec is not None:
+        stage_durations[str(stage).strip().lower()] = round(max(0.0, float(duration_sec)), 1)
+
     payload: dict[str, object] = {
         "id": item_id,
         "state": state,
@@ -270,8 +292,17 @@ def record_run_status(
         "exit_code": exit_code,
         "message": message,
         "question": question.strip(),
-        "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "started_at": started_at,
+        "updated_at": now_iso,
+        "stage_durations": stage_durations,
     }
+    if state in ("completed", "done"):
+        payload["completed_at"] = now_iso
+        try:
+            st_dt = datetime.datetime.strptime(started_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+            payload["cycle_time_sec"] = round(max(0.0, (now_dt - st_dt).total_seconds()), 1)
+        except Exception:
+            pass
     if agent:
         payload["agent"] = agent
     if failover_from:
@@ -1281,6 +1312,7 @@ def _run_ticket_pipeline(
                         env["NO_COLOR"] = "1"
                         if wt_branch and (repo_root / "Cargo.toml").exists() and "CARGO_TARGET_DIR" not in env:
                             env["CARGO_TARGET_DIR"] = str(repo_root / "target")
+                        stage_t0 = time.monotonic()
                         proc = subprocess.Popen(
                             cmd,
                             cwd=str(work_cwd),
@@ -1310,6 +1342,7 @@ def _run_ticket_pipeline(
                         finally:
                             if timer is not None:
                                 timer.cancel()
+                        stage_elapsed = time.monotonic() - stage_t0
                         if timed_out.is_set():
                             stage_failed = True
                             fail_rc = 124
@@ -1318,6 +1351,16 @@ def _run_ticket_pipeline(
                             stage_failed = True
                             fail_rc = rc
                             fail_reason = f"{stage_name.title()} exited with code {rc}"
+                        else:
+                            record_run_status(
+                                roadmap_path,
+                                item.id,
+                                "running",
+                                stage=stage_name,
+                                agent=actual_cli,
+                                failover_from=failover_from,
+                                duration_sec=stage_elapsed,
+                            )
 
                     if not stage_failed:
                         break

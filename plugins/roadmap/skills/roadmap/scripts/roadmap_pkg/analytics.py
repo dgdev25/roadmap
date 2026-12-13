@@ -110,11 +110,63 @@ def _compute_hotspots(repo_root: Path, days: int | None) -> list[dict]:
     return ranked
 
 
+def _fmt_duration(sec: float | None) -> str:
+    if sec is None or sec < 0:
+        return "—"
+    s = int(round(sec))
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        m, rem = divmod(s, 60)
+        return f"{m}m {rem}s" if rem else f"{m}m"
+    h, rem = divmod(s, 3600)
+    m = rem // 60
+    return f"{h}h {m}m" if m else f"{h}h"
+
+
+def _compute_cycle_time(run_statuses: dict[str, dict], hist: dict[str, str]) -> dict:
+    """Compute median and p90 ticket cycle times (seconds) from status timestamps."""
+    samples: list[float] = []
+    for tid, info in (run_statuses or {}).items():
+        if not isinstance(info, dict):
+            continue
+        ct = info.get("cycle_time_sec")
+        if isinstance(ct, (int, float)) and ct >= 0:
+            samples.append(float(ct))
+            continue
+        started_s = str(info.get("started_at") or "").strip()
+        done_s = str(info.get("completed_at") or hist.get(tid) or "").strip()
+        if started_s and done_s:
+            try:
+                st_dt = datetime.datetime.fromisoformat(started_s.replace("Z", "+00:00"))
+                dn_dt = datetime.datetime.fromisoformat(done_s.replace("Z", "+00:00"))
+                diff = (dn_dt - st_dt).total_seconds()
+                if diff >= 0:
+                    samples.append(diff)
+            except Exception:
+                pass
+    if not samples:
+        return {"samples": 0, "median_sec": None, "p90_sec": None, "median_label": "—", "p90_label": "—"}
+    samples.sort()
+    n = len(samples)
+    mid = n // 2
+    median = samples[mid] if n % 2 == 1 else (samples[mid - 1] + samples[mid]) / 2.0
+    p90_idx = min(n - 1, int((n - 1) * 0.9 + 0.5))
+    p90 = samples[p90_idx]
+    return {
+        "samples": n,
+        "median_sec": round(median, 1),
+        "p90_sec": round(p90, 1),
+        "median_label": _fmt_duration(median),
+        "p90_label": _fmt_duration(p90),
+    }
+
+
 def _compute_agent_stats(roadmap_path: Path, run_statuses: dict[str, dict], roles: dict[str, str]) -> list[dict]:
-    """Summarize per-stage counts, pass rates, and approval pauses from .roadmap/runs/*-status.json."""
+    """Summarize per-stage counts, pass rates, avg durations, and approval pauses from .roadmap/runs/*-status.json."""
     stages_order = ["planner", "builder", "tester", "auditor"]
     buckets: dict[str, dict] = {
-        s: {"stage": s.capitalize(), "cli": roles.get(s, "auto"), "runs": 0, "passed": 0, "pauses": 0, "failed": 0}
+        s: {"stage": s.capitalize(), "cli": roles.get(s, "auto"), "runs": 0, "passed": 0, "pauses": 0, "failed": 0, "durs": []}
         for s in stages_order
     }
     for _tid, info in (run_statuses or {}).items():
@@ -133,6 +185,12 @@ def _compute_agent_stats(roadmap_path: Path, run_statuses: dict[str, dict], role
             b["failed"] += 1
         else:
             b["passed"] += 1
+        sdurs = info.get("stage_durations")
+        if isinstance(sdurs, dict):
+            for sname, sec in sdurs.items():
+                sk = str(sname).strip().lower()
+                if sk in buckets and isinstance(sec, (int, float)) and sec >= 0:
+                    buckets[sk]["durs"].append(float(sec))
     # Check audit log presence as 1 run if audit log exists
     audit_log = runs_dir_for(roadmap_path) / "AUDIT.log"
     if audit_log.exists() and buckets["auditor"]["runs"] == 0:
@@ -143,6 +201,7 @@ def _compute_agent_stats(roadmap_path: Path, run_statuses: dict[str, dict], role
     for s in stages_order:
         b = buckets[s]
         pass_pct = round((b["passed"] / b["runs"]) * 100) if b["runs"] else 100
+        avg_sec = round(sum(b["durs"]) / len(b["durs"]), 1) if b["durs"] else None
         out.append({
             "stage": b["stage"],
             "cli": b["cli"],
@@ -150,6 +209,8 @@ def _compute_agent_stats(roadmap_path: Path, run_statuses: dict[str, dict], role
             "pass_rate": pass_pct,
             "pauses": b["pauses"],
             "failed": b["failed"],
+            "avg_sec": avg_sec,
+            "avg_label": _fmt_duration(avg_sec),
         })
     return out
 
@@ -274,10 +335,11 @@ def compute_analytics(
 
     epics = sorted(epic_map.values(), key=lambda e: (e["done"] == (e["done"] + e["prog"] + e["blk"] + e["todo"]), -(e["prog"] + e["blk"] + e["todo"]), e["name"]))
 
-    # Run reliability
+    # Run reliability & cycle time
     total_runs = len(run_statuses or {})
     failed_runs = sum(1 for v in (run_statuses or {}).values() if isinstance(v, dict) and v.get("state") == "failed")
     pass_rate = round(((total_runs - failed_runs) / total_runs) * 100) if total_runs else 100
+    cycle_time = _compute_cycle_time(run_statuses, hist)
 
     pct_complete = round((len(done_items) / total) * 100) if total else 0
     kpis = [
@@ -296,6 +358,14 @@ def compute_analytics(
             "badge": f"{len(in_prog_items)} active",
             "bCls": "b-brand",
             "sub": f"{len(blocked_items)} blocked · {len(open_items) - len(in_prog_items) - len(blocked_items)} queued",
+        },
+        {
+            "lbl": "Median Cycle Time",
+            "val": cycle_time["median_label"],
+            "unit": f"p90 {cycle_time['p90_label']}" if cycle_time["samples"] else "no runs yet",
+            "badge": f"{cycle_time['samples']} run{'s' if cycle_time['samples'] != 1 else ''}",
+            "bCls": "b-brand" if cycle_time["samples"] else "b-gray",
+            "sub": "Start to completion across tracked runs",
         },
         {
             "lbl": "Pipeline Pass Rate",
@@ -321,6 +391,7 @@ def compute_analytics(
         "done": len(done_items),
         "open": len(open_items),
         "kpis": kpis,
+        "cycle_time": cycle_time,
         "burndown": {
             "days": burndown_days,
             "open": burndown_open,
