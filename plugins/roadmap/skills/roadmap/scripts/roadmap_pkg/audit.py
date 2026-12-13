@@ -1859,7 +1859,10 @@ def sync_audit_loop_findings_to_roadmap(
 
         lines = resolved_rm.read_text(encoding="utf-8").splitlines()
         epic_header = f"### [Epic] Audit Loop Remediation ({today})"
-        existing_epic_idx = next((idx for idx, ln in enumerate(lines) if ln.strip() == epic_header), None)
+        existing_epic_idx = next(
+            (idx for idx, ln in enumerate(lines) if ln.strip() == epic_header or ln.strip().startswith(f"{epic_header} (")),
+            None,
+        )
         if existing_epic_idx is not None:
             insert_at = existing_epic_idx + 1
             while insert_at < len(lines) and not re.match(r"^#{2,3}\s+", lines[insert_at].strip()):
