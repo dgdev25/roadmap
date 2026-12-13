@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -523,11 +524,17 @@ class HttpServerIntegrationTests(unittest.TestCase):
         (mockups / "rm-01 preview.html").write_text("<h1>Spaced Mockup</h1>", encoding="utf-8")
         self.port = _free_port()
         self.server_log = open(self.root / "server.log", "wb")
+        server_env = os.environ.copy()
+        server_env.pop("ANTHROPIC_API_KEY", None)
+        server_env["PATH"] = os.pathsep.join(
+            d for d in server_env.get("PATH", "").split(os.pathsep)
+            if d and not any(shutil.which(c, path=d) for c in ("claude", "codex", "agy", "grok"))
+        )
         self.proc = subprocess.Popen(
             [sys.executable, str(SCRIPT_PATH), "serve", str(self.rm), "--port", str(self.port)],
             stdout=self.server_log,
             stderr=subprocess.STDOUT,
-            env=os.environ.copy(),
+            env=server_env,
         )
         # Slow CI runners (macOS) can take a while to start Python; wait generously, then fail loudly.
         started, last_error = False, ""
