@@ -1734,6 +1734,22 @@ function apiHeaders() {
   }
   return h;
 }
+const BoardApi = Object.freeze({
+  headers: apiHeaders,
+  async postJson(url, payload = {}) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: apiHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, status: res.status, data };
+    } catch (_) {
+      return { ok: false, status: 0, data: { error: "Network error reaching local server." } };
+    }
+  },
+});
 
 let autoStartBusy = false;
 document.getElementById("auto-start-btn").onclick = async () => {
