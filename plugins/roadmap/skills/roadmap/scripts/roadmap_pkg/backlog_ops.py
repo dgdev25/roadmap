@@ -341,16 +341,8 @@ def _run_planner_llm_json(
 def resequence_backlog_llm(roadmap_path: Path) -> dict:
     """Run deterministic dependency wiring, then ask the Planner CLI for semantic edges & drift notes."""
     base = resequence_backlog_dependencies(roadmap_path)
-    cfg = load_config(roadmap_path)
-    installed = detect_installed_clis()
-    roles = effective_roles(cfg, installed)
-    models = effective_models(cfg)
-    planner_cli = (roles.get("planner") or "").strip().lower()
-    planner_model = _sanitize_model_id(models.get("planner", ""))
-    if not planner_cli or planner_cli == "none":
-        planner_cli = (roles.get("builder") or "").strip().lower()
-        planner_model = _sanitize_model_id(models.get("builder", ""))
-    if not planner_cli or planner_cli == "none":
+    planner_cli, planner_model = _choose_enrichment_cli(roadmap_path)
+    if not planner_cli:
         base["message"] = f"{base['message']} (No CLI available for semantic pass.)"
         return base
 
@@ -730,16 +722,8 @@ def check_stale_tickets_llm(roadmap_path: Path) -> dict:
     if not open_items:
         return base
 
-    cfg = load_config(resolved_rm)
-    installed = detect_installed_clis()
-    roles = effective_roles(cfg, installed)
-    models = effective_models(cfg)
-    planner_cli = (roles.get("planner") or "").strip().lower()
-    planner_model = _sanitize_model_id(models.get("planner", ""))
-    if not planner_cli or planner_cli == "none":
-        planner_cli = (roles.get("builder") or "").strip().lower()
-        planner_model = _sanitize_model_id(models.get("builder", ""))
-    if not planner_cli or planner_cli == "none":
+    planner_cli, planner_model = _choose_enrichment_cli(resolved_rm)
+    if not planner_cli:
         base["message"] = f"{base['message']} (No CLI available for LLM review.)"
         return base
 

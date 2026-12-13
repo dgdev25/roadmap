@@ -243,7 +243,7 @@ def build_audit_prompt(
 
 
 _AUDIT_ITEM_RE = re.compile(
-    r"^\s*-\s+\[(?P<done>[ xX])\]\s+"
+    r"^\s*-\s+\[(?P<done>[ ~xX])\]\s+"
     r"(?:~~\s*)?"
     r"\*\*\[(?P<num>\d+)\]\s+\[(?P<sev>P[0-3])\]\s+(?P<cat>[^*]+?)\*\*"
     r"\s*(?:—|--|-)\s*"
@@ -296,13 +296,16 @@ def parse_audit_markdown_file(md_path: Path, repo_root: Path) -> dict:
         m = _AUDIT_ITEM_RE.match(raw)
         if m:
             flush()
+            done_ch = m.group("done")
+            is_done = done_ch.lower() == "x" or bool(m.group("completed"))
             current_item = {
                 "num": int(m.group("num")),
                 "sev": m.group("sev"),
                 "section": current_section,
                 "category": m.group("cat").strip(),
                 "title": m.group("title").strip(),
-                "done": m.group("done").lower() == "x",
+                "done": is_done,
+                "in_progress": (done_ch == "~") and not is_done,
                 "story": "",
                 "what": "",
                 "why": "",
