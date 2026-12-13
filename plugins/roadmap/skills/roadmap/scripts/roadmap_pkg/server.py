@@ -170,6 +170,54 @@ def _hashed_inline_csp(html_str: str) -> str:
     )
 
 
+_BOARD_CACHE_LOCK = threading.Lock()
+_CLI_CACHE: dict[str, tuple[float, list[str]]] = {}
+_COMMIT_SUMMARY_CACHE: dict[str, tuple[float, tuple, dict]] = {}
+
+
+def _cached_installed_clis() -> list[str]:
+    path_env = os.environ.get("PATH", "")
+    now = time.monotonic()
+    with _BOARD_CACHE_LOCK:
+        hit = _CLI_CACHE.get(path_env)
+        if hit and (now - hit[0]) < 10.0:
+            return list(hit[1])
+    found = detect_installed_clis()
+    with _BOARD_CACHE_LOCK:
+        _CLI_CACHE.clear()
+        _CLI_CACHE[path_env] = (now, list(found))
+    return found
+
+
+def _git_state_sig(repo_root: Path) -> tuple[int, int]:
+    head_ns = 0
+    refs_ns = 0
+    try:
+        head_p = repo_root / ".git" / "HEAD"
+        if head_p.exists():
+            head_ns = head_p.stat().st_mtime_ns
+        refs_p = repo_root / ".git" / "refs" / "heads"
+        if refs_p.exists():
+            refs_ns = refs_p.stat().st_mtime_ns
+    except OSError:
+        pass
+    return (head_ns, refs_ns)
+
+
+def _cached_commit_summary(repo_root: Path, items: list[RoadmapItem]) -> dict:
+    key = str(repo_root)
+    sig = (_git_state_sig(repo_root), tuple((it.id, it.status) for it in items))
+    now = time.monotonic()
+    with _BOARD_CACHE_LOCK:
+        hit = _COMMIT_SUMMARY_CACHE.get(key)
+        if hit and hit[1] == sig and (now - hit[0]) < 5.0:
+            return hit[2]
+    summary = summarize_run_commits(repo_root, items)
+    with _BOARD_CACHE_LOCK:
+        _COMMIT_SUMMARY_CACHE[key] = (now, sig, summary)
+    return summary
+
+
 def build_board_state(
     items: list[RoadmapItem],
     project_name: str,
@@ -222,7 +270,7 @@ def build_board_state(
         enriched.append(row)
 
     cfg = load_config(roadmap_path)
-    installed = detect_installed_clis()
+    installed = _cached_installed_clis()
     roles = effective_roles(cfg, installed)
     active_runs = active_runs_info(roadmap_path)
     run_info = active_runs[0] if active_runs else None
@@ -263,7 +311,7 @@ def build_board_state(
         "server_url": srv_url,
         "api_token": api_token,
         "dep_analysis": analyze_dependencies(items),
-        "commit_summary": summarize_run_commits(roadmap_path.resolve().parent, items),
+        "commit_summary": _cached_commit_summary(roadmap_path.resolve().parent, items),
     }
     fp_payload = json.dumps(
         {
