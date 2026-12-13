@@ -5519,6 +5519,7 @@ function syncAuditModeUI() {
     b.style.opacity = auditRunMode === "bug-loop" ? "0.55" : "";
   });
   renderAuditStepper();
+  updateAuditSelectionUI();
 }
 
 function stopAuditStream() {
@@ -5637,12 +5638,25 @@ function updateAuditSelectionUI() {
     master.indeterminate = selVis > 0 && selVis < selectableVis.length;
     if (masterLbl) masterLbl.textContent = `Select all visible (${selVis}/${selectableVis.length})`;
   }
+  const isLoop = auditRunMode !== "readonly";
+  if (isLoop) {
+    if (addAllBtn) addAllBtn.style.display = "none";
+    if (btn) btn.style.display = "none";
+    if (runSeqBtn) runSeqBtn.style.display = "none";
+    if (sum) {
+      sum.textContent = auditRunMode === "bug-loop"
+        ? "Bug-fix loop fixes and verifies findings automatically on an isolated audit/run-* branch."
+        : "Sweep loop fixes bugs and refactors automatically on an isolated audit/run-* branch.";
+    }
+    return;
+  }
   if (addAllBtn) {
     addAllBtn.style.display = (openCount > 0 && n === 0) ? "inline-flex" : "none";
     addAllBtn.textContent = `Add All to Board (${openCount})`;
   }
-  if (btn) { btn.textContent = `Approve & Add to Roadmap (${n})`; btn.disabled = n === 0; }
+  if (btn) { btn.style.display = "inline-flex"; btn.textContent = `Approve & Add to Roadmap (${n})`; btn.disabled = n === 0; }
   if (runSeqBtn) {
+    runSeqBtn.style.display = "inline-flex";
     const seqCount = n > 0 ? n : totalOpenCount;
     runSeqBtn.textContent = n > 0 ? `Run Selected in Sequence (${seqCount})` : `Run Sequence (${seqCount})`;
     runSeqBtn.disabled = seqCount === 0;
