@@ -311,6 +311,50 @@ def list_run_commits(
             "commits": commits,
         })
 
+    # Include audit/run-* branches so automated audit fixes can be reviewed in /commits
+    audit_base = base_branch
+    if audit_base.startswith("audit/run-"):
+        for cand_base in ("main", "master"):
+            if cand_base in local_branches:
+                audit_base = cand_base
+                break
+    for abr in sorted(b for b in local_branches if b.startswith("audit/run-")):
+        audit_id = abr.replace("audit/", "AUDIT-").upper()
+        if wanted and audit_id != wanted:
+            continue
+        rng = f"{audit_base}..{abr}" if abr != audit_base else f"HEAD~20..{abr}"
+        a_commits = _git_log_commits(repo_root, rng, max_count=50)
+        a_unmerged = len(a_commits) > 0 and abr != audit_base
+        a_files: set[str] = set()
+        a_add = 0
+        a_del = 0
+        for c in a_commits:
+            a_add += int(c.get("add", 0))
+            a_del += int(c.get("del", 0))
+            for f in c.get("files", []):
+                a_files.add(f["path"])
+        runs.append({
+            "id": audit_id,
+            "title": f"Audit Loop ({abr})",
+            "status": "in_progress",
+            "tags": ["Audit"],
+            "branch": abr,
+            "has_branch": True,
+            "unmerged": a_unmerged,
+            "base": f"{audit_base}@{head_sha}" if head_sha else audit_base,
+            "state": (
+                f"Unmerged · {len(a_commits)} commit{'s' if len(a_commits) != 1 else ''}"
+                if a_unmerged
+                else f"Audit · {len(a_commits)} commit{'s' if len(a_commits) != 1 else ''}"
+            ),
+            "state_tone": "amber" if a_unmerged else "gray",
+            "commit_count": len(a_commits),
+            "file_count": len(a_files),
+            "add": a_add,
+            "del": a_del,
+            "commits": a_commits,
+        })
+
     # Sort: unmerged & running first, then in_progress, then done
     def _sort_key(r: dict) -> tuple[int, int, str]:
         prio = 0 if r["unmerged"] else (1 if r["state_tone"] == "brand" else (2 if r["status"] == "in_progress" else 3))
@@ -331,9 +375,17 @@ def summarize_run_commits(repo_root: Path, items: list) -> dict:
         return {"unmerged_runs": 0, "by_id": {}}
     if not is_git_repo(repo_root):
         return {"unmerged_runs": 0, "by_id": {}}
-    # List all roadmap/* branches in one fast git call
+    # List all roadmap/* and audit/run-* branches in one fast git call
     res = subprocess.run(
-        ["git", "-C", str(repo_root), "for-each-ref", "--format=%(refname:short)", "refs/heads/roadmap/"],
+        [
+            "git",
+            "-C",
+            str(repo_root),
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "refs/heads/roadmap/",
+            "refs/heads/audit/",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True, encoding="utf-8", errors="replace",
@@ -358,6 +410,19 @@ def summarize_run_commits(repo_root: Path, items: list) -> dict:
             if cnt > 0:
                 unmerged_runs += 1
                 by_id[it.id.upper()] = {"count": cnt, "unmerged": True, "branch": branch}
+    for abr in sorted(b for b in existing_branches if b.startswith("audit/run-")):
+        cnt_res = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-list", "--count", f"HEAD..{abr}"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="replace",
+            timeout=5,
+            check=False,
+        )
+        cnt = int((cnt_res.stdout or "0").strip()) if (cnt_res.stdout or "").strip().isdigit() else 0
+        if cnt > 0:
+            unmerged_runs += 1
+            by_id[abr.replace("audit/", "AUDIT-").upper()] = {"count": cnt, "unmerged": True, "branch": abr}
     return {"unmerged_runs": unmerged_runs, "by_id": by_id}
 
 

@@ -2982,6 +2982,26 @@ class ArchivedTicketTests(unittest.TestCase):
         self.assertIsNotNone(started)
         self.assertEqual(started.id, "AB-003")
 
+    def test_commits_workspace_includes_audit_run_branches(self) -> None:
+        from roadmap_pkg.commits import list_run_commits, summarize_run_commits
+
+        def_br = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=self.repo, text=True).strip()
+        subprocess.run(["git", "checkout", "-q", "-b", "audit/run-2026-12-13"], cwd=self.repo, check=True)
+        (self.repo / "audit_fix.txt").write_text("fixed\n", encoding="utf-8")
+        commit_all(self.repo, "fix(audit): patch issue")
+        subprocess.run(["git", "checkout", "-q", def_br], cwd=self.repo, check=True)
+
+        items = roadmap.parse_roadmap(self.rm)
+        summary = summarize_run_commits(self.repo, items)
+        self.assertEqual(summary["unmerged_runs"], 1)
+        self.assertIn("AUDIT-RUN-2026-12-13", summary["by_id"])
+
+        data = list_run_commits(self.rm, items, [], roadmap._extract_completed_sha)
+        audit_runs = [r for r in data["runs"] if r["branch"] == "audit/run-2026-12-13"]
+        self.assertEqual(len(audit_runs), 1)
+        self.assertTrue(audit_runs[0]["unmerged"])
+        self.assertEqual(audit_runs[0]["commit_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
