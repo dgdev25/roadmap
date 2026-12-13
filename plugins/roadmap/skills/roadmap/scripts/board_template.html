@@ -2186,8 +2186,9 @@ function syncEnrichFooter() {
       runNowBtn.textContent = enrichBusy ? "Starting..." : (enrichAccept.size > 1 ? "Run Now (First)" : "Run Now");
     }
     if (selAllBtn) {
-      selAllBtn.hidden = enrichBusy || enrichDrafts.length === 0;
-      selAllBtn.textContent = enrichAccept.size === enrichDrafts.length && enrichDrafts.length > 0 ? "Select None" : "Select All";
+      const selectable = enrichDrafts.filter((d) => d.status_check !== "already_shipped" && d.status_check !== "obsolete");
+      selAllBtn.hidden = enrichBusy || selectable.length === 0;
+      selAllBtn.textContent = enrichAccept.size === selectable.length && selectable.length > 0 ? "Select None" : "Select All";
     }
   }
 }
@@ -2513,8 +2514,9 @@ async function applyEnrichDrafts({ runNow = false } = {}) {
         if (enrichSelected.size === enrichThinList.length) enrichSelected.clear();
         else enrichSelected = new Set(enrichThinList.map((t) => t.id.toUpperCase()));
       } else {
-        if (enrichAccept.size === enrichDrafts.length) enrichAccept.clear();
-        else enrichAccept = new Set(enrichDrafts.map((d) => d.id.toUpperCase()));
+        const selectable = enrichDrafts.filter((d) => d.status_check !== "already_shipped" && d.status_check !== "obsolete");
+        if (enrichAccept.size === selectable.length) enrichAccept.clear();
+        else enrichAccept = new Set(selectable.map((d) => d.id.toUpperCase()));
       }
       renderEnrichModalBody();
     };
