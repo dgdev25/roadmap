@@ -1018,7 +1018,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         sc = [s for s in (str(x).strip().lower() for x in ain["scope"]) if s in ("bugs", "refactor", "features")]
                         if sc:
                             ac["scope"] = sc
-                    if str(ain.get("depth", "")).strip().lower() in ("quick", "deep"):
+                    if str(ain.get("depth", "")).strip().lower() in ("quick", "standard", "deep"):
                         ac["depth"] = str(ain["depth"]).strip().lower()
                     updates["audit"] = ac
                 saved = save_config(roadmap_path, updates)

@@ -198,7 +198,7 @@ def effective_audit_config(cfg: dict, installed: list[str] | None = None) -> dic
     if not scope:
         scope = ["bugs", "refactor"]
     depth = str(saved.get("depth", "quick")).strip().lower()
-    if depth not in ("quick", "deep"):
+    if depth not in ("quick", "standard", "deep"):
         depth = "quick"
     return {"cli": cli, "model": model, "scope": scope, "depth": depth}
 

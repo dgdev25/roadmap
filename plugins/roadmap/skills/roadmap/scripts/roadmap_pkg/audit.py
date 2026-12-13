@@ -2343,10 +2343,10 @@ def run_audit_task(
         chosen_depth = "deep"
     elif norm_mode == "loop":
         chosen_scope = ["bugs", "refactor"]
-        chosen_depth = depth if depth in ("quick", "deep") else acfg["depth"]
+        chosen_depth = depth if depth in ("quick", "standard", "deep") else acfg["depth"]
     else:
         chosen_scope = scope if scope else acfg["scope"]
-        chosen_depth = depth if depth in ("quick", "deep") else acfg["depth"]
+        chosen_depth = depth if depth in ("quick", "standard", "deep") else acfg["depth"]
 
     repo_root = roadmap_path.resolve().parent
     rdir = runs_dir_for(roadmap_path)
@@ -2676,10 +2676,10 @@ def _spawn_audit_task_locked(
         chosen_depth = "deep"
     elif norm_mode == "loop":
         chosen_scope = ["bugs", "refactor"]
-        chosen_depth = depth if depth in ("quick", "deep") else acfg["depth"]
+        chosen_depth = depth if depth in ("quick", "standard", "deep") else acfg["depth"]
     else:
         chosen_scope = scope if scope else acfg["scope"]
-        chosen_depth = depth if depth in ("quick", "deep") else acfg["depth"]
+        chosen_depth = depth if depth in ("quick", "standard", "deep") else acfg["depth"]
 
     repo_root = roadmap_path.resolve().parent
     rdir = runs_dir_for(roadmap_path)
