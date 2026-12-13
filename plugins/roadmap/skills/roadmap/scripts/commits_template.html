@@ -734,10 +734,14 @@ function renderContent(run) {
   });
   area.querySelectorAll(".commit-row").forEach((r) => {
     const toggleCommit = () => {
-      const sha = r.closest(".commit-card").dataset.sha;
-      if (openCommits.has(sha)) openCommits.delete(sha);
-      else openCommits.add(sha);
-      renderContent(run);
+      const card = r.closest(".commit-card");
+      if (!card) return;
+      const sha = card.dataset.sha;
+      const nowOpen = !openCommits.has(sha);
+      if (nowOpen) openCommits.add(sha);
+      else openCommits.delete(sha);
+      card.classList.toggle("open", nowOpen);
+      r.setAttribute("aria-expanded", nowOpen ? "true" : "false");
     };
     r.onclick = toggleCommit;
     r.onkeydown = (e) => {
