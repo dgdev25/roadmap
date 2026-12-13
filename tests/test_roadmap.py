@@ -2925,6 +2925,27 @@ class ArchivedTicketTests(unittest.TestCase):
         # Duration banner should NOT duplicate agent output inside captured_lines tail
         self.assertNotIn("⏳ Still working", "\n".join(captured))
 
+    def test_add_roadmap_ticket_cli_and_prefix(self) -> None:
+        self.rm.write_text("# Roadmap\n\n## Core\n- [ ] `AB-001` Initial ticket\n", encoding="utf-8")
+        res = roadmap.add_roadmap_ticket(
+            self.rm,
+            "Add retry backoff",
+            epic="Core",
+            depends=["AB-001"],
+            tags=["P1", "backend"],
+            parked=True,
+            notes="Keep exponential jitter",
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["id"], "AB-002")
+        self.assertEqual(res["status"], "parked")
+        items = roadmap.parse_roadmap(self.rm)
+        added = [it for it in items if it.id == "AB-002"]
+        self.assertEqual(len(added), 1)
+        self.assertEqual(added[0].status, "parked")
+        self.assertIn("AB-001", added[0].depends_on)
+        self.assertIn("P1", added[0].tags)
+
 
 if __name__ == "__main__":
     unittest.main()

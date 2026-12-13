@@ -74,6 +74,7 @@ from .parser import (
     _extract_completed_sha,
     _extract_story,
     _extract_structured_sections,
+    add_roadmap_ticket,
     analyze_dependencies,
     parse_roadmap,
     set_item_status,
@@ -999,6 +1000,24 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "auto_start_chain": bool(saved.get("auto_start_chain", False)),
                     "installed_clis": installed,
                 })
+            elif path == "/api/tickets/add":
+                incoming, ok = self._read_json_body(16384)
+                if not ok:
+                    return
+                res = add_roadmap_ticket(
+                    roadmap_path,
+                    str(incoming.get("title") or ""),
+                    epic=str(incoming.get("epic") or "").strip() or None,
+                    depends=incoming.get("depends") if isinstance(incoming.get("depends"), list) else ([str(incoming.get("depends"))] if incoming.get("depends") else []),
+                    tags=incoming.get("tags") if isinstance(incoming.get("tags"), list) else ([str(incoming.get("tags"))] if incoming.get("tags") else []),
+                    parked=bool(incoming.get("parked", False)),
+                    notes=str(incoming.get("notes") or "").strip() or None,
+                )
+                if not res.get("ok"):
+                    self._send_json(400, res)
+                    return
+                regenerate()
+                self._send_json(200, {**res, "state": build_board_state(roadmap_path)})
             elif path == "/api/resequence":
                 incoming, _ = self._read_json_body(4096, allow_empty=True)
                 incoming = incoming or {}

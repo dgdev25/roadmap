@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .git_ops import check_ticket_branch_merged
-from .storage import record_completion_time, write_text_atomic
+from .storage import record_completion_time, roadmap_lock, write_text_atomic
 
 CHECKBOX_RE = re.compile(r"^(\s*-\s*)\[([ xX~!/pP-])\]\s+(.*)$")
 STORY_HEADING_RE = re.compile(r"^(#{3,4})\s+`?([A-Z][A-Z0-9]+-\d+)`?\s*[—–-]\s*(.+)$")
@@ -782,5 +782,112 @@ def _extract_structured_sections(title: str, details: list[str]) -> dict:
         "verify": verify,
         "guardrails": guardrails,
         "criteria": criteria,
+    }
+
+
+def add_roadmap_ticket(
+    roadmap_path: Path,
+    title: str,
+    *,
+    epic: str | None = None,
+    depends: list[str] | None = None,
+    tags: list[str] | None = None,
+    parked: bool = False,
+    notes: str | None = None,
+) -> dict:
+    """Atomically append a new ticket to ROADMAP.md with a consistent prefix and minimal diff."""
+    clean_title = re.sub(r"\s+", " ", (title or "").replace("\r", " ").replace("\n", " ")).strip()
+    if not clean_title:
+        return {"ok": False, "error": "Ticket title cannot be empty."}
+
+    clean_epic = re.sub(r"\s+", " ", (epic or "").replace("\r", " ").replace("\n", " ")).strip()
+    clean_notes = re.sub(r"\s+", " ", (notes or "").replace("\r", " ").replace("\n", " ")).strip()
+
+    with roadmap_lock(roadmap_path):
+        raw = roadmap_path.read_text(encoding="utf-8")
+        items = parse_roadmap(roadmap_path)
+
+        # Pick prefix: prefer the most common existing prefix in ROADMAP.md, else derive from repo name
+        prefix_counts: dict[str, int] = {}
+        max_num_by_prefix: dict[str, int] = {}
+        for it in items:
+            m = re.match(r"^([A-Z][A-Z0-9]+)-(\d+)$", it.id)
+            if m:
+                pref, num_s = m.group(1), int(m.group(2))
+                prefix_counts[pref] = prefix_counts.get(pref, 0) + 1
+                max_num_by_prefix[pref] = max(max_num_by_prefix.get(pref, 0), num_s)
+
+        if prefix_counts:
+            prefix = max(prefix_counts.items(), key=lambda kv: (kv[1], kv[0]))[0]
+        else:
+            prefix = derive_project_prefix(roadmap_path.resolve().parent.name)
+        next_num = max_num_by_prefix.get(prefix, 0) + 1
+        new_id = f"{prefix}-{next_num:03d}"
+
+        # Format checkbox line
+        marker = "P" if parked else " "
+        parts: list[str] = [f"- [{marker}] `{new_id}` {clean_title}"]
+        clean_tags: list[str] = []
+        for t in tags or []:
+            tok = re.sub(r"[\[\]\r\n]+", "", str(t)).strip()
+            if tok and tok not in clean_tags:
+                clean_tags.append(tok)
+                parts.append(f"[{tok}]")
+        clean_deps: list[str] = []
+        for d in depends or []:
+            for tok in re.split(r"[\s,]+", str(d).strip()):
+                tok = tok.strip().upper()
+                if re.match(r"^[A-Z][A-Z0-9]+-\d+$", tok) and tok not in clean_deps:
+                    clean_deps.append(tok)
+        if clean_deps:
+            parts.append(f"[depends: {', '.join(clean_deps)}]")
+
+        ticket_lines = [" ".join(parts)]
+        if clean_notes:
+            ticket_lines.append(f"  - {clean_notes}")
+        ticket_block = "\n".join(ticket_lines)
+
+        lines = raw.splitlines()
+        h2_indices = [i for i, ln in enumerate(lines) if ln.startswith("## ")]
+
+        target_h2: int | None = None
+        if clean_epic:
+            ep_low = clean_epic.lower()
+            for idx in h2_indices:
+                heading = lines[idx][3:].strip().lower()
+                if heading == ep_low or ep_low in heading:
+                    target_h2 = idx
+                    break
+        elif h2_indices:
+            target_h2 = h2_indices[-1]
+
+        if target_h2 is not None:
+            # Find the next ## heading after target_h2 (or EOF)
+            next_h2 = next((i for i in h2_indices if i > target_h2), len(lines))
+            insert_at = next_h2
+            while insert_at > target_h2 + 1 and not lines[insert_at - 1].strip():
+                insert_at -= 1
+            new_lines = lines[:insert_at] + ticket_lines + lines[insert_at:]
+            new_text = "\n".join(new_lines) + ("\n" if raw.endswith("\n") or not raw else "")
+            section_name = lines[target_h2][3:].strip()
+        else:
+            sep = "\n\n" if raw.strip() else ""
+            if clean_epic:
+                new_text = raw.rstrip("\n") + f"{sep}## {clean_epic}\n\n{ticket_block}\n"
+                section_name = clean_epic
+            else:
+                new_text = raw.rstrip("\n") + (("\n" if raw.strip() else "") + f"{ticket_block}\n")
+                section_name = "General"
+
+        write_text_atomic(roadmap_path, new_text, allowed_root=roadmap_path.resolve().parent)
+
+    return {
+        "ok": True,
+        "id": new_id,
+        "title": clean_title,
+        "section": section_name,
+        "status": "parked" if parked else "todo",
+        "depends_on": clean_deps,
+        "tags": clean_tags,
     }
 

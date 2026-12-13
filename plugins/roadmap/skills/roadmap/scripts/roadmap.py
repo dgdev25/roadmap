@@ -84,6 +84,7 @@ from roadmap_pkg.parser import (  # noqa: E402,F401
     _extract_completed_sha,
     _extract_story,
     _extract_structured_sections,
+    add_roadmap_ticket,
     analyze_dependencies,
     derive_project_prefix,
     extract_deps,
@@ -215,6 +216,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_board = sub.add_parser("board", help="Regenerate Kanban HTML (optionally open in browser)")
     p_board.add_argument("file", nargs="?", default="ROADMAP.md")
     p_board.add_argument("--open", action="store_true")
+
+    p_add = sub.add_parser("add", help="Append a new ticket to ROADMAP.md with a consistent prefix")
+    p_add.add_argument("title", help="Short ticket title")
+    p_add.add_argument("--epic", default=None, help="Target epic/section heading (creates a new ## section if not found)")
+    p_add.add_argument("--depends", action="append", default=[], help="Dependency ticket ID (repeatable or comma-separated)")
+    p_add.add_argument("--tag", action="append", default=[], help="Tag to attach to the ticket (repeatable)")
+    p_add.add_argument("--parked", action="store_true", help="Create the ticket in parked [P] status")
+    p_add.add_argument("--notes", default=None, help="Optional one-line note/context bullet under the ticket")
+    p_add.add_argument("--json", action="store_true", help="Print the created ticket as JSON")
+    p_add.add_argument("file", nargs="?", default="ROADMAP.md")
 
     p_set = sub.add_parser("set", help="Move an item to todo|in_progress|blocked|parked|done and update board")
     p_set.add_argument("id")
@@ -362,6 +373,25 @@ def main() -> int:
     if not roadmap_path.exists():
         print(f"ROADMAP.md not found at {roadmap_path.resolve()}", file=sys.stderr)
         return 1
+
+    if cmd == "add":
+        res = add_roadmap_ticket(
+            roadmap_path,
+            args.title,
+            epic=getattr(args, "epic", None),
+            depends=getattr(args, "depends", []),
+            tags=getattr(args, "tag", []),
+            parked=bool(getattr(args, "parked", False)),
+            notes=getattr(args, "notes", None),
+        )
+        if not res.get("ok"):
+            print(res.get("error", "Failed to add ticket."), file=sys.stderr)
+            return 1
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"Added {res['id']} ({res['status']}) in {res['section']}: {res['title']}")
+        return 0
 
     if cmd == "set":
         try:

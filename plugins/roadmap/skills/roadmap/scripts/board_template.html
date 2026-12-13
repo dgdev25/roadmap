@@ -1074,6 +1074,7 @@
   <span class="v-sep" aria-hidden="true"></span>
   <div class="seg" id="quick-seg" role="tablist" aria-label="Ticket filters"></div>
   <div class="toolbar-right">
+    <button type="button" class="btn btn-primary" id="add-ticket-btn" title="Quick-add a new ticket to ROADMAP.md">+ Add</button>
     <button type="button" class="btn btn-audit-entry" id="audit-btn" title="Run a standalone read-only codebase audit and import findings into ROADMAP.md">
       <span id="audit-btn-lbl">Audit Repo</span>
     </button>
@@ -1428,6 +1429,56 @@
         <button class="btn btn-primary" id="stale-apply" type="button" disabled>Mark Selected Done (0)</button>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- Quick-Add Ticket Modal -->
+<div class="modal-backdrop" id="add-ticket-backdrop" role="dialog" aria-modal="true" aria-labelledby="add-ticket-title">
+  <div class="modal" style="width:min(540px,94vw);">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title" id="add-ticket-title">+ Add Ticket</div>
+        <div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">Append a new ticket to ROADMAP.md with automatic ID prefixing.</div>
+      </div>
+      <button class="btn" id="add-ticket-close" type="button">Close</button>
+    </div>
+    <form id="add-ticket-form">
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink-2);">
+          <span>Title *</span>
+          <input id="add-t-title" type="text" required placeholder="e.g. Add webhook retry backoff" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:8px 10px;font-size:13px;" />
+        </label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink-2);">
+            <span>Epic / Section</span>
+            <input id="add-t-epic" type="text" list="add-t-epic-list" placeholder="Default: last section" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:7px 9px;font-size:12.5px;" />
+            <datalist id="add-t-epic-list"></datalist>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink-2);">
+            <span>Depends on (IDs)</span>
+            <input id="add-t-depends" type="text" placeholder="e.g. PR-001, PR-002" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:7px 9px;font-size:12.5px;" />
+          </label>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end;">
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink-2);">
+            <span>Tags (comma-separated)</span>
+            <input id="add-t-tags" type="text" placeholder="e.g. P1, backend" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:7px 9px;font-size:12.5px;" />
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2);padding-bottom:7px;cursor:pointer;">
+            <input id="add-t-parked" type="checkbox" />
+            <span>Parked [P]</span>
+          </label>
+        </div>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink-2);">
+          <span>Notes (optional)</span>
+          <input id="add-t-notes" type="text" placeholder="Short context or acceptance note" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:7px 9px;font-size:12.5px;" />
+        </label>
+      </div>
+      <div class="modal-footer" style="justify-content:flex-end;gap:8px;">
+        <button class="btn" id="add-ticket-cancel" type="button">Cancel</button>
+        <button class="btn btn-primary" id="add-ticket-submit" type="submit">Create Ticket</button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -6209,9 +6260,83 @@ if (audRunSeqBtn) {
   };
 }
 
+let addTicketOpen = false;
+let _addTicketFocusBefore = null;
+function openAddTicketModal() {
+  _addTicketFocusBefore = document.activeElement;
+  addTicketOpen = true;
+  const dl = document.getElementById("add-t-epic-list");
+  if (dl) {
+    const secs = [...new Set(ITEMS.map((i) => i.section).filter(Boolean))];
+    dl.innerHTML = secs.map((s) => `<option value="${esc(s)}"></option>`).join("");
+  }
+  const titleEl = document.getElementById("add-t-title");
+  if (titleEl) titleEl.value = "";
+  const epicEl = document.getElementById("add-t-epic");
+  if (epicEl) epicEl.value = "";
+  const depsEl = document.getElementById("add-t-depends");
+  if (depsEl) depsEl.value = "";
+  const tagsEl = document.getElementById("add-t-tags");
+  if (tagsEl) tagsEl.value = "";
+  const notesEl = document.getElementById("add-t-notes");
+  if (notesEl) notesEl.value = "";
+  const parkedEl = document.getElementById("add-t-parked");
+  if (parkedEl) parkedEl.checked = false;
+  document.getElementById("add-ticket-backdrop").classList.add("open");
+  if (titleEl) titleEl.focus();
+}
+function closeAddTicketModal() {
+  addTicketOpen = false;
+  document.getElementById("add-ticket-backdrop").classList.remove("open");
+  if (_addTicketFocusBefore && typeof _addTicketFocusBefore.focus === "function") _addTicketFocusBefore.focus();
+  _addTicketFocusBefore = null;
+}
+(function wireAddTicketModal() {
+  const btn = document.getElementById("add-ticket-btn");
+  if (btn) btn.addEventListener("click", openAddTicketModal);
+  const closeBtn = document.getElementById("add-ticket-close");
+  if (closeBtn) closeBtn.addEventListener("click", closeAddTicketModal);
+  const cancelBtn = document.getElementById("add-ticket-cancel");
+  if (cancelBtn) cancelBtn.addEventListener("click", closeAddTicketModal);
+  const bd = document.getElementById("add-ticket-backdrop");
+  if (bd) bd.addEventListener("click", (e) => { if (e.target.id === "add-ticket-backdrop") closeAddTicketModal(); });
+  const form = document.getElementById("add-ticket-form");
+  if (form) {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const submitBtn = document.getElementById("add-ticket-submit");
+      const title = (document.getElementById("add-t-title")?.value || "").trim();
+      if (!title) return;
+      const epic = (document.getElementById("add-t-epic")?.value || "").trim();
+      const depsRaw = (document.getElementById("add-t-depends")?.value || "").trim();
+      const tagsRaw = (document.getElementById("add-t-tags")?.value || "").trim();
+      const notes = (document.getElementById("add-t-notes")?.value || "").trim();
+      const parked = Boolean(document.getElementById("add-t-parked")?.checked);
+      const depends = depsRaw ? depsRaw.split(/[\s,]+/).filter(Boolean) : [];
+      const tags = tagsRaw ? tagsRaw.split(",").map((t) => t.trim()).filter(Boolean) : [];
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const res = await BoardApi.postJson("/api/tickets/add", { title, epic, depends, tags, parked, notes });
+        if (!res.ok) {
+          showToast(res.error || "Could not create ticket.");
+          return;
+        }
+        if (res.state) applyState(res.state);
+        closeAddTicketModal();
+        showToast(`Created ${res.id}: ${res.title}`);
+      } catch (err) {
+        showToast("Network error while creating ticket.");
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  }
+})();
+
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    if (archivedOpen) closeArchivedModal();
+    if (addTicketOpen) closeAddTicketModal();
+    else if (archivedOpen) closeArchivedModal();
     else if (enrichOpen) closeEnrichModal();
     else if (staleOpen) closeStaleModal();
     else if (auditOpen) closeAuditModal();
@@ -6219,8 +6344,9 @@ document.addEventListener("keydown", (e) => {
     else if (activeId) closeModal();
     return;
   }
-  if (e.key === "Tab" && (archivedOpen || enrichOpen || staleOpen || auditOpen || agentsOpen || activeId)) {
-    const dlgId = archivedOpen ? "archived-backdrop"
+  if (e.key === "Tab" && (addTicketOpen || archivedOpen || enrichOpen || staleOpen || auditOpen || agentsOpen || activeId)) {
+    const dlgId = addTicketOpen ? "add-ticket-backdrop"
+      : archivedOpen ? "archived-backdrop"
       : enrichOpen ? "enrich-backdrop"
       : staleOpen ? "stale-backdrop"
       : auditOpen ? "audit-backdrop"
@@ -6261,7 +6387,7 @@ window.addEventListener("scroll", () => {
   }, 150);
 }, { passive: true });
 async function pollBoardState(force = false) {
-  if (!force && (paused || activeId || agentsOpen || auditOpen || archivedOpen || canvasDragging)) return;
+  if (!force && (paused || activeId || agentsOpen || auditOpen || archivedOpen || addTicketOpen || canvasDragging)) return;
   if (!force && (staleOpen || enrichOpen)) return;
   const focused = document.activeElement;
   if (!force && focused && (focused.id === "search" || focused.id === "epic-select")) return;
