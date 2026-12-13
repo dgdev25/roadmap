@@ -400,6 +400,9 @@ class ContentSecurityPolicyTests(unittest.TestCase):
         self.assertIn("default-src 'none'", csp)
         # A document with no inline blocks allows no script at all
         self.assertIn("script-src 'none'", server_mod._hashed_inline_csp("<p>plain</p>"))
+        self.assertTrue(csp.startswith("sandbox allow-scripts;"))
+        self.assertNotIn("allow-same-origin", csp)
+        self.assertNotIn("allow-popups", csp)
 
     def test_nonce_only_tags_bare_script_and_style(self) -> None:
         from roadmap_pkg import server as server_mod

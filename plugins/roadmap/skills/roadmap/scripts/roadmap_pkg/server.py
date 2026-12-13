@@ -16,6 +16,7 @@ import shutil
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -164,7 +165,7 @@ def _hashed_inline_csp(html_str: str) -> str:
     script_src = " ".join(hashes["script"]) or "'none'"
     style_src = " ".join(hashes["style"]) or "'none'"
     return (
-        f"default-src 'none'; script-src {script_src}; style-src {style_src}; style-src-elem {style_src}; "
+        f"sandbox allow-scripts; default-src 'none'; script-src {script_src}; style-src {style_src}; style-src-elem {style_src}; "
         f"style-src-attr 'unsafe-inline'; {_CSP_COMMON}"
     )
 
@@ -628,25 +629,27 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 download = qs.get("download", ["0"])[0] in ("1", "true", "yes")
                 rel_file = (qs.get("file") or [""])[0].strip() or None
                 latest_md = resolve_audit_md_path(roadmap_path, rel_file)
-                audits_dir = repo_root / "docs" / "audits"
                 if latest_md:
                     hp = latest_md.with_suffix(".html")
-                    if not hp.exists() and not hp.is_symlink() and _is_safe_contained_path(hp, audits_dir):
-                        renderer = _audit_renderer_path()
-                        if renderer.exists():
-                            try:
-                                subprocess.run(
-                                    [sys.executable, str(renderer), str(latest_md)],
+                    body: bytes | None = None
+                    renderer = _audit_renderer_path()
+                    if renderer.exists() and _is_safe_contained_path(latest_md, repo_root):
+                        try:
+                            with tempfile.TemporaryDirectory(prefix="roadmap-audit-html-") as td:
+                                out_html = Path(td).resolve() / (re.sub(r"[^A-Za-z0-9._-]+", "-", hp.name) or "audit-report.html")
+                                res = subprocess.run(
+                                    [sys.executable, str(renderer), str(latest_md), "--out", str(out_html)],
                                     cwd=str(repo_root),
                                     stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL,
                                     timeout=20,
                                     check=False,
                                 )
-                            except Exception:
-                                pass
-                    if hp.exists() and not hp.is_symlink() and _is_safe_contained_path(hp, audits_dir):
-                        body = hp.read_bytes()
+                                if res.returncode == 0 and out_html.exists() and not out_html.is_symlink():
+                                    body = out_html.read_bytes()
+                        except Exception:
+                            body = None
+                    if body is not None:
                         self.send_response(200)
                         self.send_header("Content-Type", "text/html; charset=utf-8")
                         self.send_header("Content-Length", str(len(body)))
