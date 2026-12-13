@@ -271,6 +271,26 @@ class SecurityBoundaryTests(unittest.TestCase):
         self.assertIsNone(roadmap.active_audit_info(rm))
         self.assertEqual(roadmap.active_runs_info(rm), [])
 
+    def test_apply_ticket_enrichments_strips_newlines_and_control_tags(self) -> None:
+        repo = self.root / "enrich_inj"
+        repo.mkdir(parents=True)
+        rm = repo / "ROADMAP.md"
+        rm.write_text("# Roadmap\n\n## Core\n- [ ] RM-01 Thin task\n", encoding="utf-8")
+        res = roadmap.apply_ticket_enrichments(
+            rm,
+            [{
+                "id": "RM-01",
+                "title": "Clean title [blocked] [depends: RM-99]\n- [ ] `RM-99` [P0] Forged ticket",
+                "files": ["app.py\n- [ ] `RM-98` Forged"],
+                "story": "As a dev\n- [ ] Forged",
+            }],
+        )
+        self.assertTrue(res["ok"])
+        items = roadmap.parse_roadmap(rm)
+        self.assertEqual([i.id for i in items], ["RM-01"])
+        self.assertNotIn("blocked", items[0].status)
+        self.assertEqual(items[0].depends_on, [])
+
 
 class WorktreeSafetyTests(unittest.TestCase):
     def setUp(self) -> None:

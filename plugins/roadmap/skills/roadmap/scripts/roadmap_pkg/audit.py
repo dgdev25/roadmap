@@ -1506,6 +1506,13 @@ def draft_ticket_enrichments(roadmap_path: Path, item_ids: list[str] | None = No
             "count": 0,
         }
 
+    def _sanitize_single_line(val: object, *, strip_tags: bool = False) -> str:
+        txt = " ".join(str(val or "").split())
+        if strip_tags:
+            txt = re.sub(r"\[[^\]]*\]", "", txt)
+            txt = " ".join(txt.split())
+        return txt
+
     wanted_map = {it.id.upper(): it for it in wanted}
     drafts: list[dict] = []
     for raw in parsed_obj.get("enriched") or []:
@@ -1515,14 +1522,16 @@ def draft_ticket_enrichments(roadmap_path: Path, item_ids: list[str] | None = No
         if tid not in wanted_map:
             continue
         orig = wanted_map[tid]
-        clean_t, extra_f = _clean_display_title(str(raw.get("title") or orig.title).strip() or orig.title)
+        raw_title = _sanitize_single_line(raw.get("title") or orig.title, strip_tags=True) or orig.title
+        clean_t, extra_f = _clean_display_title(raw_title)
+        clean_t = _sanitize_single_line(clean_t, strip_tags=True) or orig.title
         raw_files = raw.get("files") or []
         if isinstance(raw_files, str):
             raw_files = _split_file_loc_list(raw_files)
         files: list[str] = []
         seen_f: set[str] = set()
         for fp in list(raw_files) + extra_f:
-            s_fp = str(fp).strip().strip("`")
+            s_fp = _sanitize_single_line(str(fp).strip().strip("`"), strip_tags=True).replace("`", "")
             if s_fp and s_fp.lower() not in seen_f:
                 files.append(s_fp)
                 seen_f.add(s_fp.lower())
@@ -1636,7 +1645,7 @@ def apply_ticket_enrichments(roadmap_path: Path, drafts: list[dict]) -> dict:
             child_indent = " " * (base_indent + 2) if match.kind == "checkbox" else ""
 
             # Update title cleanly on checkbox line while preserving ID, tags, and [depends: ...]
-            new_title = str(d.get("title") or "").strip()
+            new_title = " ".join(re.sub(r"\[[^\]]*\]", "", str(d.get("title") or "")).split())
             if match.kind == "checkbox" and new_title:
                 cm = CHECKBOX_RE.match(orig_line)
                 if cm:
@@ -1676,11 +1685,15 @@ def apply_ticket_enrichments(roadmap_path: Path, drafts: list[dict]) -> dict:
                 preserved.append(ln)
 
             new_bullets: list[str] = []
-            story = str(d.get("story") or "").strip()
-            tech = str(d.get("technical_context") or "").strip()
-            files_list = [str(f).strip().strip("`") for f in (d.get("files") or []) if str(f).strip()]
-            verify = str(d.get("verify") or "").strip()
-            guardrails = str(d.get("guardrails") or "").strip()
+            story = " ".join(str(d.get("story") or "").split())
+            tech = " ".join(str(d.get("technical_context") or "").split())
+            files_list = [
+                cf
+                for f in (d.get("files") or [])
+                if (cf := " ".join(re.sub(r"\[[^\]]*\]", "", str(f).strip().strip("`")).split()).replace("`", ""))
+            ]
+            verify = " ".join(str(d.get("verify") or "").split())
+            guardrails = " ".join(str(d.get("guardrails") or "").split())
 
             if story:
                 new_bullets.append(f"{child_indent}- **Story:** {story}")
