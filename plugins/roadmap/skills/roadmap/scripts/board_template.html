@@ -6526,6 +6526,31 @@ document.addEventListener("keydown", (e) => {
     else if (activeId) closeModal();
     return;
   }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && !addTicketOpen && !archivedOpen && !enrichOpen && !staleOpen && !auditOpen && !agentsOpen && !activeId) {
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : "";
+    const editable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable);
+    if (!editable) {
+      if (e.key === "/") {
+        e.preventDefault();
+        const s = document.getElementById("search");
+        if (s) s.focus();
+        return;
+      }
+      if (e.key === "n") {
+        e.preventDefault();
+        openAddTicketModal();
+        return;
+      }
+      if (e.key === "1") { setViewMode("board"); return; }
+      if (e.key === "2") { setViewMode("swim"); return; }
+      if (e.key === "3") { setViewMode("map"); return; }
+      if (e.key === "a") {
+        e.preventDefault();
+        openAuditModal();
+        return;
+      }
+    }
+  }
   if (e.key === "Tab" && (addTicketOpen || archivedOpen || enrichOpen || staleOpen || auditOpen || agentsOpen || activeId)) {
     const dlgId = addTicketOpen ? "add-ticket-backdrop"
       : archivedOpen ? "archived-backdrop"
