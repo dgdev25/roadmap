@@ -267,8 +267,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_agents.add_argument("--auto-failover", dest="auto_failover", choices=["on", "off"], default=None, help="Automatically fail over a stage to another installed CLI if its pinned agent fails (default: off)")
     p_agents.add_argument("--check-stale-on-startup", dest="check_stale_on_startup", choices=["on", "off"], default=None, help="Run fast deterministic stale-ticket check when the board server starts (default: off)")
     p_agents.add_argument("--auto-start-chain", dest="auto_start_chain", choices=["on", "off"], default=None, help="Automatically start the next ready ticket in the same dependency chain when a ticket finishes (default: off)")
-    p_agents.add_argument("--timeout", type=int, default=None, help="Per-stage timeout in seconds (0 disables, default: 1800)")
+    p_agents.add_argument("--timeout", type=int, default=None, help="Per-stage timeout in seconds (0 disables, max 86400, default: 1800)")
     p_agents.add_argument("--max-parallel", type=int, default=None, help="Max concurrent ticket worktree pipelines (default: 1)")
+    p_agents.add_argument("--audit-cli", dest="audit_cli", default=None, help="Default CLI for Audit Repo runs (claude|codex|agy|grok)")
+    p_agents.add_argument("--audit-model", dest="audit_model", default=None, help="Default model ID for Audit Repo runs (or 'default')")
+    p_agents.add_argument("--audit-scope", dest="audit_scope", default=None, help="Default comma-separated audit scope (bugs,refactor,features)")
+    p_agents.add_argument("--audit-depth", dest="audit_depth", choices=["quick", "standard", "deep"], default=None, help="Default audit depth (quick|standard|deep)")
     p_agents.add_argument("file", nargs="?", default="ROADMAP.md")
 
     p_run = sub.add_parser("_run-ticket", help=argparse.SUPPRESS)
@@ -506,18 +510,58 @@ def main() -> int:
         if getattr(args, "check_stale_on_startup", None) is not None:
             save_config(roadmap_path, {"check_stale_on_startup": args.check_stale_on_startup == "on"})
         if getattr(args, "timeout", None) is not None:
-            save_config(roadmap_path, {"stage_timeout_sec": max(0, int(args.timeout))})
+            save_config(roadmap_path, {"stage_timeout_sec": max(0, min(86400, int(args.timeout)))})
         if getattr(args, "max_parallel", None) is not None:
             save_config(roadmap_path, {"max_parallel": clamp_max_parallel(args.max_parallel)})
+        audit_cfg = effective_audit_config(load_config(roadmap_path), installed)
+        audit_changed = False
+        if getattr(args, "audit_cli", None) is not None:
+            ac = str(args.audit_cli).strip().lower()
+            if ac in SUPPORTED_CLIS:
+                audit_cfg["cli"] = ac
+                audit_changed = True
+        if getattr(args, "audit_model", None) is not None:
+            audit_cfg["model"] = _sanitize_model_id(args.audit_model)
+            audit_changed = True
+        if getattr(args, "audit_scope", None) is not None:
+            sc_list = [s.strip().lower() for s in str(args.audit_scope).split(",") if s.strip().lower() in ("bugs", "refactor", "features")]
+            if sc_list:
+                audit_cfg["scope"] = sc_list
+                audit_changed = True
+        if getattr(args, "audit_depth", None) is not None:
+            audit_cfg["depth"] = str(args.audit_depth).strip().lower()
+            audit_changed = True
+        if audit_changed:
+            save_config(roadmap_path, {"audit": audit_cfg})
         saved_cfg = load_config(roadmap_path)
         wt_on = saved_cfg.get("worktrees", True)
         pa_on = saved_cfg.get("plan_approval", False)
+        mf_on = saved_cfg.get("mockup_first", True)
+        ap_on = saved_cfg.get("auto_push", False)
         af_on = saved_cfg.get("auto_failover", False)
         cs_on = saved_cfg.get("check_stale_on_startup", False)
+        ac_on = saved_cfg.get("auto_start_chain", False)
         t_sec = int(saved_cfg.get("stage_timeout_sec", 1800) or 0)
         mp = clamp_max_parallel(saved_cfg.get("max_parallel", 1))
+        eff_models = effective_models(saved_cfg)
+        eff_audit = effective_audit_config(saved_cfg, installed)
         print(f"Detected CLIs: {', '.join(installed) if installed else '(none)'}")
-        print(f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  worktrees={'on' if wt_on else 'off'}  plan_approval={'on' if pa_on else 'off'}  auto_failover={'on' if af_on else 'off'}  check_stale_on_startup={'on' if cs_on else 'off'}  timeout={t_sec}s  max_parallel={mp}")
+        print(
+            f"Roles: planner={roles['planner']}  builder={roles['builder']}  tester={roles['tester']}  "
+            f"worktrees={'on' if wt_on else 'off'}  plan_approval={'on' if pa_on else 'off'}  "
+            f"mockup_first={'on' if mf_on else 'off'}  auto_push={'on' if ap_on else 'off'}  "
+            f"auto_failover={'on' if af_on else 'off'}  check_stale_on_startup={'on' if cs_on else 'off'}  "
+            f"auto_start_chain={'on' if ac_on else 'off'}  timeout={t_sec}s  max_parallel={mp}"
+        )
+        print(
+            f"Models: planner={eff_models.get('planner') or 'default'}  "
+            f"builder={eff_models.get('builder') or 'default'}  "
+            f"tester={eff_models.get('tester') or 'default'}"
+        )
+        print(
+            f"Audit: cli={eff_audit.get('cli') or 'auto'}  model={eff_audit.get('model') or 'default'}  "
+            f"depth={eff_audit.get('depth')}  scope={','.join(eff_audit.get('scope') or [])}"
+        )
     elif cmd == "_run-ticket":
         return run_ticket_pipeline(
             roadmap_path,
