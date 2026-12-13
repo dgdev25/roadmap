@@ -555,7 +555,7 @@ function renderAll() {
     }
   }
 
-  const visibleRuns = RUNS.filter((r) => railFilter === "all" || r.unmerged);
+  const visibleRuns = getVisibleRuns();
   const run = visibleRuns.find((x) => x.id.toUpperCase() === activeRunId.toUpperCase()) || visibleRuns[0] || null;
   if (run) activeRunId = run.id;
 
@@ -780,18 +780,22 @@ document.querySelectorAll("#rail-filter button").forEach((b) => {
     renderAll();
   };
 });
+function getVisibleRuns() {
+  return RUNS.filter((r) => railFilter === "all" || r.unmerged);
+}
+
 document.querySelectorAll("#view-tabs .tab").forEach((t) => {
   t.onclick = () => {
     activeTab = t.dataset.tab;
     document.querySelectorAll("#view-tabs .tab").forEach((x) => x.classList.toggle("active", x === t));
-    const vis = visibleRuns();
+    const vis = getVisibleRuns();
     const run = vis.find((x) => x.id === activeRunId) || vis[0];
     if (run) renderContent(run);
   };
 });
 document.getElementById("search-input").addEventListener("input", (e) => {
   searchQ = e.target.value;
-  const vis = visibleRuns();
+  const vis = getVisibleRuns();
   const run = vis.find((x) => x.id === activeRunId) || vis[0];
   if (run) renderContent(run);
 });
