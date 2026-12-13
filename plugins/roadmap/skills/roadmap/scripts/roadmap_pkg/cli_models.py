@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import datetime
 import json
 import os
@@ -381,7 +382,20 @@ def discover_models_for_cli(cli: str, *, force_refresh: bool = False) -> list[di
 
 def discover_all_models(installed_clis: list[str] | None = None, *, force_refresh: bool = False) -> dict:
     clis = installed_clis if installed_clis is not None else detect_installed_clis()
-    models_by_cli = {c: discover_models_for_cli(c, force_refresh=force_refresh) for c in clis}
+    models_by_cli: dict[str, list[dict[str, str]]] = {}
+    if len(clis) <= 1:
+        for c in clis:
+            models_by_cli[c] = discover_models_for_cli(c, force_refresh=force_refresh)
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(clis)) as pool:
+            futs = {pool.submit(discover_models_for_cli, c, force_refresh=force_refresh): c for c in clis}
+            for c in clis:
+                models_by_cli[c] = []
+            for fut, c in futs.items():
+                try:
+                    models_by_cli[c] = fut.result()
+                except Exception:
+                    models_by_cli[c] = []
     return {
         "models": models_by_cli,
         "fetched_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
