@@ -1723,6 +1723,8 @@ def start_next_ready(
                 i
                 for i in items
                 if i.status == "in_progress"
+                and not i.waiting_on
+                and not (should_skip_owner and _is_owner_gated(i))
                 and i.id.upper() not in active_ids
                 and (statuses.get(i.id) or {}).get("state") not in paused_states
             ),

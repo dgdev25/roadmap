@@ -2049,21 +2049,24 @@ def run_audit_sequence(
             for dep_u in (d.upper() for d in it.depends_on)
         )
 
+    def _is_owner_gated_item(it: RoadmapItem) -> bool:
+        return any(t.strip().lower() in ("owner-gated", "owner", "manual") for t in (it.tags or []))
+
     first_ready = next(
-        (it for it in seq_items if not _has_open_prereqs(it)),
-        seq_items[0],
+        (it for it in seq_items if not _has_open_prereqs(it) and not _is_owner_gated_item(it)),
+        None,
     )
 
     roles = effective_roles(cfg)
     has_agent = any(roles.get(r, "none") != "none" for r in ("planner", "builder", "tester"))
     max_p = clamp_max_parallel(cfg.get("max_parallel", 1)) if cfg.get("worktrees", True) else 1
     running = active_runs_info(roadmap_path)
-    already_here = any(str(ex.get("id", "")).upper() == first_ready.id.upper() for ex in running)
+    already_here = bool(first_ready and any(str(ex.get("id", "")).upper() == first_ready.id.upper() for ex in running))
 
     run_info = None
-    if already_here:
+    if first_ready and already_here:
         run_info = next(ex for ex in running if str(ex.get("id", "")).upper() == first_ready.id.upper())
-    elif has_agent and len(running) < max_p:
+    elif first_ready and has_agent and len(running) < max_p:
         prev_status = first_ready.status
         if prev_status != "in_progress":
             with roadmap_lock(roadmap_path):
@@ -2076,8 +2079,10 @@ def run_audit_sequence(
 
     chained_ids = [it.id for it in seq_items]
     added_note = f"Added {len(added)} new ticket(s), c" if added else "C"
-    if run_info:
+    if run_info and first_ready:
         msg = f"{added_note}hained {len(chained_ids)} ticket(s) in sequence and started {first_ready.id}."
+    elif not first_ready:
+        msg = f"{added_note}hained {len(chained_ids)} ticket(s) in sequence and enabled Auto-Chain (no unblocked non-owner-gated ticket ready to auto-start)."
     elif not has_agent:
         msg = f"{added_note}hained {len(chained_ids)} ticket(s) in sequence and enabled Auto-Chain (configure an agent CLI in Agents to auto-run)."
     else:
