@@ -15,8 +15,10 @@
     --ink-2:        #3D4F5C;
     --ink-muted:    #6B7C8D;
     --ink-border:   #E0E4E8;
+    --border:       #E0E4E8;
     --ink-bg:       #F5F6F7;
     --surface:      #FFFFFF;
+    --surface-2:    #F8FAFC;
     --radius-sm:    6px;
     --radius:       10px;
     --radius-lg:    14px;
@@ -41,8 +43,10 @@
     --ink-2:        #CBD5E1;
     --ink-muted:    #94A3B8;
     --ink-border:   #243242;
+    --border:       #243242;
     --ink-bg:       #0C131C;
     --surface:      #131D2A;
+    --surface-2:    #0F1722;
     --shadow:       0 1px 4px rgba(0,0,0,.35);
     --shadow-md:    0 12px 32px rgba(0,0,0,.55);
     --green: #86EFAC; --green-bg: rgba(21,128,61,0.22);
@@ -668,6 +672,27 @@
     font-size: 13px;
   }
   .modal-blocked-hdr { color: #FCA5A5; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+  .modal-approval {
+    background: var(--amber-bg);
+    border: 1px solid rgba(252, 211, 77, 0.42);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    display: grid;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .search-input {
+    width: 100%;
+    padding: 7px 12px;
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13px;
+  }
+  .ticket-id, .id { font-family: var(--mono); font-weight: 700; color: var(--brand); }
+  .clog-line { white-space: pre-wrap; word-break: break-word; padding: 1px 0; }
   .block-form {
     background: var(--ink-bg);
     border: 1px solid rgba(239, 68, 68, 0.4);
