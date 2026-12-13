@@ -934,6 +934,10 @@
   .audit-loc-btn { font-family: var(--mono); font-size: 11px; color: var(--ink-muted); background: var(--surface); border: 1px solid var(--ink-border); border-radius: 6px; padding: 2px 7px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .audit-loc-btn:hover { color: var(--ink); border-color: var(--brand); }
   .audit-empty { border: 1px dashed var(--ink-border); border-radius: var(--radius); padding: 26px 16px; text-align: center; color: var(--ink-muted); font-size: 12.5px; }
+  .audit-empty.is-busy { border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.04); }
+  .activity-pulse { display: inline-flex; align-items: center; justify-content: center; gap: 9px; color: #4ADE80; font-weight: 600; animation: activityTextPulse 1.6s ease-in-out infinite; }
+  @keyframes activityTextPulse { 0%, 100% { opacity: 1; text-shadow: 0 0 10px rgba(74, 222, 128, 0.35); } 50% { opacity: 0.45; text-shadow: 0 0 2px rgba(74, 222, 128, 0.1); } }
+  @media (prefers-reduced-motion: reduce) { .activity-pulse { animation: none; } }
   .sev-badge { font-family: var(--mono); font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; display: inline-block; }
   .sev-P0 { background: var(--red-bg); color: var(--red); }
   .sev-P1 { background: var(--amber-bg); color: var(--amber); }
@@ -1996,7 +2000,7 @@ function renderStaleModalBody() {
   if (!body) return;
   if (staleBusy) {
     if (sub) sub.textContent = "Scanning open tickets against git branches, commit history, and repo files...";
-    body.innerHTML = `<div class="audit-empty">Scanning repository for stale tickets…</div>`;
+    body.innerHTML = `<div class="audit-empty is-busy"><span class="activity-pulse"><span class="pulse-dot"></span>Scanning repository for stale tickets…</span></div>`;
     syncStaleApplyBtn();
     return;
   }
@@ -2304,7 +2308,7 @@ function renderEnrichModalBody() {
   const sub = document.getElementById("enrich-subtitle");
   if (!body) return;
   if (enrichBusy) {
-    body.innerHTML = `<div class="audit-empty">${enrichStep === 1 ? "Scanning open tickets..." : "Running Planner LLM against repository to draft structured ticket sections (typically 15–45s)…"}</div>`;
+    body.innerHTML = `<div class="audit-empty is-busy"><span class="activity-pulse"><span class="pulse-dot"></span>${enrichStep === 1 ? "Scanning open tickets..." : "Running Planner LLM against repository to draft structured ticket sections (typically 15–45s)…"}</span></div>`;
     syncEnrichFooter();
     return;
   }
