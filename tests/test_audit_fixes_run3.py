@@ -409,6 +409,27 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_audit_loop_syncs_worktree_report_and_refuses_missing_report_convergence(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `RM-01` Task\n")
+            # Agent writes report to relative docs/audits inside its worktree cwd
+            wt_agent = cli.base / "wt_audit_agent.py"
+            wt_agent.write_text(
+                "from pathlib import Path\n"
+                "p = Path('docs/audits/audit-2026-12-13.md')\n"
+                "p.parent.mkdir(parents=True, exist_ok=True)\n"
+                "p.write_text('# Codebase Audit — repo — 2026-12-13\\n\\n## Bugs\\n\\nNone found.\\n', encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            cli.env["ROADMAP_AGENT_CMD"] = f'"{sys.executable}" "{wt_agent}"'
+            res = cli.run("audit", "--mode", "bug-loop", "--max-passes", "1", "--json", str(cli.roadmap), check=True)
+            out = json.loads(res.stdout)
+            self.assertTrue(out["ok"])
+            self.assertTrue((cli.repo / "docs" / "audits" / "audit-2026-12-13.md").exists())
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

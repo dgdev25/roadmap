@@ -2377,7 +2377,8 @@ def run_audit_task(
             auto_failover = bool(cfg.get("auto_failover", False))
             hb_sec = float(cfg.get("heartbeat_sec", 30.0) or 30.0)
             for pass_num in range(1, total_passes + 1):
-                pass_target_md = _next_audit_target_path(repo_root)
+                pass_root = audit_wt if audit_wt is not None else repo_root
+                pass_target_md = _next_audit_target_path(pass_root)
                 prompt = build_audit_prompt(
                     roadmap_path,
                     chosen_scope,
@@ -2494,7 +2495,20 @@ def run_audit_task(
                         lf.write(f"=== Captured read-only audit report to {pass_target_md.relative_to(repo_root).as_posix()} ===\n".encode("utf-8"))
                         lf.flush()
 
-                latest_md = latest_audit_md_path(roadmap_path)
+                if audit_wt is not None:
+                    wt_md = pass_target_md if pass_target_md.exists() else latest_audit_md_path(audit_wt / roadmap_path.name)
+                    if wt_md and wt_md.exists() and _is_safe_contained_path(wt_md, audit_wt):
+                        synced_md = repo_root / "docs" / "audits" / wt_md.name
+                        write_text_atomic(
+                            synced_md,
+                            wt_md.read_text(encoding="utf-8", errors="replace"),
+                            allowed_root=repo_root,
+                        )
+                        latest_md = synced_md
+                    else:
+                        latest_md = latest_audit_md_path(roadmap_path)
+                else:
+                    latest_md = latest_audit_md_path(roadmap_path)
                 renderer = _audit_renderer_path()
                 if latest_md and renderer.exists():
                     render_cmd = [sys.executable, "-B", str(renderer), str(latest_md)]
@@ -2526,7 +2540,11 @@ def run_audit_task(
                     return 0
 
                 # Evaluate convergence / stagnation / cycle guard for loop modes
-                parsed = parse_audit_markdown_file(latest_md, repo_root) if latest_md else {"findings": []}
+                if latest_md is None:
+                    lf.write(f"\n=== Audit loop pass {pass_num}/{total_passes} produced no report file; refusing false convergence ===\n".encode("utf-8"))
+                    lf.flush()
+                    return 1
+                parsed = parse_audit_markdown_file(latest_md, repo_root)
                 findings = parsed.get("findings") or []
                 total_f = len(findings)
                 fixed_f = sum(1 for f in findings if f.get("done"))
