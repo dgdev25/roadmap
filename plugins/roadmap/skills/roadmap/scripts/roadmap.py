@@ -401,6 +401,16 @@ def main() -> int:
     if cmd == "set":
         try:
             with roadmap_lock(roadmap_path):
+                if args.status == "done":
+                    items_chk = parse_roadmap(roadmap_path)
+                    target_it = next((i for i in items_chk if i.id.upper() == args.id.strip().upper()), None)
+                    if target_it is not None:
+                        cfg_chk = load_config(roadmap_path)
+                        roles_chk = effective_roles(cfg_chk)
+                        if cfg_chk.get("plan_approval", False) and roles_chk.get("planner", "none") != "none" and not _has_plan_approval(roadmap_path, target_it.id):
+                            raise RuntimeError(f"Cannot mark {target_it.id} done: awaiting human plan approval.")
+                        if _requires_mockup_first(target_it, cfg_chk) and not _has_human_approval(roadmap_path, target_it.id):
+                            raise RuntimeError(f"Cannot mark {target_it.id} done: awaiting human HTML mockup approval.")
                 updated = set_item_status(
                     roadmap_path,
                     args.id,

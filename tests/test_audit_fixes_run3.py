@@ -471,6 +471,18 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_cli_set_done_enforces_plan_approval_and_mockup_first(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [~] `AP-01` UI Feature [UI: HTML Mockup First]\n")
+            cli.run("agents", "--plan-approval", "on", "--worktrees", "off", str(cli.roadmap), check=True)
+            res = cli.run("set", "AP-01", "done", "--summary", "Bypass attempt", str(cli.roadmap))
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("approval", res.stderr.lower())
+            self.assertIn("- [~] `AP-01`", cli.roadmap.read_text(encoding="utf-8"))
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
