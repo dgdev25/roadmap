@@ -276,6 +276,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_agents.add_argument("--audit-depth", dest="audit_depth", choices=["quick", "standard", "deep"], default=None, help="Default audit depth (quick|standard|deep)")
     p_agents.add_argument("file", nargs="?", default="ROADMAP.md")
 
+    p_run_pub = sub.add_parser("run", help="Execute a single ticket's 3-stage agent pipeline (enforcing dependency order)")
+    p_run_pub.add_argument("id", help="Ticket ID (e.g. RM-001)")
+    p_run_pub.add_argument("--detach", action="store_true", help="Spawn the pipeline in the background and return immediately")
+    p_run_pub.add_argument("--fresh", action="store_true", help="Start from Planner instead of resuming the last stopped stage")
+    p_run_pub.add_argument("--start-stage", dest="start_stage", choices=["planner", "builder", "tester"], default=None, help="Start pipeline at a specific stage")
+    p_run_pub.add_argument("file", nargs="?", default="ROADMAP.md")
+
     p_run = sub.add_parser("_run-ticket", help=argparse.SUPPRESS)
     p_run.add_argument("id")
     p_run.add_argument("file", nargs="?", default="ROADMAP.md")
@@ -562,6 +569,37 @@ def main() -> int:
         print(
             f"Audit: cli={eff_audit.get('cli') or 'auto'}  model={eff_audit.get('model') or 'default'}  "
             f"depth={eff_audit.get('depth')}  scope={','.join(eff_audit.get('scope') or [])}"
+        )
+    elif cmd == "run":
+        items = parse_roadmap(roadmap_path)
+        item = next((i for i in items if i.id.upper() == args.id.strip().upper()), None)
+        if item is None:
+            print(f"Ticket '{args.id}' not found in {roadmap_path}", file=sys.stderr)
+            return 2
+        if item.waiting_on:
+            print(
+                f"Cannot start {item.id}: waiting on prerequisite(s) {', '.join(item.waiting_on)}",
+                file=sys.stderr,
+            )
+            return 1
+        req_stage = getattr(args, "start_stage", None)
+        fresh = bool(getattr(args, "fresh", False))
+        if not fresh and not req_stage and item.status in ("in_progress", "blocked"):
+            req_stage = last_stopped_stage(roadmap_path, item.id)
+        if item.status != "in_progress":
+            with roadmap_lock(roadmap_path):
+                set_item_status(roadmap_path, item.id, "in_progress", None, None)
+        if getattr(args, "detach", False):
+            info = spawn_agent_for_ticket(roadmap_path, item, start_stage=req_stage)
+            if not info:
+                print(f"Could not spawn agent pipeline for {item.id}.", file=sys.stderr)
+                return 1
+            print(f"Spawned {info['agent']} (PID {info['pid']}) for {item.id}")
+            return 0
+        return run_ticket_pipeline(
+            roadmap_path,
+            item.id,
+            start_stage=req_stage,
         )
     elif cmd == "_run-ticket":
         return run_ticket_pipeline(

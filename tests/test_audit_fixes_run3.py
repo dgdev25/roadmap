@@ -582,6 +582,21 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_cli_run_enforces_waiting_on_and_executes_ready_ticket(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `RN-01` First\n- [ ] `RN-02` Second [depends: RN-01]\n")
+            blocked_res = cli.run("run", "RN-02", str(cli.roadmap))
+            self.assertNotEqual(blocked_res.returncode, 0)
+            self.assertIn("waiting on", blocked_res.stderr.lower())
+            fake = Path(__file__).resolve().parent / "fixtures" / "fake_agent.py"
+            cli.env["ROADMAP_AGENT_CMD"] = f'"{sys.executable}" "{fake}"'
+            cli.run("agents", "--worktrees", "off", str(cli.roadmap), check=True)
+            ok_res = cli.run("run", "RN-01", str(cli.roadmap), check=True)
+            self.assertEqual(ok_res.returncode, 0)
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

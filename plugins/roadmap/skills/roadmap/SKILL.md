@@ -27,6 +27,7 @@ If this is the first use on a machine, or any command fails because Python, git,
    - Run a headless codebase audit: `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" audit --mode readonly --depth quick ROADMAP.md`
    - Toggle Auto-Start: `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" auto-start on ROADMAP.md` (or chain-only auto-advance with a 10s cancelable pause: `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" agents --auto-start-chain on ROADMAP.md`)
    - Promote next ready ticket: `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" next ROADMAP.md`
+   - Run a specific ready ticket's pipeline: `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" run RM-01 ROADMAP.md`
    - Finish active ticket with verbose deliverables: `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" finish --summary "<what was built>" --detail "<deliverable>" --detail "<verification>" ROADMAP.md`
    - Re-sequence open backlog dependencies: `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" resequence ROADMAP.md` (add `--llm` for a Planner semantic pass: `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" resequence --llm ROADMAP.md`)
    - Check open tickets for stale/already-shipped items: `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" check-stale ROADMAP.md` (add `--llm` for a Planner semantic review: `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" check-stale --llm ROADMAP.md`, or enable on board startup via `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" agents --check-stale-on-startup on ROADMAP.md`)
