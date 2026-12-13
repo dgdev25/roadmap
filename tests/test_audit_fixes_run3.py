@@ -545,6 +545,43 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_update_roadmap_ticket_and_http_edit_endpoint(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `ED-01` Prereq\n- [ ] `ED-02` Old title [Bug]\n")
+            old = os.environ.get("ROADMAP_STATE_DIR")
+            os.environ["ROADMAP_STATE_DIR"] = str(cli.state)
+            try:
+                port, token, _, stop = _start_test_server(cli.roadmap)
+                try:
+                    headers = {
+                        "Host": f"127.0.0.1:{port}",
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "Sec-Fetch-Site": "same-origin",
+                        "Content-Type": "application/json",
+                        "X-Roadmap-Token": token,
+                    }
+                    body = json.dumps({"title": "Updated title", "tags": ["Feature", "P1"], "depends": ["ED-01"]}).encode("utf-8")
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+                    conn.request("POST", "/api/ticket/ED-02/edit", body=body, headers=headers)
+                    resp = conn.getresponse()
+                    data = json.loads(resp.read().decode("utf-8"))
+                    conn.close()
+                    self.assertEqual(resp.status, 200)
+                    self.assertTrue(data["ok"])
+                    text = cli.roadmap.read_text(encoding="utf-8")
+                    self.assertIn("- [ ] `ED-01` Prereq", text)
+                    self.assertIn("- [ ] `ED-02` Updated title [Feature] [P1] [depends: ED-01]", text)
+                finally:
+                    stop()
+            finally:
+                if old is None:
+                    os.environ.pop("ROADMAP_STATE_DIR", None)
+                else:
+                    os.environ["ROADMAP_STATE_DIR"] = old
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

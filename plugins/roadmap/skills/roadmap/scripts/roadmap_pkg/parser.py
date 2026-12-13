@@ -903,3 +903,81 @@ def add_roadmap_ticket(
         "tags": clean_tags,
     }
 
+
+def update_roadmap_ticket(
+    roadmap_path: Path,
+    item_id: str,
+    *,
+    title: str | None = None,
+    tags: list[str] | None = None,
+    depends: list[str] | None = None,
+) -> dict:
+    """Atomically update an existing ticket's title, tags, and/or [depends:] while preserving all other lines byte-for-byte."""
+    if roadmap_path.is_symlink():
+        return {"ok": False, "error": "Refusing to modify symlinked ROADMAP.md"}
+    target_u = (item_id or "").strip().upper()
+    if not target_u:
+        return {"ok": False, "error": "Missing ticket ID."}
+
+    with roadmap_lock(roadmap_path):
+        raw = roadmap_path.read_text(encoding="utf-8")
+        items = parse_roadmap(roadmap_path)
+        item = next((i for i in items if i.id.upper() == target_u), None)
+        if item is None:
+            return {"ok": False, "error": f"Ticket '{item_id}' not found."}
+
+        lines = raw.splitlines()
+        idx = item.line - 1
+        if idx < 0 or idx >= len(lines):
+            return {"ok": False, "error": f"Ticket line out of range for '{item_id}'."}
+        orig_line = lines[idx]
+
+        cm = CHECKBOX_RE.match(orig_line)
+        if not cm:
+            return {"ok": False, "error": f"Inline editing is only supported for checkbox tickets ('{item.id}')."}
+
+        indent, marker, body = cm.group(1), cm.group(2), cm.group(3)
+        # Preserve optional backticked ID prefix on the line
+        id_m = re.match(rf"^(`?){re.escape(item.id)}(`?)(\s+)", body)
+        if id_m:
+            id_prefix = f"{id_m.group(1)}{item.id}{id_m.group(2)}{id_m.group(3)}"
+        else:
+            id_prefix = f"`{item.id}` "
+
+        new_title = item.title if title is None else re.sub(r"\s+", " ", str(title).replace("\r", " ").replace("\n", " ")).strip()
+        new_title = re.sub(r"[\[\]]+", "", new_title).strip()
+        if not new_title:
+            return {"ok": False, "error": "Ticket title cannot be empty."}
+
+        use_tags = item.tags if tags is None else tags
+        clean_tags: list[str] = []
+        for t in use_tags:
+            tok = re.sub(r"[\[\]\r\n]+", "", str(t)).strip()
+            if tok and tok.lower() != "depends" and not tok.lower().startswith("depends:") and tok not in clean_tags:
+                clean_tags.append(tok)
+
+        use_deps = item.depends_on if depends is None else depends
+        clean_deps: list[str] = []
+        for d in use_deps:
+            tok = re.sub(r"[^A-Za-z0-9._-]", "", str(d)).strip().upper()
+            if tok and tok != item.id.upper() and tok not in clean_deps:
+                clean_deps.append(tok)
+
+        parts = [f"{indent}- [{marker}] {id_prefix}{new_title}"]
+        for t in clean_tags:
+            parts.append(f"[{t}]")
+        if clean_deps:
+            parts.append(f"[depends: {', '.join(clean_deps)}]")
+        lines[idx] = " ".join(parts)
+
+        new_text = "\n".join(lines) + ("\n" if raw.endswith("\n") else "")
+        write_text_atomic(roadmap_path, new_text, allowed_root=roadmap_path.resolve().parent)
+
+    return {
+        "ok": True,
+        "id": item.id,
+        "title": new_title,
+        "tags": clean_tags,
+        "depends_on": clean_deps,
+    }
+

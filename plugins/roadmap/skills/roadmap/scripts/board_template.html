@@ -4850,6 +4850,55 @@ function openModal(id, preferredTab) {
             await runEnrichDraft([it.id]);
           });
         }
+        addAction("Edit", "", () => {
+          const existing = document.getElementById("inline-edit-panel");
+          if (existing) { existing.remove(); return; }
+          const panel = document.createElement("form");
+          panel.id = "inline-edit-panel";
+          panel.style.cssText = "margin:10px 0 12px;padding:12px;border:1px solid var(--ink-border);border-radius:var(--radius);background:var(--surface-2);display:grid;gap:8px;";
+          panel.innerHTML = `
+            <div style="font-weight:700;font-size:12.5px;color:var(--ink);">Edit Ticket ${esc(it.id)}</div>
+            <input type="text" id="ie-title" class="search" style="width:100%;" value="${esc(it.title || "")}" placeholder="Ticket title" required />
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <input type="text" id="ie-tags" class="search" style="width:100%;" value="${esc((it.tags || []).join(", "))}" placeholder="Tags (comma-separated)" />
+              <input type="text" id="ie-deps" class="search" style="width:100%;" value="${esc((it.depends_on || []).join(", "))}" placeholder="Depends on (comma-separated IDs)" />
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="btn" id="ie-cancel">Cancel</button>
+              <button type="submit" class="btn btn-brand" id="ie-save">Save Changes</button>
+            </div>
+          `;
+          bodyEl.prepend(panel);
+          const titleIn = panel.querySelector("#ie-title");
+          if (titleIn) titleIn.focus();
+          panel.querySelector("#ie-cancel").onclick = () => panel.remove();
+          panel.onsubmit = async (ev) => {
+            ev.preventDefault();
+            const saveBtn = panel.querySelector("#ie-save");
+            const newTitle = (panel.querySelector("#ie-title").value || "").trim();
+            if (!newTitle) return;
+            const newTags = (panel.querySelector("#ie-tags").value || "").split(",").map((s) => s.trim()).filter(Boolean);
+            const newDeps = (panel.querySelector("#ie-deps").value || "").split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+            saveBtn.disabled = true;
+            try {
+              const { ok, data } = await BoardApi.postJson(`/api/ticket/${encodeURIComponent(it.id)}/edit`, {
+                title: newTitle, tags: newTags, depends: newDeps,
+              });
+              if (!ok || !data || !data.ok) {
+                showToast((data && data.error) || "Could not update ticket.", "danger");
+                return;
+              }
+              panel.remove();
+              showToast(`Updated ${it.id}`);
+              await pollBoardState(true);
+              openModal(it.id, modalTab);
+            } catch (_) {
+              showToast("Network error updating ticket.", "danger");
+            } finally {
+              saveBtn.disabled = false;
+            }
+          };
+        }, runningLock);
         if (it.status === "parked") addAction("Unpark", "", () => setStatus("todo", "To Do"), runningLock);
         else if (it.status !== "done") addAction("Park", "", () => setStatus("parked", "Parked"), runningLock);
         if (it.status !== "blocked" && it.status !== "done") addAction("Block", "btn-block", showBlockForm, runningLock);

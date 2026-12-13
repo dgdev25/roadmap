@@ -87,6 +87,7 @@ from roadmap_pkg.parser import (  # noqa: E402,F401
     _extract_story,
     _extract_structured_sections,
     add_roadmap_ticket,
+    update_roadmap_ticket,
     analyze_dependencies,
     derive_project_prefix,
     extract_deps,

@@ -76,6 +76,7 @@ from .parser import (
     _extract_story,
     _extract_structured_sections,
     add_roadmap_ticket,
+    update_roadmap_ticket,
     analyze_dependencies,
     parse_roadmap,
     set_item_status,
@@ -1326,6 +1327,29 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 nums = [int(n) for n in raw_nums if str(n).isdigit()] if isinstance(raw_nums, list) and raw_nums else None
                 rel_file = str(incoming.get("file", "")).strip() or None
                 res = run_audit_sequence(roadmap_path, rel_file=rel_file, nums=nums)
+                if not res.get("ok"):
+                    self._send_json(400, res)
+                    return
+                regenerate()
+                self._send_json(200, res)
+            elif path.startswith("/api/ticket/") and path.endswith("/edit"):
+                tid = urllib.parse.unquote(path[len("/api/ticket/") : -len("/edit")]).strip()
+                if not tid or not re.fullmatch(r"[A-Za-z0-9._-]+", tid):
+                    self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
+                    return
+                incoming, ok = self._read_json_body(16384)
+                if not ok or incoming is None:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                    return
+                raw_tags = incoming.get("tags")
+                raw_deps = incoming.get("depends")
+                res = update_roadmap_ticket(
+                    roadmap_path,
+                    tid,
+                    title=incoming.get("title") if "title" in incoming else None,
+                    tags=raw_tags if isinstance(raw_tags, list) else None,
+                    depends=raw_deps if isinstance(raw_deps, list) else None,
+                )
                 if not res.get("ok"):
                     self._send_json(400, res)
                     return
