@@ -430,6 +430,47 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_run_audit_sequence_handles_no_ready_ticket_without_attribute_error(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `RM-01` Prereq\n- [ ] `RM-02` Owner gated [owner-gated] [depends: RM-01]\n")
+            audits = cli.repo / "docs" / "audits"
+            audits.mkdir(parents=True, exist_ok=True)
+            (audits / "audit-2026-12-13.md").write_text(
+                "# Codebase Audit — repo — 2026-12-13\n\n## Bugs\n\n"
+                "- [ ] **[1] [P1] Bug** — Owner gated\n"
+                "      Details.\n"
+                "      Impact.\n"
+                "      📍 a.py:1\n",
+                encoding="utf-8",
+            )
+            old = os.environ.get("ROADMAP_STATE_DIR")
+            os.environ["ROADMAP_STATE_DIR"] = str(cli.state)
+            try:
+                res = rm.run_audit_sequence(cli.roadmap, nums=[1])
+                self.assertTrue(res["ok"])
+                # Even if RM-02 matched or new ticket added, verify no crash when all items are owner-gated
+                cli.write("# Roadmap\n\n## Core\n- [ ] `RM-01` Prereq\n- [ ] `RM-02` [P1] Owner gated [owner-gated] [depends: RM-01]\n")
+                (audits / "audit-2026-12-13.md").write_text(
+                    "# Codebase Audit — repo — 2026-12-13\n\n## Bugs\n\n"
+                    "- [ ] **[1] [P1] Bug** — Owner gated\n"
+                    "      Details.\n"
+                    "      Impact.\n"
+                    "      📍 a.py:1\n",
+                    encoding="utf-8",
+                )
+                res2 = rm.run_audit_sequence(cli.roadmap, nums=[1])
+                self.assertTrue(res2["ok"])
+                self.assertEqual(res2["target_id"], "")
+                self.assertFalse(res2["started"])
+            finally:
+                if old is None:
+                    os.environ.pop("ROADMAP_STATE_DIR", None)
+                else:
+                    os.environ["ROADMAP_STATE_DIR"] = old
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
