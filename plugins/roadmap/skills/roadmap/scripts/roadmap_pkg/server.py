@@ -1412,7 +1412,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         set_item_status(roadmap_path, item.id, "in_progress", None, None)
                 if was_blocked:
                     try:
-                        blk_reason, blk_resolve = _extract_blocked_block(item.details)
+                        blk_reason, blk_resolve, _ = _extract_blocked_block(item.details)
                         blk_reason = blk_reason or item.blocked_reason
                         blk_resolve = blk_resolve or item.blocked_resolve
                         blk_parts = []

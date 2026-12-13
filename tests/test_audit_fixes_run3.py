@@ -318,6 +318,54 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_start_blocked_ticket_records_blocker_context_comment(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write(
+                "# Roadmap\n\n## Core\n"
+                "- [!] `BK-01` Blocked task\n"
+                "  - **Blocked:** Missing API key\n"
+                "  - **To resolve:** Set SECRET_KEY\n"
+            )
+            old = os.environ.get("ROADMAP_STATE_DIR")
+            os.environ["ROADMAP_STATE_DIR"] = str(cli.state)
+            try:
+                fake = Path(__file__).resolve().parent / "fixtures" / "fake_agent.py"
+                old_cmd = os.environ.get("ROADMAP_AGENT_CMD")
+                os.environ["ROADMAP_AGENT_CMD"] = f'"{sys.executable}" "{fake}"'
+                port, token, _, stop = _start_test_server(cli.roadmap)
+                try:
+                    headers = {
+                        "Host": f"127.0.0.1:{port}",
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "Sec-Fetch-Site": "same-origin",
+                        "Content-Type": "application/json",
+                        "X-Roadmap-Token": token,
+                    }
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+                    conn.request("POST", "/api/ticket/BK-01/start", body=b"{}", headers=headers)
+                    resp = conn.getresponse()
+                    resp.read()
+                    conn.close()
+                    self.assertEqual(resp.status, 200)
+                    comments = rm.load_ticket_comments(cli.roadmap, "BK-01")
+                    bodies = [c.get("body", "") for c in comments]
+                    self.assertTrue(any("Missing API key" in b for b in bodies), f"Expected blocker context in {bodies}")
+                    self.assertTrue(any("Resumed from Blocked" in b for b in bodies), f"Expected resume note in {bodies}")
+                finally:
+                    stop()
+                    if old_cmd is None:
+                        os.environ.pop("ROADMAP_AGENT_CMD", None)
+                    else:
+                        os.environ["ROADMAP_AGENT_CMD"] = old_cmd
+            finally:
+                if old is None:
+                    os.environ.pop("ROADMAP_STATE_DIR", None)
+                else:
+                    os.environ["ROADMAP_STATE_DIR"] = old
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
