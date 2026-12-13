@@ -610,6 +610,72 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 return False
             return True
 
+        def _stream_sse_log(self, lp: Path, status_fn) -> None:
+            if not _is_safe_contained_path(lp, repo_root):
+                self.send_response(403)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+
+            def send_sse(event: str, data: object) -> bool:
+                msg = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=True)}\n\n".encode("utf-8")
+                try:
+                    self.wfile.write(msg)
+                    self.wfile.flush()
+                    return True
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    return False
+
+            offset = 0
+            mid_file_seek = False
+            if lp.exists():
+                size = lp.stat().st_size
+                if size > 65536:
+                    offset = size - 65536
+                    mid_file_seek = True
+            last_status_key = None
+            idle_ticks = 0
+            while not stop_event.is_set():
+                running_here, status_key, status_payload = status_fn(lp)
+                if status_key != last_status_key:
+                    if not send_sse("status", status_payload):
+                        break
+                    last_status_key = status_key
+                if lp.exists():
+                    size = lp.stat().st_size
+                    if size < offset:
+                        offset = 0
+                        mid_file_seek = False
+                    if size > offset:
+                        with open(lp, "rb") as fh:
+                            fh.seek(offset)
+                            chunk = fh.read(size - offset)
+                        if mid_file_seek and b"\n" in chunk:
+                            chunk = chunk.split(b"\n", 1)[1]
+                        mid_file_seek = False
+                        offset = size
+                        batch = chunk.decode("utf-8", errors="replace").splitlines()
+                        if len(batch) > 600:
+                            batch = [f"... ({len(batch) - 600} earlier lines omitted) ..."] + batch[-600:]
+                        if batch:
+                            if not send_sse("batch", {"lines": batch, "last_activity_at": int(lp.stat().st_mtime)}):
+                                return
+                        idle_ticks = 0
+                        continue
+                if not running_here and idle_ticks >= 4:
+                    send_sse("done", {"running": False})
+                    break
+                idle_ticks += 1
+                if idle_ticks % 20 == 0:
+                    if not send_sse("ping", {"t": int(time.time())}):
+                        break
+                stop_event.wait(0.25)
+
         def do_GET(self) -> None:
             if not self._validate_host():
                 return
@@ -685,74 +751,19 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.send_response(404)
                 self.end_headers()
             elif path == "/api/audit/stream":
-                lp = audit_log_path_for(roadmap_path)
-                if not _is_safe_contained_path(lp, repo_root):
-                    self.send_response(403)
-                    self.end_headers()
-                    return
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Connection", "close")
-                self.end_headers()
-                self.close_connection = True
-
-                def send_audit_sse(event: str, data: object) -> bool:
-                    msg = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=True)}\n\n".encode("utf-8")
-                    try:
-                        self.wfile.write(msg)
-                        self.wfile.flush()
-                        return True
-                    except (BrokenPipeError, ConnectionResetError, OSError):
-                        return False
-
-                offset = 0
-                mid_file_seek = False
-                if lp.exists():
-                    size = lp.stat().st_size
-                    if size > 65536:
-                        offset = size - 65536
-                        mid_file_seek = True
-                last_key = None
-                idle_ticks = 0
-                while not stop_event.is_set():
+                def _audit_status(lp: Path) -> tuple[bool, object, dict]:
                     act = active_audit_info(roadmap_path)
                     running_here = bool(act)
-                    key = (running_here, act.get("pid") if act else None)
-                    if key != last_key:
-                        if not send_audit_sse("status", {
+                    return (
+                        running_here,
+                        (running_here, act.get("pid") if act else None),
+                        {
                             "running": running_here,
                             "active": act,
                             "last_activity_at": int(lp.stat().st_mtime) if lp.exists() else None,
-                        }):
-                            break
-                        last_key = key
-                    if lp.exists():
-                        size = lp.stat().st_size
-                        if size < offset:
-                            offset = 0
-                            mid_file_seek = False
-                        if size > offset:
-                            with open(lp, "rb") as fh:
-                                fh.seek(offset)
-                                chunk = fh.read(size - offset)
-                            if mid_file_seek and b"\n" in chunk:
-                                chunk = chunk.split(b"\n", 1)[1]
-                            mid_file_seek = False
-                            offset = size
-                            batch = chunk.decode("utf-8", errors="replace").splitlines()
-                            if len(batch) > 600:
-                                batch = [f"... ({len(batch) - 600} earlier lines omitted) ..."] + batch[-600:]
-                            if batch:
-                                if not send_audit_sse("batch", {"lines": batch, "last_activity_at": int(lp.stat().st_mtime)}):
-                                    return
-                            idle_ticks = 0
-                            continue
-                    if not running_here and idle_ticks >= 4:
-                        send_audit_sse("done", {"running": False})
-                        break
-                    idle_ticks += 1
-                    time.sleep(0.25)
+                        },
+                    )
+                self._stream_sse_log(audit_log_path_for(roadmap_path), _audit_status)
                 return
             elif path.startswith("/api/ticket/") and path.endswith("/comments"):
                 tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/comments")].strip("/"))).name
@@ -819,81 +830,20 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             elif path.startswith("/api/run-stream/"):
                 tid = Path(urllib.parse.unquote(path.split("/api/run-stream/", 1)[1].strip())).name
                 rdir = runs_dir_for(roadmap_path)
-                lp = rdir / f"{tid}.log"
-                if not _is_safe_contained_path(lp, repo_root):
-                    self.send_response(403)
-                    self.end_headers()
-                    return
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Connection", "close")
-                self.end_headers()
-                self.close_connection = True
-
-                def send_sse(event: str, data: object) -> bool:
-                    msg = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=True)}\n\n".encode("utf-8")
-                    try:
-                        self.wfile.write(msg)
-                        self.wfile.flush()
-                        return True
-                    except (BrokenPipeError, ConnectionResetError, OSError):
-                        return False
-
-                offset = 0
-                mid_file_seek = False
-                if lp.exists():
-                    size = lp.stat().st_size
-                    # Tail last 64KB on initial connect so huge logs open instantly
-                    if size > 65536:
-                        offset = size - 65536
-                        mid_file_seek = True
-                last_status_key = None
-                idle_ticks = 0
-                while not stop_event.is_set():
+                def _run_status(lp: Path) -> tuple[bool, object, dict]:
                     act = active_run_info(roadmap_path, item_id=tid)
                     running_here = bool(act and act.get("id", "").upper() == tid.upper())
-                    status_key = (running_here, act.get("stage") if running_here else None, act.get("agent") if running_here else None, act.get("pid") if running_here else None)
-                    if status_key != last_status_key:
-                        if not send_sse("status", {
+                    return (
+                        running_here,
+                        (running_here, act.get("stage") if running_here else None, act.get("agent") if running_here else None, act.get("pid") if running_here else None),
+                        {
                             "running": running_here,
                             "active": act if running_here else None,
                             "mockups": find_ticket_mockups(repo_root, tid),
                             "last_activity_at": int(lp.stat().st_mtime) if lp.exists() else None,
-                        }):
-                            break
-                        last_status_key = status_key
-
-                    if lp.exists():
-                        size = lp.stat().st_size
-                        if size < offset:
-                            offset = 0
-                            mid_file_seek = False
-                        if size > offset:
-                            with open(lp, "rb") as fh:
-                                fh.seek(offset)
-                                chunk = fh.read(size - offset)
-                            if mid_file_seek and b"\n" in chunk:
-                                chunk = chunk.split(b"\n", 1)[1]
-                            mid_file_seek = False
-                            offset = size
-                            batch = chunk.decode("utf-8", errors="replace").splitlines()
-                            if len(batch) > 600:
-                                batch = [f"... ({len(batch) - 600} earlier lines omitted) ..."] + batch[-600:]
-                            if batch:
-                                if not send_sse("batch", {"lines": batch, "last_activity_at": int(lp.stat().st_mtime)}):
-                                    return
-                            idle_ticks = 0
-                            continue
-
-                    if not running_here and idle_ticks >= 4:
-                        send_sse("done", {"running": False})
-                        break
-                    idle_ticks += 1
-                    if idle_ticks % 20 == 0:
-                        if not send_sse("ping", {"t": int(time.time())}):
-                            break
-                    stop_event.wait(0.25)
+                        },
+                    )
+                self._stream_sse_log(rdir / f"{tid}.log", _run_status)
             elif path in ("/", "/board.html"):
                 self._send_page(regenerate(include_token=True))
             elif path in ("/commits", "/commits.html"):
