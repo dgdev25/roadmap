@@ -1412,11 +1412,14 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         set_item_status(roadmap_path, item.id, "in_progress", None, None)
                 if was_blocked:
                     try:
+                        blk_reason, blk_resolve = _extract_blocked_block(item.details)
+                        blk_reason = blk_reason or item.blocked_reason
+                        blk_resolve = blk_resolve or item.blocked_resolve
                         blk_parts = []
-                        if item.blocked_reason:
-                            blk_parts.append(f"Why: {item.blocked_reason}")
-                        if item.blocked_resolve:
-                            blk_parts.append(f"To resolve: {item.blocked_resolve}")
+                        if blk_reason:
+                            blk_parts.append(f"Why: {blk_reason}")
+                        if blk_resolve:
+                            blk_parts.append(f"To resolve: {blk_resolve}")
                         if blk_parts:
                             add_ticket_comment(
                                 roadmap_path,
