@@ -5837,6 +5837,9 @@ function connectAuditStream() {
   stopAuditStream();
   if (location.protocol !== "http:" && location.protocol !== "https:") return;
   auditLines = [];
+  auditRenderedCount = 0;
+  const logBodyEl = document.getElementById("aud-log-body");
+  if (logBodyEl) logBodyEl.innerHTML = "";
   const pill = document.getElementById("aud-live-pill");
   const runBtn = document.getElementById("aud-run-btn");
   const cancelBtn = document.getElementById("aud-cancel-btn");
@@ -5926,6 +5929,11 @@ function connectAuditStream() {
     loadLatestAudit(true);
   });
   es.onerror = () => {
+    if (audLiveNow && es.readyState === EventSource.CONNECTING) {
+      pill.className = "live-pill idle";
+      pill.textContent = "RECONNECTING...";
+      return;
+    }
     audLiveNow = false;
     updateFreshnessPill(freshEl, false, 0);
     stopAuditStream();
@@ -6190,6 +6198,9 @@ async function deleteAuditReportsUI(payload, confirmMsg) {
         applyAuditPayload(d.latest, false);
         if (!d.latest.exists) {
           auditLines = [];
+  auditRenderedCount = 0;
+  const logBodyEl = document.getElementById("aud-log-body");
+  if (logBodyEl) logBodyEl.innerHTML = "";
           auditRenderedCount = 0;
           auditPhase = -1;
           drawAuditLog();
