@@ -13,6 +13,7 @@ export type Board = {
   url: string;
   repo: string;
   roadmap: string;
+  stateRunsDir: string;
   readRoadmap: () => string;
 };
 

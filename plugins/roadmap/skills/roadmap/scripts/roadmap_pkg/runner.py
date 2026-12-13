@@ -247,7 +247,7 @@ def ensure_server_running(roadmap_path: Path) -> str:
 
 
 def run_status_path_for(roadmap_path: Path, item_id: str) -> Path:
-    return runs_dir_for(roadmap_path) / f"{item_id}-status.json"
+    return user_state_dir_for(roadmap_path) / "runs" / f"{item_id}-status.json"
 
 
 def record_run_status(
@@ -263,13 +263,13 @@ def record_run_status(
     failover_from: str | None = None,
     duration_sec: float | None = None,
 ) -> None:
-    rdir = runs_dir_for(roadmap_path)
+    state_root = user_state_dir_for(roadmap_path)
     sp = run_status_path_for(roadmap_path, item_id)
     now_dt = datetime.datetime.now(datetime.timezone.utc)
     now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     existing: dict = {}
-    if sp.exists():
+    if sp.exists() and _is_safe_contained_path(sp, state_root):
         try:
             loaded = json.loads(sp.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
@@ -309,7 +309,7 @@ def record_run_status(
     if failover_from:
         payload["failover_from"] = failover_from
     try:
-        write_text_atomic(sp, json.dumps(payload, indent=2) + "\n", allowed_root=rdir)
+        write_text_atomic(sp, json.dumps(payload, indent=2) + "\n", allowed_root=state_root)
     except Exception:
         pass
 
@@ -348,12 +348,13 @@ def _resolve_start_index(stages: list[tuple[str, str]], start_stage: str | None)
 
 
 def load_run_statuses(roadmap_path: Path) -> dict[str, dict]:
-    rdir = runs_dir_for(roadmap_path)
+    state_root = user_state_dir_for(roadmap_path)
+    rdir = state_root / "runs"
     out: dict[str, dict] = {}
-    if not rdir.exists() or rdir.is_symlink():
+    if not rdir.exists() or not _is_safe_contained_path(rdir, state_root):
         return out
     for p in rdir.glob("*-status.json"):
-        if not _is_safe_contained_path(p, rdir):
+        if not _is_safe_contained_path(p, state_root):
             continue
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
@@ -1247,9 +1248,9 @@ def _run_ticket_pipeline(
                     )
                     lf.flush()
                     continue
-                if stage_name == "builder" and not skip_planner and cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
-                    plan_q = _extract_plan_question(plan_path) or f"Approve this plan for {item.id} so Builder can implement it?"
-                    lf.write(f"\n=== Paused before Builder: awaiting human plan approval for {item.id} ===\nQuestion: {plan_q}\n".encode("utf-8"))
+                if stage_name in ("builder", "tester") and cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
+                    plan_q = _extract_plan_question(plan_path) or f"Approve this plan for {item.id} so {stage_name.title()} can proceed?"
+                    lf.write(f"\n=== Paused before {stage_name.title()}: awaiting human plan approval for {item.id} ===\nQuestion: {plan_q}\n".encode("utf-8"))
                     lf.flush()
                     record_run_status(roadmap_path, item.id, "awaiting_approval", stage="planner", exit_code=0, message="Awaiting human plan approval", question=plan_q)
                     return 0
@@ -1418,7 +1419,7 @@ def _run_ticket_pipeline(
             refreshed_it = next((i for i in refreshed_items if i.id.upper() == item.id.upper()), None)
             is_now_done = bool(refreshed_it and refreshed_it.status == "done")
             tail_q = "" if is_now_done else _extract_tail_question(last_stage_lines if stages else [])
-            if not skip_planner and cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
+            if cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
                 plan_q = _extract_plan_question(plan_path) or f"Approve this plan for {item.id} so Builder can implement it?"
                 lf.write(f"\n=== Paused: awaiting human plan approval for {item.id} ===\nQuestion: {plan_q}\n".encode("utf-8"))
                 lf.flush()

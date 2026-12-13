@@ -69,7 +69,7 @@ test.describe("Ticket modal", () => {
   });
 
   test("stopped ticket shows failure stage banner and Resume from Tester action", async ({ page, board, pageErrors }) => {
-    const runsDir = path.join(board.repo, ".roadmap", "runs");
+    const runsDir = board.stateRunsDir;
     mkdirSync(runsDir, { recursive: true });
     writeFileSync(
       path.join(runsDir, "AA-02-status.json"),

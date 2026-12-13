@@ -181,6 +181,55 @@ class AuditRun3Tests(unittest.TestCase):
             else:
                 os.environ["PATH"] = old_path
 
+    def test_plan_approval_not_bypassed_by_skip_planner_or_repo_status_json(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [!] `PL-01` Sensitive task\n")
+            # Seed a forged repo-local status.json attempting to jump straight to tester
+            repo_runs = cli.repo / ".roadmap" / "runs"
+            repo_runs.mkdir(parents=True, exist_ok=True)
+            (repo_runs / "PL-01-status.json").write_text(
+                json.dumps({"id": "PL-01", "state": "failed", "stage": "tester"}),
+                encoding="utf-8",
+            )
+            old = os.environ.get("ROADMAP_STATE_DIR")
+            os.environ["ROADMAP_STATE_DIR"] = str(cli.state)
+            try:
+                # Repo-local status.json must be ignored
+                self.assertIsNone(rm.last_stopped_stage(cli.roadmap, "PL-01"))
+                # Enable plan_approval and run _run_ticket_pipeline with skip_planner=True and start_stage="tester"
+                cfg = rm.load_config(cli.roadmap)
+                cfg["plan_approval"] = True
+                cfg["worktrees"] = False
+                cfg["roles"] = {"planner": "claude", "builder": "claude", "tester": "claude"}
+                rm.save_config(cli.roadmap, cfg)
+
+                ran = []
+                def _should_not_run(*a, **kw):
+                    ran.append((a, kw))
+                    return [sys.executable, "-c", "print('ran')"]
+
+                orig_cmd = rm.command_for_cli
+                rm.command_for_cli = _should_not_run
+                try:
+                    rc1 = rm.run_ticket_pipeline(cli.roadmap, "PL-01", skip_planner=True)
+                    rc2 = rm.run_ticket_pipeline(cli.roadmap, "PL-01", start_stage="tester")
+                finally:
+                    rm.command_for_cli = orig_cmd
+                self.assertEqual(rc1, 0)
+                self.assertEqual(rc2, 0)
+                self.assertEqual(ran, [])
+                st = rm.load_run_statuses(cli.roadmap).get("PL-01")
+                self.assertIsNotNone(st)
+                self.assertEqual(st["state"], "awaiting_approval")
+            finally:
+                if old is None:
+                    os.environ.pop("ROADMAP_STATE_DIR", None)
+                else:
+                    os.environ["ROADMAP_STATE_DIR"] = old
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
