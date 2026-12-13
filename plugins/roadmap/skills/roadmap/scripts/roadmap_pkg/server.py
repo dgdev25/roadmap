@@ -459,6 +459,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
 
     last_written_fp: list[str | None] = [None]
     startup_stale_ref: list[dict | None] = [None]
+    audit_html_cache: dict[str, tuple[tuple[int, int], bytes, str]] = {}
+    audit_html_lock = threading.Lock()
     if load_config(roadmap_path).get("check_stale_on_startup", False):
         try:
             startup_stale_ref[0] = check_stale_tickets(roadmap_path)
@@ -725,28 +727,45 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 if latest_md:
                     hp = latest_md.with_suffix(".html")
                     body: bytes | None = None
+                    csp_hdr: str | None = None
                     renderer = _audit_renderer_path()
                     if renderer.exists() and _is_safe_contained_path(latest_md, repo_root):
+                        cache_key = str(latest_md.resolve())
                         try:
-                            with tempfile.TemporaryDirectory(prefix="roadmap-audit-html-") as td:
-                                out_html = Path(td).resolve() / (re.sub(r"[^A-Za-z0-9._-]+", "-", hp.name) or "audit-report.html")
-                                res = subprocess.run(
-                                    [sys.executable, str(renderer), str(latest_md), "--out", str(out_html)],
-                                    cwd=str(repo_root),
-                                    stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL,
-                                    timeout=20,
-                                    check=False,
-                                )
-                                if res.returncode == 0 and out_html.exists() and not out_html.is_symlink():
-                                    body = out_html.read_bytes()
-                        except Exception:
-                            body = None
+                            st = latest_md.stat()
+                            sig = (st.st_mtime_ns, st.st_size)
+                        except OSError:
+                            sig = None
+                        if sig is not None:
+                            with audit_html_lock:
+                                cached = audit_html_cache.get(cache_key)
+                                if cached and cached[0] == sig:
+                                    body, csp_hdr = cached[1], cached[2]
+                        if body is None:
+                            try:
+                                with tempfile.TemporaryDirectory(prefix="roadmap-audit-html-") as td:
+                                    out_html = Path(td).resolve() / (re.sub(r"[^A-Za-z0-9._-]+", "-", hp.name) or "audit-report.html")
+                                    res = subprocess.run(
+                                        [sys.executable, str(renderer), str(latest_md), "--out", str(out_html)],
+                                        cwd=str(repo_root),
+                                        stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL,
+                                        timeout=20,
+                                        check=False,
+                                    )
+                                    if res.returncode == 0 and out_html.exists() and not out_html.is_symlink():
+                                        body = out_html.read_bytes()
+                                        csp_hdr = _hashed_inline_csp(body.decode("utf-8", "replace"))
+                                        if sig is not None:
+                                            with audit_html_lock:
+                                                audit_html_cache[cache_key] = (sig, body, csp_hdr)
+                            except Exception:
+                                body = None
                     if body is not None:
                         self.send_response(200)
                         self.send_header("Content-Type", "text/html; charset=utf-8")
                         self.send_header("Content-Length", str(len(body)))
-                        self.send_header("Content-Security-Policy", _hashed_inline_csp(body.decode("utf-8", "replace")))
+                        self.send_header("Content-Security-Policy", csp_hdr or _hashed_inline_csp(body.decode("utf-8", "replace")))
                         if download:
                             safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", hp.name) or "audit-report.html"
                             self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')

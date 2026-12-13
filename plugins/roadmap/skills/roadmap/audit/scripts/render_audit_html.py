@@ -1620,14 +1620,20 @@ REPORT_JS = """\
       location.reload();
     }
 
+    let httpInFlight = false;
     async function pollHttp() {
+      if (httpInFlight) return;
+      httpInFlight = true;
       try {
         const res = await fetch(location.href, { cache: "no-store" });
         if (!res.ok) return;
         const txt = await res.text();
         const m = txt.match(/<meta\\s+name="audit-render-hash"\\s+content="([^"]+)"/i);
         if (m && m[1] && m[1] !== initialHash) triggerReload();
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        httpInFlight = false;
+      }
     }
 
     function pollFile() {
