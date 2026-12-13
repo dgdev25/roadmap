@@ -580,13 +580,26 @@ function renderAll(data) {
   renderHotspots(data.hotspots);
 }
 
-async function fetchAnalytics() {
+let analyticsReqSeq = 0;
+let analyticsAbort = null;
+async function fetchAnalytics(force = false) {
+  const seq = ++analyticsReqSeq;
+  if (analyticsAbort) {
+    try { analyticsAbort.abort(); } catch (_) {}
+  }
+  analyticsAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
   try {
-    const r = await fetch(`/api/analytics?range=${encodeURIComponent(activeRange)}`, { cache: "no-store" });
-    if (!r.ok) return;
+    const r = await fetch(`/api/analytics?range=${encodeURIComponent(activeRange)}`, {
+      cache: "no-store",
+      signal: analyticsAbort ? analyticsAbort.signal : undefined,
+    });
+    if (seq !== analyticsReqSeq || !r.ok) return;
     const data = await r.json();
+    if (seq !== analyticsReqSeq) return;
     renderAll(data);
-  } catch (_) {}
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+  }
 }
 
 document.querySelectorAll("#range-seg button").forEach((b) => {
