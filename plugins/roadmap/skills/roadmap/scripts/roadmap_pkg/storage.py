@@ -9,6 +9,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 try:
@@ -118,7 +119,15 @@ def roadmap_lock(roadmap_path: Path):
                 fh.write("0")
                 fh.flush()
             fh.seek(0)
-            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+            deadline = time.monotonic() + 60.0
+            while True:
+                try:
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.05)
             locked_msvcrt = True
         try:
             yield

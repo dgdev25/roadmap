@@ -1986,20 +1986,6 @@ def finish_active(
             raise RuntimeError(merge_err)
         resolved_sha = sha or git_short_head(repo_root)
         set_item_status(roadmap_path, active.id, "done", resolved_sha, summary, done_details)
-        if cfg.get("auto_push"):
-            push_ok, push_msg = auto_commit_and_push_roadmap(roadmap_path, active.id)
-            if push_msg:
-                try:
-                    add_ticket_comment(
-                        roadmap_path,
-                        active.id,
-                        push_msg if push_ok else f"Warning: {push_msg}",
-                        author="System",
-                        role="system",
-                        kind="activity",
-                    )
-                except Exception:
-                    pass
         per_ticket_ap = active_run_path_for(roadmap_path, active.id)
         if per_ticket_ap.exists():
             try:
@@ -2014,6 +2000,21 @@ def finish_active(
                     legacy_ap.unlink()
             except OSError:
                 pass
+            except Exception:
+                pass
+        should_push = bool(cfg.get("auto_push"))
+    if should_push:
+        push_ok, push_msg = auto_commit_and_push_roadmap(roadmap_path, active.id)
+        if push_msg:
+            try:
+                add_ticket_comment(
+                    roadmap_path,
+                    active.id,
+                    push_msg if push_ok else f"Warning: {push_msg}",
+                    author="System",
+                    role="system",
+                    kind="activity",
+                )
             except Exception:
                 pass
     next_started = None

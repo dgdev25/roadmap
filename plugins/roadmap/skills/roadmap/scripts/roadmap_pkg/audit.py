@@ -2240,55 +2240,55 @@ def merge_and_push_audit_branch(
             err = (m_res.stderr or m_res.stdout or "merge conflict").strip()
             return {"ok": False, "error": f"Merge conflict integrating {target_branch} into {default_branch} (aborted): {err}"}
 
-        pushed = False
-        push_note = ""
-        has_origin = subprocess.run(
-            ["git", "-C", str(repo_root), "remote", "get-url", "origin"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        ).returncode == 0
-        if push and has_origin:
-            try:
-                p_res = subprocess.run(
-                    ["git", "-C", str(repo_root), "push", "origin", default_branch],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    timeout=30,
-                    check=False,
-                )
-                if p_res.returncode == 0:
-                    pushed = True
-                    push_note = f" and pushed to origin/{default_branch}"
-                else:
-                    p_err = (p_res.stderr or p_res.stdout or "git push failed").strip()
-                    return {
-                        "ok": False,
-                        "merged": True,
-                        "pushed": False,
-                        "branch": target_branch,
-                        "default_branch": default_branch,
-                        "error": f"Merged {target_branch} into {default_branch}, but push failed: {p_err}",
-                    }
-            except subprocess.TimeoutExpired:
-                return {
-                    "ok": False,
-                    "merged": True,
-                    "pushed": False,
-                    "branch": target_branch,
-                    "default_branch": default_branch,
-                    "error": f"Merged {target_branch} into {default_branch}, but git push timed out.",
-                }
-        elif push and not has_origin:
-            push_note = " (no origin remote configured)"
-
         subprocess.run(
             ["git", "-C", str(repo_root), "branch", "-d", target_branch],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
         )
+
+    pushed = False
+    push_note = ""
+    has_origin = subprocess.run(
+        ["git", "-C", str(repo_root), "remote", "get-url", "origin"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    ).returncode == 0
+    if push and has_origin:
+        try:
+            p_res = subprocess.run(
+                ["git", "-C", str(repo_root), "push", "origin", default_branch],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            if p_res.returncode == 0:
+                pushed = True
+                push_note = f" and pushed to origin/{default_branch}"
+            else:
+                p_err = (p_res.stderr or p_res.stdout or "git push failed").strip()
+                return {
+                    "ok": False,
+                    "merged": True,
+                    "pushed": False,
+                    "branch": target_branch,
+                    "default_branch": default_branch,
+                    "error": f"Merged {target_branch} into {default_branch}, but push failed: {p_err}",
+                }
+        except subprocess.TimeoutExpired:
+            return {
+                "ok": False,
+                "merged": True,
+                "pushed": False,
+                "branch": target_branch,
+                "default_branch": default_branch,
+                "error": f"Merged {target_branch} into {default_branch}, but git push timed out.",
+            }
+    elif push and not has_origin:
+        push_note = " (no origin remote configured)"
         return {
             "ok": True,
             "merged": True,
