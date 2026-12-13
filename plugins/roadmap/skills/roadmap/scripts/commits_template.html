@@ -412,7 +412,8 @@ function esc(s) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function apiHeaders() {
@@ -857,7 +858,15 @@ document.getElementById("restart-btn").onclick = async () => {
       return;
     }
     toast("Restarting server...");
-    setTimeout(() => location.reload(), 1200);
+    const waitHealth = async (tries) => {
+      try {
+        const hr = await fetch("/health", { cache: "no-store" });
+        if (hr.ok) { location.reload(); return; }
+      } catch (_) {}
+      if (tries > 0) setTimeout(() => waitHealth(tries - 1), 300);
+      else location.reload();
+    };
+    setTimeout(() => waitHealth(20), 400);
   } catch (_) {
     toast("Could not reach server to restart.");
     btn.disabled = false;
