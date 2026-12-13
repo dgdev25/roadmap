@@ -430,10 +430,26 @@ function toast(msg) {
 }
 
 function copyText(text, label) {
+  const fallbackCopy = () => {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = String(text || "");
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand && document.execCommand("copy");
+      ta.remove();
+      toast(ok ? label : "Could not copy to clipboard");
+    } catch (_) {
+      toast("Could not copy to clipboard");
+    }
+  };
   if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(() => toast(label)).catch(() => toast(label));
+    navigator.clipboard.writeText(text).then(() => toast(label)).catch(fallbackCopy);
   } else {
-    toast(label);
+    fallbackCopy();
   }
 }
 
