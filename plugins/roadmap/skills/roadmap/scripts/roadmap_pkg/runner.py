@@ -1516,7 +1516,7 @@ def _run_ticket_pipeline(
                                 lf,
                                 stage_label=f"Completion Guard ({guard_stage.title()}: {guard_cli})",
                                 heartbeat_sec=float(cfg.get("heartbeat_sec", 30.0) or 30.0),
-                                tail_lines=g_lines,
+                                captured_lines=g_lines,
                             )
                         finally:
                             if g_timer is not None:

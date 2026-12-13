@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil  # noqa: F401
+import subprocess  # noqa: F401
 import sys
 from pathlib import Path
 

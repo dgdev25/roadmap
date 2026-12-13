@@ -188,10 +188,11 @@ class ParserAndSortTests(unittest.TestCase):
         rdir = roadmap.runs_dir_for(rm)
         rdir.mkdir(parents=True, exist_ok=True)
         for tid in ("P-01", "P-02"):
+            ap = roadmap.active_run_path_for(rm, tid)
             roadmap.write_text_atomic(
-                roadmap.active_run_path_for(rm, tid),
+                ap,
                 json.dumps({"id": tid, "pid": os.getpid(), "stage": "builder", "agent": "custom"}) + "\n",
-                allowed_root=rdir,
+                allowed_root=ap.parent,
             )
         runs = roadmap.active_runs_info(rm)
         self.assertEqual({r["id"] for r in runs}, {"P-01", "P-02"})
@@ -1005,7 +1006,7 @@ class PlanApprovalGateTests(unittest.TestCase):
     def test_modal_actions_force_poll_while_modal_is_open(self) -> None:
         tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn("async function pollBoardState(force = false)", tpl)
-        self.assertIn("if (!force && (paused || activeId || agentsOpen || auditOpen || canvasDragging)) return;", tpl)
+        self.assertIn("if (!force && (paused || activeId || agentsOpen || auditOpen || archivedOpen || addTicketOpen || canvasDragging)) return;", tpl)
         self.assertIn('await pollBoardState(true); openModal(targetIt.id, d.started ? "agent" : undefined);', tpl)
         self.assertIn('await pollBoardState(true);', tpl)
         self.assertIn('openModal(it.id, st === "done" ? "done" : undefined);', tpl)
@@ -1217,7 +1218,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(roadmap._sanitize_model_id("--malicious"), "")
         self.assertEqual(roadmap._sanitize_model_id("default"), "")
 
-        with mock.patch.object(roadmap.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"):
+        with mock.patch.object(roadmap.shutil, "which", side_effect=lambda name, **_kw: f"/usr/bin/{name}"):
             _, claude_cmd = roadmap.command_for_cli("claude", "hi", model="opus@high")
             self.assertIn("--model", claude_cmd)
             self.assertIn("opus", claude_cmd)
@@ -2086,6 +2087,7 @@ class PlanApprovalGateTests(unittest.TestCase):
 
         class FakeMsvcrt:
             LK_LOCK = 1
+            LK_NBLCK = 2
             LK_UNLCK = 0
 
             @staticmethod
@@ -2095,7 +2097,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         with mock.patch.object(storage_mod, "fcntl", None), mock.patch.object(storage_mod, "msvcrt", FakeMsvcrt):
             with storage_mod.roadmap_lock(self.rm):
                 pass
-        self.assertEqual(calls, [(1, 1), (0, 1)])
+        self.assertEqual(calls, [(2, 1), (0, 1)])
 
         # Verify Windows process-tree kill uses taskkill /PID <pid> /T /F
         seen_cmds: list[list[str]] = []
@@ -2240,7 +2242,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertFalse(ac_wt[0].exists())
 
         # Verify disable_skills passes --disable-slash-commands on claude & agy (and omits it when False)
-        with mock.patch.object(roadmap.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"):
+        with mock.patch.object(roadmap.shutil, "which", side_effect=lambda name, **_kw: f"/usr/bin/{name}"):
             _, c_on = roadmap.command_for_cli("claude", "hi", disable_skills=False, extra_dirs=[Path("/tmp/rm-plans")])
             _, c_off = roadmap.command_for_cli("claude", "hi", disable_skills=True)
             self.assertIn("--permission-mode", c_on)
