@@ -207,6 +207,42 @@ def prune_orphan_worktrees(roadmap_path: Path, *, force: bool = False) -> list[s
     return removed
 
 
+def list_worktrees_status(roadmap_path: Path) -> list[dict]:
+    """Return status summaries for non-symlink worktree checkouts under .roadmap/worktrees/."""
+    repo_root = roadmap_path.resolve().parent
+    wt_root = repo_root / ".roadmap" / "worktrees"
+    if not wt_root.exists() or not _is_safe_contained_path(wt_root, repo_root):
+        return []
+    items = {it.id.upper(): it for it in parse_roadmap(roadmap_path)}
+    active_ids = {str(r.get("id", "")).upper() for r in active_runs_info(roadmap_path) if r.get("id")}
+    is_git = is_git_repo(repo_root)
+    rows: list[dict] = []
+    for entry in sorted(wt_root.iterdir()):
+        if not entry.is_dir() or not _is_safe_worktree_path(repo_root, entry):
+            continue
+        eid = entry.name.upper()
+        it = items.get(eid)
+        dirty = False
+        if is_git:
+            st = subprocess.run(
+                [git_exe(), "-C", str(entry), "status", "--porcelain"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+            )
+            dirty = any(
+                ln.strip() and not ln[3:].strip().startswith(".roadmap/")
+                for ln in (st.stdout or "").splitlines()
+            )
+        rows.append({
+            "name": entry.name,
+            "path": entry.relative_to(repo_root).as_posix(),
+            "branch": worktree_branch_for(entry.name),
+            "active": eid in active_ids,
+            "ticket_status": it.status if it else "orphan",
+            "dirty": dirty,
+        })
+    return rows
+
+
 def ensure_server_running(roadmap_path: Path) -> str:
     """Start (or reuse) a detached local HTTP bridge for this repo so UI toggles work with zero flags."""
     sp = server_state_path(roadmap_path)

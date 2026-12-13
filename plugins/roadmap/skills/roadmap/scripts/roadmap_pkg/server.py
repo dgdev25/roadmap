@@ -93,10 +93,12 @@ from .runner import (
     ensure_auto_started,
     find_ticket_mockups,
     last_stopped_stage,
+    list_worktrees_status,
     load_pending_chain,
     load_run_statuses,
     load_ticket_comments,
     plan_path_for,
+    prune_orphan_worktrees,
     resolve_ticket_mockup,
     resume_ticket,
     server_state_path,
@@ -765,6 +767,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 )
                 meta.pop("api_token", None)
                 self._send_json(200, {"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")})
+            elif path == "/api/worktrees":
+                self._send_json(200, {"ok": True, "worktrees": list_worktrees_status(roadmap_path)})
             elif path == "/api/models":
                 qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 force = qs.get("refresh", ["0"])[0] in ("1", "true", "yes")
@@ -1125,6 +1129,20 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 )
                 meta.pop("api_token", None)
                 self._send_json(200, {**res, "state": {"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")}})
+            elif path == "/api/worktrees/prune":
+                incoming, _ = self._read_json_body(2048, allow_empty=True)
+                force = bool((incoming or {}).get("force", False))
+                removed = prune_orphan_worktrees(roadmap_path, force=force)
+                regenerate()
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "removed": removed,
+                        "count": len(removed),
+                        "worktrees": list_worktrees_status(roadmap_path),
+                    },
+                )
             elif path == "/api/resequence":
                 incoming, _ = self._read_json_body(4096, allow_empty=True)
                 incoming = incoming or {}

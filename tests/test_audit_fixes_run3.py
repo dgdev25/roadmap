@@ -597,6 +597,49 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_worktrees_list_and_prune_http_endpoints(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [x] `WT-99` Shipped\n")
+            rm.ensure_ticket_worktree(cli.repo, "WT-99")
+            old = os.environ.get("ROADMAP_STATE_DIR")
+            os.environ["ROADMAP_STATE_DIR"] = str(cli.state)
+            try:
+                port, token, _, stop = _start_test_server(cli.roadmap)
+                try:
+                    headers = {
+                        "Host": f"127.0.0.1:{port}",
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "Sec-Fetch-Site": "same-origin",
+                        "Content-Type": "application/json",
+                        "X-Roadmap-Token": token,
+                    }
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+                    conn.request("GET", "/api/worktrees", headers={"Host": f"127.0.0.1:{port}", "Sec-Fetch-Site": "same-origin"})
+                    resp = conn.getresponse()
+                    data = json.loads(resp.read().decode("utf-8"))
+                    conn.close()
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual([w["name"] for w in data["worktrees"]], ["WT-99"])
+
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+                    conn.request("POST", "/api/worktrees/prune", body=b"{}", headers=headers)
+                    resp = conn.getresponse()
+                    pdata = json.loads(resp.read().decode("utf-8"))
+                    conn.close()
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(pdata["removed"], ["WT-99"])
+                    self.assertEqual(pdata["worktrees"], [])
+                finally:
+                    stop()
+            finally:
+                if old is None:
+                    os.environ.pop("ROADMAP_STATE_DIR", None)
+                else:
+                    os.environ["ROADMAP_STATE_DIR"] = old
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

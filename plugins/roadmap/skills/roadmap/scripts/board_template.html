@@ -1363,6 +1363,17 @@
               <span id="ag-auto-chain-lbl">OFF</span>
             </label>
           </div>
+          <div class="setting-row" style="margin-top:8px;">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:var(--ink);">Worktree Hygiene</div>
+              <div id="ag-wt-summary" style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
+                Inspect and prune completed or orphaned <code>.roadmap/worktrees/*</code> checkouts.
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0;">
+              <button type="button" class="btn" id="ag-wt-prune-btn">Prune Orphans</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -5255,7 +5266,43 @@ function closeAgentsModal() {
   lastAgentsTrigger = null;
 }
 
-document.getElementById("agents-btn").onclick = openAgentsModal;
+async function refreshWorktreesSummary() {
+  const sumEl = document.getElementById("ag-wt-summary");
+  if (!sumEl || (location.protocol !== "http:" && location.protocol !== "https:")) return;
+  try {
+    const r = await fetch("/api/worktrees", { cache: "no-store" });
+    if (!r.ok) return;
+    const d = await r.json();
+    const list = Array.isArray(d.worktrees) ? d.worktrees : [];
+    if (!list.length) {
+      sumEl.textContent = "No active or orphaned worktrees under .roadmap/worktrees/.";
+    } else {
+      const act = list.filter((w) => w.active).length;
+      const dirty = list.filter((w) => w.dirty).length;
+      sumEl.textContent = `${list.length} worktree(s) on disk (${act} active${dirty ? `, ${dirty} dirty` : ""}).`;
+    }
+  } catch (_) {}
+}
+const agWtPruneBtn = document.getElementById("ag-wt-prune-btn");
+if (agWtPruneBtn) {
+  agWtPruneBtn.onclick = async () => {
+    agWtPruneBtn.disabled = true;
+    try {
+      const { ok, data } = await BoardApi.postJson("/api/worktrees/prune", { force: false });
+      if (ok && data && data.ok) {
+        showToast(data.count ? `Pruned ${data.count} worktree(s): ${data.removed.join(", ")}` : "No clean orphan worktrees to prune.");
+        await refreshWorktreesSummary();
+      } else {
+        showToast((data && data.error) || "Could not prune worktrees.", "danger");
+      }
+    } catch (_) {
+      showToast("Network error pruning worktrees.", "danger");
+    } finally {
+      agWtPruneBtn.disabled = false;
+    }
+  };
+}
+document.getElementById("agents-btn").onclick = () => { refreshWorktreesSummary(); openAgentsModal(); };
 document.getElementById("ag-close").onclick = closeAgentsModal;
 document.getElementById("ag-cancel").onclick = closeAgentsModal;
 document.getElementById("agents-backdrop").onclick = (e) => { if (e.target.id === "agents-backdrop") closeAgentsModal(); };
