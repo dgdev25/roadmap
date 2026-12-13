@@ -466,7 +466,7 @@ def command_for_cli(
         if disable_skills:
             cmd.append("--disable-slash-commands")
         if readonly:
-            cmd.extend(["--output-format", "stream-json"])
+            cmd.extend(["--mode", "plan", "--sandbox", "--output-format", "stream-json"])
         else:
             cmd.extend(["--dangerously-skip-permissions", "--output-format", "stream-json"])
         return "agy", cmd
@@ -476,6 +476,8 @@ def command_for_cli(
             cmd.extend(["-m", base_m])
         if effort:
             cmd.extend(["--effort", effort])
+        if readonly:
+            cmd.extend(["--permission-mode", "plan"])
         return "grok", cmd
     return None
 

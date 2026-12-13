@@ -276,6 +276,19 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_command_for_cli_readonly_enforced_for_agy_and_grok(self) -> None:
+        from unittest import mock
+        from roadmap_pkg import cli_models
+        with mock.patch.object(cli_models, "which_safe", side_effect=lambda c: f"/usr/bin/{c}"):
+            _, agy_cmd = cli_models.command_for_cli("agy", "inspect", readonly=True)
+            self.assertIn("--mode", agy_cmd)
+            self.assertIn("plan", agy_cmd)
+            self.assertIn("--sandbox", agy_cmd)
+            self.assertNotIn("--dangerously-skip-permissions", agy_cmd)
+            _, grok_cmd = cli_models.command_for_cli("grok", "inspect", readonly=True)
+            self.assertIn("--permission-mode", grok_cmd)
+            self.assertIn("plan", grok_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()
