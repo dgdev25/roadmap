@@ -3243,6 +3243,7 @@ function renderDependencyCanvas(mount, list) {
   shell.querySelectorAll("[data-mapfilter]").forEach((btn) => {
     btn.onclick = () => {
       mapFilterMode = btn.dataset.mapfilter;
+      mount.innerHTML = "";
       renderDependencyCanvas(mount, list);
     };
   });
