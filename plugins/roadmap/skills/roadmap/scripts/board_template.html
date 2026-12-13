@@ -4879,7 +4879,8 @@ function openModal(id, preferredTab) {
               <button type="submit" class="btn btn-brand" id="ie-save">Save Changes</button>
             </div>
           `;
-          bodyEl.prepend(panel);
+          const mBody = document.getElementById("m-body");
+          if (mBody) mBody.prepend(panel);
           const titleIn = panel.querySelector("#ie-title");
           if (titleIn) titleIn.focus();
           panel.querySelector("#ie-cancel").onclick = () => panel.remove();
