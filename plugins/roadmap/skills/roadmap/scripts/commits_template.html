@@ -776,7 +776,15 @@ async function fetchCommits(force = false) {
   if (!force && mergingRunId) return;
   try {
     const r = await fetch("/api/commits", { cache: "no-store" });
-    if (!r.ok) return;
+    if (!r.ok) {
+      if (!lastCommitsSig) {
+        document.getElementById("base-pill").textContent = `HTTP ${r.status}`;
+        document.getElementById("run-header").innerHTML = `<div class="empty-box">Could not load commits (HTTP ${r.status}).</div>`;
+      } else {
+        toast(`Could not refresh commits (HTTP ${r.status}).`);
+      }
+      return;
+    }
     const data = await r.json();
     const nextRuns = Array.isArray(data.runs) ? data.runs : [];
     const sig = JSON.stringify({ is_git: data.is_git, base_branch: data.base_branch, head_sha: data.head_sha, runs: nextRuns });

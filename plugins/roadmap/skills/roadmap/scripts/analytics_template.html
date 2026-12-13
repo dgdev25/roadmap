@@ -601,7 +601,11 @@ async function fetchAnalytics(force = false) {
       cache: "no-store",
       signal: analyticsAbort ? analyticsAbort.signal : undefined,
     });
-    if (seq !== analyticsReqSeq || !r.ok) return;
+    if (seq !== analyticsReqSeq) return;
+    if (!r.ok) {
+      toast(`Failed to load analytics (HTTP ${r.status}).`);
+      return;
+    }
     const data = await r.json();
     if (seq !== analyticsReqSeq) return;
     const sig = JSON.stringify(data);
