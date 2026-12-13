@@ -762,7 +762,10 @@ def resequence_backlog_llm(roadmap_path: Path) -> dict:
         "If none are needed, return {\"add_depends\": [], \"drift_notes\": []}."
     )
     _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-    resolved = _cmd_fn(planner_cli, prompt, model=planner_model) if planner_model else _cmd_fn(planner_cli, prompt)
+    if _cmd_fn is command_for_cli:
+        resolved = _cmd_fn(planner_cli, prompt, model=planner_model, readonly=True) if planner_model else _cmd_fn(planner_cli, prompt, readonly=True)
+    else:
+        resolved = _cmd_fn(planner_cli, prompt, model=planner_model) if planner_model else _cmd_fn(planner_cli, prompt)
     if not resolved:
         return base
     _, cmd = resolved
@@ -1187,7 +1190,10 @@ def check_stale_tickets_llm(roadmap_path: Path) -> dict:
         'If no tickets look stale, return {"stale": []}.'
     )
     _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-    resolved = _cmd_fn(planner_cli, prompt, model=planner_model) if planner_model else _cmd_fn(planner_cli, prompt)
+    if _cmd_fn is command_for_cli:
+        resolved = _cmd_fn(planner_cli, prompt, model=planner_model, readonly=True) if planner_model else _cmd_fn(planner_cli, prompt, readonly=True)
+    else:
+        resolved = _cmd_fn(planner_cli, prompt, model=planner_model) if planner_model else _cmd_fn(planner_cli, prompt)
     if not resolved:
         return base
     _, cmd = resolved
@@ -1441,7 +1447,10 @@ def draft_ticket_enrichments(roadmap_path: Path, item_ids: list[str] | None = No
         '"technical_context": "...", "files": ["path/file.ext"], "verify": "...", "guardrails": "..."}]}'
     )
     _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-    resolved = _cmd_fn(cli, prompt, model=model) if model else _cmd_fn(cli, prompt)
+    if _cmd_fn is command_for_cli:
+        resolved = _cmd_fn(cli, prompt, model=model, readonly=True) if model else _cmd_fn(cli, prompt, readonly=True)
+    else:
+        resolved = _cmd_fn(cli, prompt, model=model) if model else _cmd_fn(cli, prompt)
     if not resolved:
         return {"ok": False, "error": f"CLI '{cli}' unavailable for enrichment.", "drafts": [], "count": 0}
     _, cmd = resolved
@@ -2336,11 +2345,18 @@ def run_audit_task(
                     max_passes=total_passes,
                     audit_branch=audit_branch,
                 )
-                resolved = (
-                    _cmd_fn(chosen_cli, prompt, model=chosen_model)
-                    if chosen_model
-                    else _cmd_fn(chosen_cli, prompt)
-                )
+                if _cmd_fn is command_for_cli:
+                    resolved = (
+                        _cmd_fn(chosen_cli, prompt, model=chosen_model, readonly=(norm_mode == "readonly"))
+                        if chosen_model
+                        else _cmd_fn(chosen_cli, prompt, readonly=(norm_mode == "readonly"))
+                    )
+                else:
+                    resolved = (
+                        _cmd_fn(chosen_cli, prompt, model=chosen_model)
+                        if chosen_model
+                        else _cmd_fn(chosen_cli, prompt)
+                    )
                 if not resolved:
                     lf.write(f"\n=== Audit CLI '{chosen_cli}' unavailable ===\n".encode("utf-8"))
                     lf.flush()

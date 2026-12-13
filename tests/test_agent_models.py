@@ -92,6 +92,18 @@ class WhichSafeTests(unittest.TestCase):
             finally:
                 os.chdir(old_cwd)
 
+    def test_command_for_cli_readonly_omits_bypass_flags(self) -> None:
+        with mock.patch.object(cli_models, "which_safe", side_effect=lambda n: f"/usr/bin/{n}"):
+            _, claude_cmd = cli_models.command_for_cli("claude", "inspect", readonly=True)
+            self.assertNotIn("auto", claude_cmd)
+            self.assertIn("plan", claude_cmd)
+            _, codex_cmd = cli_models.command_for_cli("codex", "inspect", readonly=True)
+            self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", codex_cmd)
+            self.assertIn("--sandbox", codex_cmd)
+            self.assertIn("read-only", codex_cmd)
+            _, agy_cmd = cli_models.command_for_cli("agy", "inspect", readonly=True)
+            self.assertNotIn("--dangerously-skip-permissions", agy_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()
