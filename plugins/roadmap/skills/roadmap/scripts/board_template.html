@@ -1137,7 +1137,7 @@
     <button class="next-btn" id="kpi-next" type="button">Loading...</button>
     <div class="kpi-sub">All dependencies met</div>
   </div>
-  <div class="kpi" id="kpi-parked-card" style="cursor:pointer;" title="Click to expand Parked column">
+  <div class="kpi" id="kpi-parked-card" role="button" tabindex="0" style="cursor:pointer;" title="Click to expand Parked column">
     <div class="kpi-lbl">Parked</div>
     <div class="kpi-val" id="kpi-parked" style="color:var(--park);">0</div>
     <div class="kpi-sub">On hold / deferred</div>
@@ -1200,9 +1200,9 @@
       <button class="btn" id="ag-close" type="button">Close</button>
     </div>
     <div class="ag-tabs" role="tablist">
-      <button type="button" class="ag-tab active" data-agtab="pipeline">Ticket Pipeline <span class="ag-tab-pill">3 stages</span></button>
-      <button type="button" class="ag-tab" data-agtab="automation">Automation &amp; Gates <span class="ag-tab-pill">4 toggles</span></button>
-      <button type="button" class="ag-tab" data-agtab="audit">Standalone Audit <span class="ag-tab-pill">Optional</span></button>
+      <button type="button" class="ag-tab active" role="tab" aria-selected="true" data-agtab="pipeline">Ticket Pipeline <span class="ag-tab-pill">3 stages</span></button>
+      <button type="button" class="ag-tab" role="tab" aria-selected="false" data-agtab="automation">Automation &amp; Gates <span class="ag-tab-pill">4 toggles</span></button>
+      <button type="button" class="ag-tab" role="tab" aria-selected="false" data-agtab="audit">Standalone Audit <span class="ag-tab-pill">Optional</span></button>
     </div>
     <div class="modal-body" style="min-height:360px;align-content:start;">
       <!-- Tab 1: Ticket Pipeline -->
@@ -3592,7 +3592,7 @@ function renderDependencyCanvas(mount, list) {
     const tray = document.createElement("section");
     tray.className = "map-tray";
     tray.innerHTML = `
-      <div class="map-tray-head" id="map-tray-toggle">
+      <div class="map-tray-head" id="map-tray-toggle" role="button" tabindex="0" aria-expanded="${!mapTrayCollapsed}">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <span style="font-size:13px;font-weight:700;color:var(--ink);">Independent Open Tickets (No Dependencies)</span>
           <span class="badge badge-green">${openStandalone.length} parallel-safe</span>
@@ -3605,10 +3605,19 @@ function renderDependencyCanvas(mount, list) {
     openStandalone.forEach((it) => {
       grid.appendChild(makeCard(it));
     });
-    tray.querySelector("#map-tray-toggle").onclick = () => {
+    const trayToggle = tray.querySelector("#map-tray-toggle");
+    const toggleTray = () => {
       mapTrayCollapsed = !mapTrayCollapsed;
       grid.hidden = mapTrayCollapsed;
+      trayToggle.setAttribute("aria-expanded", String(!mapTrayCollapsed));
       tray.querySelector("#map-tray-chev").textContent = mapTrayCollapsed ? "Expand ▸" : "Collapse ▾";
+    };
+    trayToggle.onclick = toggleTray;
+    trayToggle.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggleTray();
+      }
     };
     mount.appendChild(tray);
   }
@@ -5637,7 +5646,7 @@ function renderAuditFindings() {
     const disabledTitle = f.done ? "Already completed" : "Already added to Roadmap";
     return `
       <div class="audit-card sev-border-${esc(f.sev)} ${selCls} ${doneCls} ${impCls} ${openCls}" data-acard="${f.num}">
-        <div class="audit-row-summary" data-atoggle="${f.num}">
+        <div class="audit-row-summary" role="button" tabindex="0" aria-expanded="${isOpen}" data-atoggle="${f.num}">
           <input type="checkbox" data-afid="${f.num}" aria-label="Approve finding #${f.num}: ${esc(f.title)}" ${checked ? "checked" : ""} ${!selectable ? `disabled title="${disabledTitle}"` : ""} />
           <span class="sev-badge sev-${esc(f.sev)}">${esc(f.sev)}</span>
           <span class="audit-cat-pill cat-${esc(String(f.category || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "other")}">${esc(f.category)}</span>
@@ -5677,11 +5686,19 @@ function renderAuditFindings() {
     };
   });
   wrap.querySelectorAll("[data-atoggle]").forEach((row) => {
-    row.onclick = (e) => {
+    const toggleAuditRow = (e) => {
       if (e.target.closest("button, a, input")) return;
       const n = Number(row.dataset.atoggle);
       if (auditExpanded.has(n)) auditExpanded.delete(n); else auditExpanded.add(n);
       renderAuditFindings();
+    };
+    row.onclick = toggleAuditRow;
+    row.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        if (e.target.closest("button, a, input")) return;
+        e.preventDefault();
+        toggleAuditRow(e);
+      }
     };
   });
   wrap.querySelectorAll("[data-aimport-one]").forEach((btn) => {
@@ -5957,7 +5974,9 @@ function populateAuditModalModels() {
   if (want && [...sel.options].some((o) => o.value === want)) sel.value = want;
 }
 
+let auditPrevFocus = null;
 function openAuditModal() {
+  auditPrevFocus = document.activeElement;
   auditOpen = true;
   auditSelected.clear();
   auditSevFilter = "all";
@@ -5979,6 +5998,8 @@ function openAuditModal() {
   if (!modelsLoaded) fetchDiscoveredModels(false);
   syncAuditModeUI();
   document.getElementById("audit-backdrop").classList.add("open");
+  const audCloseEl = document.getElementById("aud-close");
+  if (audCloseEl) audCloseEl.focus();
   loadLatestAudit(true);
   connectAuditStream();
 }
@@ -5987,6 +6008,10 @@ function closeAuditModal() {
   auditOpen = false;
   stopAuditStream();
   document.getElementById("audit-backdrop").classList.remove("open");
+  if (auditPrevFocus && typeof auditPrevFocus.focus === "function") {
+    try { auditPrevFocus.focus(); } catch (_) {}
+  }
+  auditPrevFocus = null;
 }
 
 document.getElementById("audit-btn").onclick = openAuditModal;
@@ -6602,12 +6627,19 @@ if (archSearchEl) archSearchEl.oninput = renderArchivedModal;
 
 const kpiParkedCard = document.getElementById("kpi-parked-card");
 if (kpiParkedCard) {
-  kpiParkedCard.onclick = () => {
+  const openParkedCol = () => {
     setColCollapsed("parked", false);
     if (viewMode !== "board") setViewMode("board");
     else render();
     const colEl = document.querySelector(".col.col-parked");
     if (colEl) colEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+  };
+  kpiParkedCard.onclick = openParkedCol;
+  kpiParkedCard.onkeydown = (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openParkedCol();
+    }
   };
 }
 
