@@ -171,14 +171,13 @@ def prune_orphan_worktrees(roadmap_path: Path, *, force: bool = False) -> list[s
     if not wt_root.exists():
         return []
     items = {it.id.upper(): it for it in parse_roadmap(roadmap_path)}
-    act = active_run_info(roadmap_path)
-    active_id = act.get("id", "").upper() if act else ""
+    active_ids = {str(r.get("id", "")).upper() for r in active_runs_info(roadmap_path) if r.get("id")}
     removed: list[str] = []
     for entry in sorted(wt_root.iterdir()):
         if not entry.is_dir() or entry.is_symlink():
             continue
         eid = entry.name.upper()
-        if eid == active_id:
+        if eid in active_ids:
             continue
         it = items.get(eid)
         if it is not None and it.status == "in_progress" and not force:
