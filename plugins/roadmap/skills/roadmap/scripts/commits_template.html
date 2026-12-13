@@ -395,7 +395,7 @@
     </main>
   </div>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const META = __META_JSON__;
@@ -477,7 +477,7 @@ function aggregateFiles(run) {
 function renderFileRow(f, sha) {
   return `
     <div class="file-item" data-file="${esc(f.path)}" data-fsha="${esc(sha)}">
-      <div class="file-row">
+      <div class="file-row" role="button" tabindex="0" aria-expanded="false">
         <div class="file-left">
           <span class="f-badge f-${esc(f.status)}">${esc(f.status)}</span>
           <span class="f-path" title="${esc(f.path)}">${esc(f.path)}</span>
@@ -530,11 +530,19 @@ async function loadFileDiff(shaSpec, filePath, boxEl) {
 
 function bindFileToggles(root) {
   root.querySelectorAll(".file-row").forEach((fr) => {
-    fr.onclick = () => {
+    const toggle = () => {
       const fi = fr.closest(".file-item");
-      fi.classList.toggle("show-diff");
-      if (fi.classList.contains("show-diff")) {
+      const open = fi.classList.toggle("show-diff");
+      fr.setAttribute("aria-expanded", String(open));
+      if (open) {
         loadFileDiff(fi.dataset.fsha, fi.dataset.file, fi.querySelector(".diff-box"));
+      }
+    };
+    fr.onclick = toggle;
+    fr.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggle();
       }
     };
   });
@@ -702,7 +710,7 @@ function renderContent(run) {
       <div class="commit-card stage-${esc(c.stage || "builder")} ${isOpen ? "open" : ""}" data-sha="${esc(c.full_sha)}">
         <span class="tl-node"></span>
         <div class="commit-box">
-          <div class="commit-row">
+          <div class="commit-row" role="button" tabindex="0" aria-expanded="${isOpen ? "true" : "false"}">
             <button type="button" class="sha-btn" data-copy-sha="${esc(c.sha)}" title="Copy commit SHA">${esc(c.sha)}</button>
             <div class="c-msg" title="${esc(c.msg)}">${esc(c.msg)}</div>
             ${stageBadge(c.stage)}
@@ -727,11 +735,18 @@ function renderContent(run) {
     };
   });
   area.querySelectorAll(".commit-row").forEach((r) => {
-    r.onclick = () => {
+    const toggleCommit = () => {
       const sha = r.closest(".commit-card").dataset.sha;
       if (openCommits.has(sha)) openCommits.delete(sha);
       else openCommits.add(sha);
       renderContent(run);
+    };
+    r.onclick = toggleCommit;
+    r.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggleCommit();
+      }
     };
   });
   bindFileToggles(area);
@@ -755,7 +770,12 @@ async function fetchCommits(force = false) {
       : "No Git Repo";
     document.getElementById("base-pill").textContent = baseTxt;
     renderAll();
-  } catch (_) {}
+  } catch (_) {
+    if (!lastCommitsSig) {
+      document.getElementById("base-pill").textContent = "Server unreachable";
+      document.getElementById("run-header").innerHTML = `<div class="empty-box">Could not load commits from local server.</div>`;
+    }
+  }
 }
 
 document.querySelectorAll("#rail-filter button").forEach((b) => {

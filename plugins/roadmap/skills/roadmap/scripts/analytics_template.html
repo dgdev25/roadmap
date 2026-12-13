@@ -338,7 +338,7 @@
   </section>
 </main>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const META = __META_JSON__;
@@ -603,6 +603,9 @@ async function fetchAnalytics(force = false) {
     renderAll(data);
   } catch (err) {
     if (err && err.name === "AbortError") return;
+    if (!lastAnalyticsSig) {
+      toast("Could not reach local server for analytics.");
+    }
   }
 }
 
