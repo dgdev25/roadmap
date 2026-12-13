@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 from . import ROADMAP_SCRIPT, resolve_override
+from .backlog_ops import _is_title_only_item, auto_enrich_ticket_if_bare
 from .cli_models import (
     git_exe,
     command_for_cli,
@@ -2013,9 +2014,8 @@ def start_next_in_chain(
     # Auto-enrich bare title-only chained tickets before starting (never pauses the chain)
     enrich_note = ""
     try:
-        from . import audit as _audit_mod
-        if _audit_mod._is_title_only_item(nxt):
-            nxt, enrich_state = _audit_mod.auto_enrich_ticket_if_bare(roadmap_path, nxt)
+        if _is_title_only_item(nxt):
+            nxt, enrich_state = auto_enrich_ticket_if_bare(roadmap_path, nxt)
             if enrich_state == "enriched":
                 enrich_note = "Auto-enriched bare ticket before starting chain step."
     except Exception:
