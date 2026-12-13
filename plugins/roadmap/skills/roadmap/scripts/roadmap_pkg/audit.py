@@ -38,6 +38,7 @@ from .parser import (
     _split_file_loc_list,
     analyze_dependencies,
     derive_project_prefix,
+    next_ticket_prefix_and_num,
     parse_roadmap,
     set_item_status,
 )
@@ -570,20 +571,7 @@ def _insert_block_before_heading(lines: list[str], block_lines: list[str], headi
 
 def _next_audit_ticket_prefix_and_num(items: list[RoadmapItem], repo_root: Path) -> tuple[str, int, int]:
     """Return (prefix, max_num, zero_pad) using the repo's dominant ticket ID pattern."""
-    default_prefix = derive_project_prefix(repo_root.name)
-    prefix_counts: dict[str, int] = {}
-    prefix_max: dict[str, int] = {}
-    for it in items:
-        m = re.match(r"^([A-Za-z]+)-(\d+)$", it.id)
-        if m:
-            p_key = m.group(1)
-            num_val = int(m.group(2))
-            prefix_counts[p_key] = prefix_counts.get(p_key, 0) + 1
-            prefix_max[p_key] = max(prefix_max.get(p_key, 0), num_val)
-    prefix = max(prefix_counts, key=lambda k: (prefix_counts[k], k == default_prefix)) if prefix_counts else default_prefix
-    max_num = prefix_max.get(prefix, 0)
-    pad = 2 if max_num < 100 else 3
-    return prefix, max_num, pad
+    return next_ticket_prefix_and_num(items, repo_root, min_pad=2)
 
 
 def _format_audit_ticket_lines(f: dict, nid: str, *, status: str, date_tag: str, today: str, fallback_sha: str) -> list[str]:
