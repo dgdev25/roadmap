@@ -1664,29 +1664,34 @@ const STATUS_BADGE = {
   done:        ["Done", "badge-green"],
   archived:    ["Archived", "badge-gray"],
 };
+function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
+function ssGet(k) { try { return sessionStorage.getItem(k); } catch (_) { return null; } }
+function ssSet(k, v) { try { sessionStorage.setItem(k, v); } catch (_) {} }
+function ssRemove(k) { try { sessionStorage.removeItem(k); } catch (_) {} }
 function isColCollapsed(col) {
   if (!col.collapsible) return false;
-  const saved = localStorage.getItem(`roadmap_col_collapsed_${col.key}`);
+  const saved = lsGet(`roadmap_col_collapsed_${col.key}`);
   if (saved === "1") return true;
   if (saved === "0") return false;
   return Boolean(col.defaultCollapsed);
 }
 function setColCollapsed(colKey, val) {
-  try { localStorage.setItem(`roadmap_col_collapsed_${colKey}`, val ? "1" : "0"); } catch (_) {}
+  lsSet(`roadmap_col_collapsed_${colKey}`, val ? "1" : "0");
 }
 
-const savedTheme = localStorage.getItem("roadmap_theme") || "dark";
+const savedTheme = lsGet("roadmap_theme") || "dark";
 document.documentElement.setAttribute("data-theme", savedTheme);
 
-let activeEpic = sessionStorage.getItem("roadmap_epic") || "all";
+let activeEpic = ssGet("roadmap_epic") || "all";
 if (!EPICS.some((e) => e.id === activeEpic)) activeEpic = "all";
-let activeQuick = sessionStorage.getItem("roadmap_quick") || "all";
+let activeQuick = ssGet("roadmap_quick") || "all";
 let autoStart = Boolean(ROADMAP_META && ROADMAP_META.auto_start);
 const urlView = new URLSearchParams(location.search).get("view");
-let viewMode = urlView || sessionStorage.getItem("roadmap_view") || "board";
+let viewMode = urlView || ssGet("roadmap_view") || "board";
 if (!["board", "lanes", "map"].includes(viewMode)) viewMode = "board";
-let searchQ = sessionStorage.getItem("roadmap_filter") || "";
-let paused = sessionStorage.getItem("roadmap_paused") === "1";
+let searchQ = ssGet("roadmap_filter") || "";
+let paused = ssGet("roadmap_paused") === "1";
 let activeId = null;
 
 document.getElementById("search").value = searchQ;
@@ -1707,7 +1712,7 @@ function formatInline(s) {
 
 document.getElementById("epic-select").onchange = (e) => {
   activeEpic = e.target.value;
-  sessionStorage.setItem("roadmap_epic", activeEpic);
+  ssSet("roadmap_epic", activeEpic);
   render();
 };
 function showToast(msg, variant = "") {
@@ -1775,16 +1780,16 @@ document.getElementById("auto-start-btn").onclick = async () => {
 
 document.getElementById("clear-filters").onclick = () => {
   activeEpic = "all"; activeQuick = "all"; searchQ = "";
-  sessionStorage.setItem("roadmap_epic", "all");
-  sessionStorage.setItem("roadmap_quick", "all");
-  sessionStorage.setItem("roadmap_filter", "");
+  ssSet("roadmap_epic", "all");
+  ssSet("roadmap_quick", "all");
+  ssSet("roadmap_filter", "");
   document.getElementById("search").value = "";
   render();
 };
 document.getElementById("theme-btn").onclick = () => {
   const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", next);
-  localStorage.setItem("roadmap_theme", next);
+  lsSet("roadmap_theme", next);
 };
 function syncLiveUI() {
   document.getElementById("pulse").className = paused ? "pulse paused" : "pulse";
@@ -1793,7 +1798,7 @@ function syncLiveUI() {
 syncLiveUI();
 document.getElementById("live-btn").onclick = () => {
   paused = !paused;
-  sessionStorage.setItem("roadmap_paused", paused ? "1" : "0");
+  ssSet("roadmap_paused", paused ? "1" : "0");
   syncLiveUI();
 };
 (function initResequenceBtn() {
@@ -1842,13 +1847,13 @@ const staleStorageKey = `roadmap_stale_dismissed:${(ROADMAP_META && ROADMAP_META
 const staleBannerKey = `roadmap_stale_banner_dismissed:${(ROADMAP_META && ROADMAP_META.roadmap_path) || "default"}`;
 let staleDismissed = new Set();
 try {
-  const savedDis = JSON.parse(sessionStorage.getItem(staleStorageKey) || "[]");
+  const savedDis = JSON.parse(ssGet(staleStorageKey) || "[]");
   if (Array.isArray(savedDis)) staleDismissed = new Set(savedDis.map((x) => String(x).toUpperCase()));
 } catch (_) {}
 
 function saveStaleDismissed() {
   try {
-    sessionStorage.setItem(staleStorageKey, JSON.stringify([...staleDismissed]));
+    ssSet(staleStorageKey, JSON.stringify([...staleDismissed]));
   } catch (_) {}
 }
 
@@ -1865,7 +1870,7 @@ function renderStaleBanner() {
   const banner = document.getElementById("stale-banner");
   const txt = document.getElementById("stale-banner-text");
   if (!banner || !txt) return;
-  const dismissedAt = sessionStorage.getItem(staleBannerKey) || "";
+  const dismissedAt = ssGet(staleBannerKey) || "";
   const checkedAt = (staleReport && staleReport.checked_at) || "";
   const entries = visibleStaleEntries(staleReport);
   if (!entries.length || (dismissedAt && checkedAt && dismissedAt === checkedAt)) {
@@ -2019,7 +2024,7 @@ async function runStaleCheck(mode = "deterministic") {
   staleDismissed.clear();
   saveStaleDismissed();
   try {
-    sessionStorage.removeItem(staleBannerKey);
+    ssRemove(staleBannerKey);
   } catch (_) {}
   openStaleModal(null);
   try {
@@ -2115,7 +2120,7 @@ async function applySelectedStale(action = "done") {
   if (disBtn) {
     disBtn.onclick = () => {
       try {
-        sessionStorage.setItem(staleBannerKey, (staleReport && staleReport.checked_at) || "1");
+        ssSet(staleBannerKey, (staleReport && staleReport.checked_at) || "1");
       } catch (_) {}
       const banner = document.getElementById("stale-banner");
       if (banner) banner.hidden = true;
@@ -2643,7 +2648,7 @@ async function applyEnrichDrafts({ runNow = false } = {}) {
 })();
 document.getElementById("search").oninput = (e) => {
   searchQ = e.target.value.trim().toLowerCase();
-  sessionStorage.setItem("roadmap_filter", searchQ);
+  ssSet("roadmap_filter", searchQ);
   render();
 };
 function syncViewBtns() {
@@ -2653,7 +2658,7 @@ function syncViewBtns() {
 }
 function setViewMode(nextMode) {
   viewMode = nextMode;
-  sessionStorage.setItem("roadmap_view", viewMode);
+  ssSet("roadmap_view", viewMode);
   try {
     const u = new URL(location.href);
     if (u.searchParams.has("view") || location.protocol === "http:" || location.protocol === "https:") {
@@ -2722,7 +2727,7 @@ function renderToolbar(shownCount) {
       btn.textContent = f.label;
       btn.onclick = () => {
         activeQuick = f.id;
-        sessionStorage.setItem("roadmap_quick", activeQuick);
+        ssSet("roadmap_quick", activeQuick);
         render();
       };
       seg.appendChild(btn);
@@ -2934,7 +2939,7 @@ let canvasDragging = false;
 
 function loadMapView() {
   try {
-    const raw = sessionStorage.getItem("roadmap_map_view");
+    const raw = ssGet("roadmap_map_view");
     if (!raw) return null;
     const v = JSON.parse(raw);
     if (v && Number.isFinite(v.scale) && Number.isFinite(v.tx) && Number.isFinite(v.ty)) {
@@ -2946,7 +2951,7 @@ function loadMapView() {
 
 function saveMapView(scale, tx, ty) {
   try {
-    sessionStorage.setItem("roadmap_map_view", JSON.stringify({ scale, tx, ty }));
+    ssSet("roadmap_map_view", JSON.stringify({ scale, tx, ty }));
   } catch (_) {}
 }
 
@@ -6222,14 +6227,14 @@ if (initialHash && ITEMS.some((i) => i.id.toLowerCase() === initialHash.toLowerC
   const match = ITEMS.find((i) => i.id.toLowerCase() === initialHash.toLowerCase());
   openModal(match.id);
 }
-const savedY = Number(sessionStorage.getItem("roadmap_y") || "0");
+const savedY = Number(ssGet("roadmap_y") || "0");
 if (savedY) window.scrollTo(0, savedY);
 let scrollSaveTimer = null;
 window.addEventListener("scroll", () => {
   if (scrollSaveTimer) return;
   scrollSaveTimer = setTimeout(() => {
     scrollSaveTimer = null;
-    sessionStorage.setItem("roadmap_y", String(window.scrollY));
+    ssSet("roadmap_y", String(window.scrollY));
   }, 150);
 }, { passive: true });
 async function pollBoardState(force = false) {
