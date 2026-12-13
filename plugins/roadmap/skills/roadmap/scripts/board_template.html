@@ -4825,11 +4825,16 @@ function openModal(id, preferredTab) {
               });
               if (isCountingDown) {
                 addAction("Cancel Auto-Start", "", async () => {
-                  await fetch("/api/chain/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
-                  if (ROADMAP_META) ROADMAP_META.pending_chain = null;
-                  renderChainBanner();
-                  showToast(`Cancelled auto-start for ${nextReadyDep.id}`);
-                  openModal(it.id, modalTab);
+                  try {
+                    const res = await fetch("/api/chain/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
+                    if (!res.ok) { showToast("Could not cancel auto-start.", "danger"); return; }
+                    if (ROADMAP_META) ROADMAP_META.pending_chain = null;
+                    renderChainBanner();
+                    showToast(`Cancelled auto-start for ${nextReadyDep.id}`);
+                    openModal(it.id, modalTab);
+                  } catch (_) {
+                    showToast("Network error cancelling auto-start.", "danger");
+                  }
                 });
               }
             }
@@ -4875,6 +4880,8 @@ function openModal(id, preferredTab) {
               } else {
                 showToast("Could not update Auto-Start Chain.", "danger");
               }
+            } catch (_) {
+              showToast("Network error updating Auto-Start Chain.", "danger");
             } finally {
               sw.disabled = false;
             }
@@ -6136,6 +6143,8 @@ async function runAuditMergePush(push) {
     } else {
       showToast((d && d.error) || "Could not merge audit branch.", "danger");
     }
+  } catch (_) {
+    showToast("Network error merging audit branch.", "danger");
   } finally {
     if (mpBtn) mpBtn.disabled = false;
     if (moBtn) moBtn.disabled = false;
@@ -6153,36 +6162,52 @@ document.getElementById("aud-report-sel").onchange = async (e) => {
   auditImported.clear();
   await loadLatestAudit(false, rel);
 };
+let auditDeleteInFlight = false;
 async function deleteAuditReportsUI(payload, confirmMsg) {
+  if (auditDeleteInFlight) return;
   if (location.protocol !== "http:" && location.protocol !== "https:") {
     showToast("Start the local board server (roadmap.py serve) to delete audit reports.");
     return;
   }
   if (!window.confirm(confirmMsg)) return;
-  const res = await fetch("/api/audit/delete", {
-    method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify(payload),
-  });
-  const d = await res.json().catch(() => ({}));
-  if (res.ok && d.ok) {
-    auditSelected.clear();
-    auditExpanded.clear();
-    auditImported.clear();
-    if (d.latest) {
-      applyAuditPayload(d.latest, false);
-      if (!d.latest.exists) {
-        auditLines = [];
-        auditPhase = -1;
-        drawAuditLog();
-        renderAuditStepper();
+  auditDeleteInFlight = true;
+  const delBtn = document.getElementById("aud-delete-btn");
+  const delAllBtn = document.getElementById("aud-delete-all-btn");
+  if (delBtn) delBtn.disabled = true;
+  if (delAllBtn) delAllBtn.disabled = true;
+  try {
+    const res = await fetch("/api/audit/delete", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify(payload),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok) {
+      auditSelected.clear();
+      auditExpanded.clear();
+      auditImported.clear();
+      if (d.latest) {
+        applyAuditPayload(d.latest, false);
+        if (!d.latest.exists) {
+          auditLines = [];
+          auditRenderedCount = 0;
+          auditPhase = -1;
+          drawAuditLog();
+          renderAuditStepper();
+        }
+      } else {
+        await loadLatestAudit(false);
       }
+      showToast(d.message || `Deleted ${d.count || 0} audit file(s).`);
     } else {
-      await loadLatestAudit(false);
+      showToast((d && (d.error || d.message)) || "Could not delete audit report.", "danger");
     }
-    showToast(d.message || `Deleted ${d.count || 0} audit file(s).`);
-  } else {
-    showToast((d && (d.error || d.message)) || "Could not delete audit report.", "danger");
+  } catch (_) {
+    showToast("Network error deleting audit report.", "danger");
+  } finally {
+    auditDeleteInFlight = false;
+    if (delBtn) delBtn.disabled = false;
+    if (delAllBtn) delAllBtn.disabled = false;
   }
 }
 document.getElementById("aud-delete-btn").onclick = async () => {
@@ -6201,22 +6226,35 @@ document.getElementById("aud-delete-all-btn").onclick = async () => {
     `Permanently delete ALL ${reports.length} audit report(s) and related .md/.html/.json files in docs/audits/ (plus AUDIT.log) so the next audit starts with zero prior art?`,
   );
 };
+let auditImportInFlight = false;
 async function importAuditFindingsList(nums) {
-  if (!nums.length) return;
-  const res = await fetch("/api/audit/import", {
-    method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify({ nums, file: (auditMeta && auditMeta.file) || "" }),
-  });
-  const d = await res.json().catch(() => ({}));
-  if (res.ok && d.ok) {
-    showToast(`Added ${d.count} ticket(s) to ROADMAP.md: ${d.added.join(", ")}`);
-    nums.forEach((n) => auditImported.add(n));
-    auditSelected.clear();
-    await pollBoardState(true);
-    renderAuditFindings();
-  } else {
-    showToast((d && d.error) || "Could not import findings.", "danger");
+  if (!nums.length || auditImportInFlight) return;
+  auditImportInFlight = true;
+  const impBtn = document.getElementById("aud-import-btn");
+  const impAllBtn = document.getElementById("aud-import-all-btn");
+  if (impBtn) impBtn.disabled = true;
+  if (impAllBtn) impAllBtn.disabled = true;
+  try {
+    const res = await fetch("/api/audit/import", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({ nums, file: (auditMeta && auditMeta.file) || "" }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok) {
+      showToast(`Added ${d.count} ticket(s) to ROADMAP.md: ${d.added.join(", ")}`);
+      nums.forEach((n) => auditImported.add(n));
+      auditSelected.clear();
+      await pollBoardState(true);
+      renderAuditFindings();
+    } else {
+      showToast((d && d.error) || "Could not import findings.", "danger");
+    }
+  } catch (_) {
+    showToast("Network error importing audit findings.", "danger");
+  } finally {
+    auditImportInFlight = false;
+    updateAuditSelectionUI();
   }
 }
 const audAutoSeqCb = document.getElementById("aud-auto-seq");
@@ -6269,6 +6307,8 @@ if (audRunSeqBtn) {
       } else {
         showToast((d && d.error) || "Could not run audit sequence.", "danger");
       }
+    } catch (_) {
+      showToast("Network error running audit sequence.", "danger");
     } finally {
       updateAuditSelectionUI();
     }
@@ -6503,6 +6543,8 @@ function renderArchivedModal() {
         } else {
           showToast("Could not restore ticket.", "danger");
         }
+      } catch (_) {
+        showToast("Network error restoring ticket.", "danger");
       } finally {
         btn.disabled = false;
       }
