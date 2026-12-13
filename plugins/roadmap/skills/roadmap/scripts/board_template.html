@@ -6452,8 +6452,10 @@ window.addEventListener("scroll", () => {
     ssSet("roadmap_y", String(window.scrollY));
   }, 150);
 }, { passive: true });
+let boardPollInFlight = false;
+let boardPollSeq = 0;
 async function pollBoardState(force = false) {
-  if (!force && (paused || activeId || agentsOpen || auditOpen || archivedOpen || addTicketOpen || canvasDragging)) return;
+  if (!force && (document.hidden || boardPollInFlight || paused || activeId || agentsOpen || auditOpen || archivedOpen || addTicketOpen || canvasDragging)) return;
   if (!force && (staleOpen || enrichOpen)) return;
   const focused = document.activeElement;
   if (!force && focused && (focused.id === "search" || focused.id === "epic-select")) return;
@@ -6461,10 +6463,13 @@ async function pollBoardState(force = false) {
     location.reload();
     return;
   }
+  const seq = ++boardPollSeq;
+  boardPollInFlight = true;
   try {
     const res = await fetch("/api/state", { cache: "no-store" });
-    if (!res.ok) return;
+    if (!res.ok || seq !== boardPollSeq) return;
     const data = await res.json();
+    if (seq !== boardPollSeq) return;
     if (!data || !Array.isArray(data.items) || !data.meta) return;
     if (!force && data.fingerprint && data.fingerprint === lastFingerprint) return;
     lastFingerprint = data.fingerprint || "";
@@ -6495,7 +6500,10 @@ async function pollBoardState(force = false) {
     renderStaleBanner();
     renderChainBanner();
     render();
-  } catch (_) {}
+  } catch (_) {
+  } finally {
+    boardPollInFlight = false;
+  }
 }
 function updateCommitsNavBadge() {
   const pill = document.getElementById("commits-unmerged-pill");
@@ -6689,7 +6697,8 @@ function renderChainBanner() {
 }
 renderChainBanner();
 updateCommitsNavBadge();
-setInterval(() => pollBoardState(false), 3000);
+setInterval(() => { if (!document.hidden) pollBoardState(false); }, 3000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollBoardState(false); });
 </script>
 </body>
 </html>
