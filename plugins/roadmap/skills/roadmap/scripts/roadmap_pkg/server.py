@@ -302,14 +302,21 @@ def render_board_html(
     roadmap_path: Path,
     api_token: str | None = None,
     startup_stale: dict | None = None,
+    *,
+    precomputed_state: tuple[list[dict], dict, str] | None = None,
 ) -> str:
-    enriched, meta, now_str = build_board_state(
-        items,
-        project_name,
-        roadmap_path,
-        api_token=api_token,
-        startup_stale=startup_stale,
-    )
+    if precomputed_state is not None:
+        enriched, base_meta, now_str = precomputed_state
+        meta = dict(base_meta)
+        meta["api_token"] = api_token
+    else:
+        enriched, meta, now_str = build_board_state(
+            items,
+            project_name,
+            roadmap_path,
+            api_token=api_token,
+            startup_stale=startup_stale,
+        )
     items_json = _safe_json_for_html(enriched)
     meta_json = _safe_json_for_html(meta)
 
@@ -463,6 +470,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             startup_stale=startup_stale_ref[0],
         )
         fp = meta.get("fingerprint")
+        state = (enriched, meta, now_str)
         if force_write or fp != last_written_fp[0] or not board_path.exists():
             static_html = render_board_html(
                 items,
@@ -470,6 +478,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 roadmap_path,
                 api_token=None,
                 startup_stale=startup_stale_ref[0],
+                precomputed_state=state,
             )
             write_board_atomic(board_path, static_html)
             last_written_fp[0] = fp
@@ -482,6 +491,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 roadmap_path,
                 api_token=session_token,
                 startup_stale=startup_stale_ref[0],
+                precomputed_state=state,
             )
         return board_path.read_text(encoding="utf-8")
 
