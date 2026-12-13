@@ -759,13 +759,15 @@ document.querySelectorAll("#view-tabs .tab").forEach((t) => {
   t.onclick = () => {
     activeTab = t.dataset.tab;
     document.querySelectorAll("#view-tabs .tab").forEach((x) => x.classList.toggle("active", x === t));
-    const run = RUNS.find((x) => x.id === activeRunId) || RUNS[0];
+    const vis = visibleRuns();
+    const run = vis.find((x) => x.id === activeRunId) || vis[0];
     if (run) renderContent(run);
   };
 });
 document.getElementById("search-input").addEventListener("input", (e) => {
   searchQ = e.target.value;
-  const run = RUNS.find((x) => x.id === activeRunId) || RUNS[0];
+  const vis = visibleRuns();
+  const run = vis.find((x) => x.id === activeRunId) || vis[0];
   if (run) renderContent(run);
 });
 let liveEnabled = true;
