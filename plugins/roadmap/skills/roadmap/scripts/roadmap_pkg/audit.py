@@ -2322,12 +2322,12 @@ def run_audit_task(
         chosen_scope = scope if scope else acfg["scope"]
         chosen_depth = depth if depth in ("quick", "deep") else acfg["depth"]
 
+    repo_root = roadmap_path.resolve().parent
     rdir = runs_dir_for(roadmap_path)
-    rdir.mkdir(parents=True, exist_ok=True)
     log_path = audit_log_path_for(roadmap_path)
     ap = audit_active_path_for(roadmap_path)
-    repo_root = roadmap_path.resolve().parent
-    _ensure_safe_target(log_path, rdir)
+    _ensure_safe_target(log_path, repo_root)
+    rdir.mkdir(parents=True, exist_ok=True)
 
     _cmd_fn = resolve_override("command_for_cli", command_for_cli)
     audit_wt: Path | None = None
@@ -2626,10 +2626,11 @@ def _spawn_audit_task_locked(
         chosen_scope = scope if scope else acfg["scope"]
         chosen_depth = depth if depth in ("quick", "deep") else acfg["depth"]
 
+    repo_root = roadmap_path.resolve().parent
     rdir = runs_dir_for(roadmap_path)
-    rdir.mkdir(parents=True, exist_ok=True)
     log_path = audit_log_path_for(roadmap_path)
-    _ensure_safe_target(log_path, rdir)
+    _ensure_safe_target(log_path, repo_root)
+    rdir.mkdir(parents=True, exist_ok=True)
     mode_lbl = f"{norm_mode} (max {total_passes})" if norm_mode != "readonly" else "readonly"
     with open(log_path, "wb") as lf:
         lf.write(f"=== Starting Audit ({mode_lbl} · {chosen_cli} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))

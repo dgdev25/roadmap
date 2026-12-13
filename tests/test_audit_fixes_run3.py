@@ -248,6 +248,34 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_symlinked_dot_roadmap_blocks_runs_mkdir_write_and_unlink(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `RM-01` Task\n")
+            outside = cli.base / "outside_rm"
+            outside.mkdir(parents=True, exist_ok=True)
+            try:
+                (cli.repo / ".roadmap").symlink_to(outside, target_is_directory=True)
+            except OSError:
+                self.skipTest("symlinks not supported")
+            # write_text_atomic must refuse BEFORE creating nested dirs
+            with self.assertRaises(ValueError):
+                rm.write_text_atomic(cli.repo / ".roadmap" / "nested" / "x.txt", "hi", allowed_root=cli.repo)
+            self.assertFalse((outside / "nested").exists())
+            # run_audit_task must refuse before creating runs/AUDIT.log
+            with self.assertRaises(ValueError):
+                rm.run_audit_task(cli.roadmap, mode="readonly")
+            self.assertFalse((outside / "runs").exists())
+            # cancel_pending_chain must refuse to unlink outside file
+            (outside / "runs").mkdir(parents=True, exist_ok=True)
+            sentinel = outside / "runs" / "chain_pending.json"
+            sentinel.write_text('{"next_id":"RM-01"}', encoding="utf-8")
+            from roadmap_pkg.runner import cancel_pending_chain
+            self.assertFalse(cancel_pending_chain(cli.roadmap))
+            self.assertTrue(sentinel.exists())
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

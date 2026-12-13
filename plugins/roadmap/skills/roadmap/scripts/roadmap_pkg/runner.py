@@ -135,17 +135,21 @@ def cancel_active_run(roadmap_path: Path, item_id: str | None = None) -> tuple[b
         return False, "No active agent pipeline is running."
     pid = int(act.get("pid", 0))
     killed = _terminate_pid(pid, group=True)
+    repo_root = roadmap_path.resolve().parent
     rdir = runs_dir_for(roadmap_path)
     tid = str(act.get("id", "run"))
     log_path = rdir / f"{tid}.log"
-    if _is_safe_contained_path(log_path, rdir):
+    if _is_safe_contained_path(log_path, repo_root):
         try:
             with open(log_path, "ab") as lf:
                 lf.write(f"\n=== Pipeline cancelled by user (PID {pid}) ===\n".encode("utf-8"))
         except OSError:
             pass
-    for ap in (active_run_path_for(roadmap_path, tid), rdir / "active.json"):
-        if ap.exists() and not ap.is_symlink():
+    for ap, root_chk in (
+        (active_run_path_for(roadmap_path, tid), user_state_dir_for(roadmap_path)),
+        (rdir / "active.json", repo_root),
+    ):
+        if ap.exists() and _is_safe_contained_path(ap, root_chk):
             try:
                 cur = json.loads(ap.read_text(encoding="utf-8"))
                 if str(cur.get("id", "")).upper() == tid.upper():
@@ -1202,8 +1206,9 @@ def _run_ticket_pipeline(
             work_cwd, wt_branch = wt_info
 
     rdir = runs_dir_for(roadmap_path)
-    rdir.mkdir(parents=True, exist_ok=True)
     log_path = rdir / f"{item.id}.log"
+    _ensure_safe_target(log_path, repo_root)
+    rdir.mkdir(parents=True, exist_ok=True)
     plan_path = plan_path_for(roadmap_path, item.id)
     plan_path.parent.mkdir(parents=True, exist_ok=True)
     has_planner = roles["planner"] != "none"
@@ -1232,7 +1237,7 @@ def _run_ticket_pipeline(
         ap = active_run_path_for(roadmap_path, item.id)
         write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=ap.parent)
 
-    _ensure_safe_target(log_path, rdir)
+    _ensure_safe_target(log_path, repo_root)
     try:
         with open(log_path, "ab") as lf:
             if wt_branch:
@@ -1607,10 +1612,11 @@ def spawn_agent_for_ticket(
         start_idx = _resolve_start_index(stages, start_stage)
         first_stage, first_cli = stages[start_idx]
 
+        repo_root = roadmap_path.resolve().parent
         rdir = runs_dir_for(roadmap_path)
-        rdir.mkdir(parents=True, exist_ok=True)
         log_path = rdir / f"{item.id}.log"
-        _ensure_safe_target(log_path, rdir)
+        _ensure_safe_target(log_path, repo_root)
+        rdir.mkdir(parents=True, exist_ok=True)
         chain_str = " -> ".join(f"{r}:{c}" for r, c in stages)
         log_mode = "ab" if append_log else "wb"
         with open(log_path, log_mode) as lf:
@@ -1676,7 +1682,9 @@ def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -
     if item.status != "in_progress":
         with roadmap_lock(roadmap_path):
             set_item_status(roadmap_path, item.id, "in_progress", None, None)
+    repo_root = roadmap_path.resolve().parent
     rdir = runs_dir_for(roadmap_path)
+    _ensure_safe_target(rdir, repo_root)
     rdir.mkdir(parents=True, exist_ok=True)
     ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     statuses = load_run_statuses(roadmap_path)
@@ -1722,13 +1730,13 @@ def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -
     except Exception:
         pass
     log_path = rdir / f"{item.id}.log"
-    _ensure_safe_target(log_path, rdir)
+    _ensure_safe_target(log_path, repo_root)
     with open(log_path, "ab") as lf:
         lf.write(f"\n=== Human {tag}: {note} ===\n".encode("utf-8"))
     # Clear stale active.json if previous process exited
     if active_run_info(roadmap_path) is None:
         ap = rdir / "active.json"
-        if ap.exists():
+        if ap.exists() and _is_safe_contained_path(ap, repo_root):
             try:
                 ap.unlink()
             except OSError:
@@ -1846,8 +1854,9 @@ def pending_chain_path_for(roadmap_path: Path) -> Path:
 
 
 def load_pending_chain(roadmap_path: Path) -> dict | None:
+    repo_root = roadmap_path.resolve().parent
     p = pending_chain_path_for(roadmap_path)
-    if not p.exists() or p.is_symlink():
+    if not p.exists() or not _is_safe_contained_path(p, repo_root):
         return None
     try:
         data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
@@ -1876,8 +1885,9 @@ def load_pending_chain(roadmap_path: Path) -> dict | None:
 
 def check_due_pending_chain(roadmap_path: Path) -> tuple[RoadmapItem | None, dict | None]:
     """If a scheduled Auto-Chain countdown has reached start_at, fire it safely under roadmap_lock."""
+    repo_root = roadmap_path.resolve().parent
     p = pending_chain_path_for(roadmap_path)
-    if not p.exists() or p.is_symlink():
+    if not p.exists() or not _is_safe_contained_path(p, repo_root):
         return None, None
     try:
         data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
@@ -1899,8 +1909,9 @@ def check_due_pending_chain(roadmap_path: Path) -> tuple[RoadmapItem | None, dic
 
 
 def cancel_pending_chain(roadmap_path: Path) -> bool:
+    repo_root = roadmap_path.resolve().parent
     p = pending_chain_path_for(roadmap_path)
-    if p.exists() and not p.is_symlink():
+    if p.exists() and _is_safe_contained_path(p, repo_root):
         try:
             p.unlink()
             return True
@@ -1982,7 +1993,10 @@ def start_next_in_chain(
         if not nxt:
             return None, None
         if delay_seconds > 0:
+            repo_root = roadmap_path.resolve().parent
             rdir = runs_dir_for(roadmap_path)
+            cp = pending_chain_path_for(roadmap_path)
+            _ensure_safe_target(cp, repo_root)
             rdir.mkdir(parents=True, exist_ok=True)
             payload = {
                 "from_id": finished_id,
@@ -1990,7 +2004,7 @@ def start_next_in_chain(
                 "delay_seconds": int(delay_seconds),
                 "start_at": time.time() + int(delay_seconds),
             }
-            write_text_atomic(pending_chain_path_for(roadmap_path), json.dumps(payload, indent=2) + "\n", allowed_root=rdir)
+            write_text_atomic(cp, json.dumps(payload, indent=2) + "\n", allowed_root=repo_root)
             _spawn_chain_delay_worker(roadmap_path, finished_id, nxt.id, int(delay_seconds))
             return nxt, {"scheduled": True, "delay_seconds": int(delay_seconds), "next_id": nxt.id}
         cancel_pending_chain(roadmap_path)
@@ -2078,7 +2092,7 @@ def finish_active(
             except OSError:
                 pass
         legacy_ap = runs_dir_for(roadmap_path) / "active.json"
-        if legacy_ap.exists():
+        if legacy_ap.exists() and _is_safe_contained_path(legacy_ap, roadmap_path.resolve().parent):
             try:
                 ldata = json.loads(legacy_ap.read_text(encoding="utf-8", errors="replace"))
                 if not ldata.get("id") or str(ldata.get("id")).upper() == active.id.upper():
