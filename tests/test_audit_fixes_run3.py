@@ -1,0 +1,132 @@
+"""Regression tests for audit-2026-12-13-2 findings."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import re
+import socket
+import sys
+import threading
+import time
+import unittest
+from pathlib import Path
+
+from _support import SCRIPT_PATH, RoadmapCli
+
+sys.path.insert(0, str(SCRIPT_PATH.parent))
+import roadmap as rm  # noqa: E402
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _start_test_server(roadmap_path: Path) -> tuple[int, str, threading.Thread, callable]:
+    port = _free_port()
+    ready = threading.Event()
+
+    def _run() -> None:
+        rm.serve_board(roadmap_path, port, False)
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    token = ""
+    for _ in range(80):
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.5)
+            conn.request("GET", "/", headers={"Host": f"127.0.0.1:{port}"})
+            resp = conn.getresponse()
+            body = resp.read().decode("utf-8", errors="replace")
+            conn.close()
+            if resp.status == 200:
+                m = re.search(r'"api_token"\s*:\s*"([^"]+)"', body)
+                if m:
+                    token = m.group(1)
+                    ready.set()
+                    break
+        except Exception:
+            pass
+        time.sleep(0.05)
+    assert ready.is_set(), f"Test server on port {port} did not start"
+
+    def _stop() -> None:
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1.0)
+            conn.request(
+                "POST",
+                "/api/shutdown",
+                body=b"{}",
+                headers={
+                    "Host": f"127.0.0.1:{port}",
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "Sec-Fetch-Site": "same-origin",
+                    "Content-Type": "application/json",
+                    "X-Roadmap-Token": token,
+                },
+            )
+            conn.getresponse().read()
+            conn.close()
+        except Exception:
+            pass
+        t.join(timeout=3.0)
+
+    return port, token, t, _stop
+
+
+class AuditRun3Tests(unittest.TestCase):
+    def test_post_tickets_add_succeeds_and_rejects_bad_json(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `RM-001` Initial ticket\n")
+            import os
+            old = os.environ.get("ROADMAP_STATE_DIR")
+            os.environ["ROADMAP_STATE_DIR"] = str(cli.state)
+            try:
+                port, token, _, stop = _start_test_server(cli.roadmap)
+                try:
+                    headers = {
+                        "Host": f"127.0.0.1:{port}",
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "Sec-Fetch-Site": "same-origin",
+                        "Content-Type": "application/json",
+                        "X-Roadmap-Token": token,
+                    }
+                    # Invalid JSON -> clean 400 response
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3.0)
+                    conn.request("POST", "/api/tickets/add", body=b"{bad", headers=headers)
+                    resp = conn.getresponse()
+                    data = json.loads(resp.read().decode("utf-8"))
+                    conn.close()
+                    self.assertEqual(resp.status, 400)
+                    self.assertFalse(data["ok"])
+
+                    # Valid ticket -> 200 with state dict (no api_token)
+                    payload = json.dumps({"title": "New quick-add ticket", "epic": "Core"}).encode("utf-8")
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3.0)
+                    conn.request("POST", "/api/tickets/add", body=payload, headers=headers)
+                    resp = conn.getresponse()
+                    data = json.loads(resp.read().decode("utf-8"))
+                    conn.close()
+                    self.assertEqual(resp.status, 200)
+                    self.assertTrue(data["ok"])
+                    self.assertEqual(data["id"], "RM-002")
+                    self.assertIn("state", data)
+                    self.assertIsInstance(data["state"], dict)
+                    self.assertNotIn("api_token", data["state"]["meta"])
+                finally:
+                    stop()
+            finally:
+                if old is None:
+                    os.environ.pop("ROADMAP_STATE_DIR", None)
+                else:
+                    os.environ["ROADMAP_STATE_DIR"] = old
+        finally:
+            cli.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

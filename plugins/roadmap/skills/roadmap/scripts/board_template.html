@@ -6330,14 +6330,14 @@ function closeAddTicketModal() {
       const tags = tagsRaw ? tagsRaw.split(",").map((t) => t.trim()).filter(Boolean) : [];
       if (submitBtn) submitBtn.disabled = true;
       try {
-        const res = await BoardApi.postJson("/api/tickets/add", { title, epic, depends, tags, parked, notes });
-        if (!res.ok) {
-          showToast(res.error || "Could not create ticket.");
+        const { ok, data } = await BoardApi.postJson("/api/tickets/add", { title, epic, depends, tags, parked, notes });
+        if (!ok || !data || !data.ok) {
+          showToast((data && data.error) || "Could not create ticket.");
           return;
         }
-        if (res.state) applyState(res.state);
         closeAddTicketModal();
-        showToast(`Created ${res.id}: ${res.title}`);
+        showToast(`Created ${data.id}: ${data.title}`);
+        await pollBoardState(true);
       } catch (err) {
         showToast("Network error while creating ticket.");
       } finally {

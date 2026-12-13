@@ -1011,7 +1011,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 })
             elif path == "/api/tickets/add":
                 incoming, ok = self._read_json_body(16384)
-                if not ok:
+                if not ok or incoming is None:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
                     return
                 res = add_roadmap_ticket(
                     roadmap_path,
@@ -1026,7 +1027,16 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     self._send_json(400, res)
                     return
                 regenerate()
-                self._send_json(200, {**res, "state": build_board_state(roadmap_path)})
+                items = parse_roadmap(roadmap_path)
+                enriched, meta, _ = build_board_state(
+                    items,
+                    repo_root.name,
+                    roadmap_path,
+                    api_token=None,
+                    startup_stale=startup_stale_ref[0],
+                )
+                meta.pop("api_token", None)
+                self._send_json(200, {**res, "state": {"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")}})
             elif path == "/api/resequence":
                 incoming, _ = self._read_json_body(4096, allow_empty=True)
                 incoming = incoming or {}
