@@ -4487,45 +4487,60 @@ function openModal(id, preferredTab) {
       }
       const ovApprove = bodyEl.querySelector("#ov-approve-btn");
       const ovRevise = bodyEl.querySelector("#ov-revise-btn");
-      const runOvResume = async (action) => {
+      const runOvResume = async (action, btn) => {
         const msg = (inputEl && inputEl.value || "").trim();
         if (action === "feedback" && !msg) {
           showToast("Type your answer or requested changes in the comment box first.");
           if (inputEl) inputEl.focus();
           return;
         }
-        const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/resume`, {
-          method: "POST", headers: apiHeaders(), body: JSON.stringify({ action, message: msg }),
-        });
-        const d = await res.json().catch(() => ({}));
-        if (res.ok && d && d.ok) {
-          showToast(`${action === "approve" ? "Approved" : "Feedback sent"} — resumed ${it.id}`);
-          await pollBoardState(true);
-          if (activeId === it.id) openModal(it.id, "agent");
-        } else {
-          showToast((d && d.error) || "Could not resume ticket.");
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/resume`, {
+            method: "POST", headers: apiHeaders(), body: JSON.stringify({ action, message: msg }),
+          });
+          const d = await res.json().catch(() => ({}));
+          if (res.ok && d && d.ok) {
+            showToast(`${action === "approve" ? "Approved" : "Feedback sent"} — resumed ${it.id}`);
+            await pollBoardState(true);
+            if (activeId === it.id) openModal(it.id, "agent");
+          } else {
+            showToast((d && d.error) || "Could not resume ticket.", "danger");
+          }
+        } catch (_) {
+          showToast("Network error while resuming ticket.", "danger");
+        } finally {
+          if (btn) btn.disabled = false;
         }
       };
-      if (ovApprove) ovApprove.onclick = () => runOvResume("approve");
-      if (ovRevise) ovRevise.onclick = () => runOvResume("feedback");
+      if (ovApprove) ovApprove.onclick = () => runOvResume("approve", ovApprove);
+      if (ovRevise) ovRevise.onclick = () => runOvResume("feedback", ovRevise);
       const ovResumeStage = bodyEl.querySelector("#ov-resume-stage-btn");
       const ovRestartFresh = bodyEl.querySelector("#ov-restart-fresh-btn");
-      const triggerTicketStart = async (payload) => {
+      const triggerTicketStart = async (payload, btn) => {
         showModalErr("");
-        const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/start`, {
-          method: "POST", headers: apiHeaders(), body: JSON.stringify(payload || {}),
-        });
-        const d = await res.json().catch(() => ({}));
-        const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
-        const okMsg = d.started
-          ? (d.resumed_from ? `Resumed ${it.id} from ${d.resumed_from} (${d.agent})` : `Started ${it.id} (${d.stage}: ${d.agent})`)
-          : `Marked ${it.id} In Progress`;
-        showToast(res.ok ? okMsg : errMsg);
-        if (!res.ok) showModalErr(errMsg);
-        if (res.ok) { await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined); }
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/start`, {
+            method: "POST", headers: apiHeaders(), body: JSON.stringify(payload || {}),
+          });
+          const d = await res.json().catch(() => ({}));
+          const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
+          const okMsg = d.started
+            ? (d.resumed_from ? `Resumed ${it.id} from ${d.resumed_from} (${d.agent})` : `Started ${it.id} (${d.stage}: ${d.agent})`)
+            : `Marked ${it.id} In Progress`;
+          showToast(res.ok ? okMsg : errMsg);
+          if (!res.ok) showModalErr(errMsg);
+          if (res.ok) { await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined); }
+        } catch (_) {
+          showToast("Network error while starting ticket.", "danger");
+          showModalErr("Network error while starting ticket.");
+        } finally {
+          if (btn) btn.disabled = false;
+        }
       };
-      if (ovResumeStage) ovResumeStage.onclick = () => triggerTicketStart({});
-      if (ovRestartFresh) ovRestartFresh.onclick = () => triggerTicketStart({ fresh: true });
+      if (ovResumeStage) ovResumeStage.onclick = () => triggerTicketStart({}, ovResumeStage);
+      if (ovRestartFresh) ovRestartFresh.onclick = () => triggerTicketStart({ fresh: true }, ovRestartFresh);
     }
     if (modalTab === "agent") {
       attachLiveConsole(bodyEl);
@@ -4552,22 +4567,28 @@ function openModal(id, preferredTab) {
 
   const setStatus = async (st, label, extra = {}) => {
     showModalErr("");
-    const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/status`, {
-      method: "POST", headers: apiHeaders(), body: JSON.stringify(Object.assign({ status: st }, extra)),
-    });
-    const d = await res.json().catch(() => ({}));
-    const okMsg = d.merged_branch
-      ? `Merged ${d.merged_branch} & marked ${it.id} Done${d.push_message ? " · " + d.push_message : ""}`
-      : `${it.id} -> ${label}${d.push_message ? " · " + d.push_message : ""}`;
-    const errMsg = d.error || `Could not update status (HTTP ${res.status}).`;
-    showToast(res.ok ? okMsg : errMsg);
-    if (!res.ok) showModalErr(errMsg);
-    if (res.ok) {
-      await pollBoardState(true);
-      if (st === "archived") closeModal();
-      else openModal(it.id, st === "done" ? "done" : undefined);
+    try {
+      const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/status`, {
+        method: "POST", headers: apiHeaders(), body: JSON.stringify(Object.assign({ status: st }, extra)),
+      });
+      const d = await res.json().catch(() => ({}));
+      const okMsg = d.merged_branch
+        ? `Merged ${d.merged_branch} & marked ${it.id} Done${d.push_message ? " · " + d.push_message : ""}`
+        : `${it.id} -> ${label}${d.push_message ? " · " + d.push_message : ""}`;
+      const errMsg = d.error || `Could not update status (HTTP ${res.status}).`;
+      showToast(res.ok ? okMsg : errMsg);
+      if (!res.ok) showModalErr(errMsg);
+      if (res.ok) {
+        await pollBoardState(true);
+        if (st === "archived") closeModal();
+        else openModal(it.id, st === "done" ? "done" : undefined);
+      }
+      return res.ok;
+    } catch (_) {
+      showToast("Network error while updating status.", "danger");
+      showModalErr("Network error while updating status.");
+      return false;
     }
-    return res.ok;
   };
   const showBlockForm = () => {
     const bodyEl = document.getElementById("m-body");
@@ -5959,37 +5980,54 @@ document.getElementById("aud-run-btn").onclick = async () => {
     showToast("Start the local board server (roadmap.py serve) to run a live audit.");
     return;
   }
+  const runBtn = document.getElementById("aud-run-btn");
+  if (runBtn.disabled) return;
+  runBtn.disabled = true;
   auditPhase = 0;
   switchAuditTab("console");
-  const res = await fetch("/api/audit/run", {
-    method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify({
-      cli: document.getElementById("aud-cli").value,
-      model: document.getElementById("aud-model").value,
-      scope: [...auditRunScope],
-      depth: auditRunDepth,
-      mode: auditRunMode,
-      max_passes: auditRunMaxPasses,
-      auto_merge_push: Boolean(document.getElementById("aud-auto-merge") && document.getElementById("aud-auto-merge").checked),
-      auto_import: Boolean(document.getElementById("aud-auto-import") && document.getElementById("aud-auto-import").checked),
-      auto_sequence: Boolean(document.getElementById("aud-auto-seq") && document.getElementById("aud-auto-seq").checked),
-      focus: document.getElementById("aud-focus").value.trim(),
-    }),
-  });
-  const d = await res.json().catch(() => ({}));
-  if (res.ok && d.ok) {
-    const modeTag = d.active.mode && d.active.mode !== "readonly" ? ` · ${d.active.mode} (max ${d.active.max_passes || auditRunMaxPasses})` : "";
-    showToast(`Started audit (${d.active.cli} · ${d.active.depth}${modeTag}).`);
-    connectAuditStream();
-  } else {
-    showToast((d && d.error) || "Could not start audit.", "danger");
+  try {
+    const res = await fetch("/api/audit/run", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({
+        cli: document.getElementById("aud-cli").value,
+        model: document.getElementById("aud-model").value,
+        scope: [...auditRunScope],
+        depth: auditRunDepth,
+        mode: auditRunMode,
+        max_passes: auditRunMaxPasses,
+        auto_merge_push: Boolean(document.getElementById("aud-auto-merge") && document.getElementById("aud-auto-merge").checked),
+        auto_import: Boolean(document.getElementById("aud-auto-import") && document.getElementById("aud-auto-import").checked),
+        auto_sequence: Boolean(document.getElementById("aud-auto-seq") && document.getElementById("aud-auto-seq").checked),
+        focus: document.getElementById("aud-focus").value.trim(),
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok) {
+      const modeTag = d.active.mode && d.active.mode !== "readonly" ? ` · ${d.active.mode} (max ${d.active.max_passes || auditRunMaxPasses})` : "";
+      showToast(`Started audit (${d.active.cli} · ${d.active.depth}${modeTag}).`);
+      connectAuditStream();
+    } else {
+      runBtn.disabled = false;
+      showToast((d && d.error) || "Could not start audit.", "danger");
+    }
+  } catch (_) {
+    runBtn.disabled = false;
+    showToast("Network error while starting audit.", "danger");
   }
 };
 document.getElementById("aud-cancel-btn").onclick = async () => {
-  const res = await fetch("/api/audit/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
-  const d = await res.json().catch(() => ({}));
-  showToast(d.message || "Cancelled audit.");
+  const btn = document.getElementById("aud-cancel-btn");
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/audit/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
+    const d = await res.json().catch(() => ({}));
+    showToast(d.message || "Cancelled audit.");
+  } catch (_) {
+    showToast("Network error while cancelling audit.", "danger");
+  } finally {
+    btn.disabled = false;
+  }
 };
 async function runAuditMergePush(push) {
   const mpBtn = document.getElementById("aud-merge-push-btn");
@@ -6398,10 +6436,17 @@ function renderChainBanner() {
   }
   if (cancelBtn) {
     cancelBtn.onclick = async () => {
-      await fetch("/api/chain/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
-      if (ROADMAP_META) ROADMAP_META.pending_chain = null;
-      renderChainBanner();
-      showToast(`Cancelled auto-start for ${pc.next_id}`);
+      cancelBtn.disabled = true;
+      try {
+        await fetch("/api/chain/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
+        if (ROADMAP_META) ROADMAP_META.pending_chain = null;
+        renderChainBanner();
+        showToast(`Cancelled auto-start for ${pc.next_id}`);
+      } catch (_) {
+        showToast("Network error while cancelling auto-start.", "danger");
+      } finally {
+        cancelBtn.disabled = false;
+      }
     };
   }
 }
