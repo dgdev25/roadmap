@@ -9,6 +9,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -2531,7 +2532,40 @@ def run_audit_task(
                 pass
 
 
+_AUDIT_SPAWN_LOCK = threading.Lock()
+
+
 def spawn_audit_task(
+    roadmap_path: Path,
+    *,
+    cli: str | None = None,
+    model: str | None = None,
+    scope: list[str] | None = None,
+    depth: str | None = None,
+    focus: str = "",
+    mode: str = "readonly",
+    max_passes: int | None = None,
+    auto_merge_push: bool = False,
+    auto_import: bool = False,
+    auto_sequence: bool = False,
+) -> dict | None:
+    with _AUDIT_SPAWN_LOCK:
+        return _spawn_audit_task_locked(
+            roadmap_path,
+            cli=cli,
+            model=model,
+            scope=scope,
+            depth=depth,
+            focus=focus,
+            mode=mode,
+            max_passes=max_passes,
+            auto_merge_push=auto_merge_push,
+            auto_import=auto_import,
+            auto_sequence=auto_sequence,
+        )
+
+
+def _spawn_audit_task_locked(
     roadmap_path: Path,
     *,
     cli: str | None = None,
@@ -2619,6 +2653,7 @@ def spawn_audit_task(
     ap = audit_active_path_for(roadmap_path)
     if not ap.exists():
         write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=ap.parent)
+    threading.Thread(target=proc.wait, daemon=True).start()
     return info
 
 

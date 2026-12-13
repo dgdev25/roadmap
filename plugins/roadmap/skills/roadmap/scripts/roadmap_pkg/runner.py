@@ -1858,7 +1858,7 @@ def _spawn_chain_delay_worker(roadmap_path: Path, finished_id: str, next_id: str
         "--next", next_id,
         "--delay", str(delay_seconds),
     ]
-    subprocess.Popen(
+    proc = subprocess.Popen(
         cmd,
         cwd=str(roadmap_path.resolve().parent),
         stdin=subprocess.DEVNULL,
@@ -1866,6 +1866,7 @@ def _spawn_chain_delay_worker(roadmap_path: Path, finished_id: str, next_id: str
         stderr=subprocess.DEVNULL,
         **_detached_popen_kwargs(),
     )
+    threading.Thread(target=proc.wait, daemon=True).start()
 
 
 def run_chain_delay_worker(roadmap_path: Path, finished_id: str, next_id: str, delay_seconds: int = CHAIN_DELAY_SECONDS) -> int:
