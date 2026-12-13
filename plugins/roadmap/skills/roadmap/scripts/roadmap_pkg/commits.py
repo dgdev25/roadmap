@@ -43,50 +43,6 @@ def _infer_stage(msg: str, body: str, author: str) -> str:
     return "builder"
 
 
-def _parse_commit_files(repo_root: Path, full_sha: str) -> list[dict]:
-    """Return [{status, path, add, del}] for a commit via git show --numstat and --name-status."""
-    status_map: dict[str, str] = {}
-    ns = subprocess.run(
-        [git_exe(), "-C", str(repo_root), "show", "--format=", "--name-status", full_sha],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True, encoding="utf-8", errors="replace",
-        timeout=10,
-        check=False,
-    )
-    if ns.returncode == 0:
-        for ln in (ns.stdout or "").splitlines():
-            parts = ln.split("\t")
-            if len(parts) >= 2:
-                code = parts[0].strip()[:1].upper() or "M"
-                path = parts[-1].strip()
-                status_map[path] = code
-
-    files: list[dict] = []
-    num = subprocess.run(
-        [git_exe(), "-C", str(repo_root), "show", "--format=", "--numstat", full_sha],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True, encoding="utf-8", errors="replace",
-        timeout=10,
-        check=False,
-    )
-    if num.returncode == 0:
-        for ln in (num.stdout or "").splitlines():
-            parts = ln.split("\t")
-            if len(parts) >= 3:
-                a_raw, d_raw, path = parts[0].strip(), parts[1].strip(), parts[2].strip()
-                add_n = int(a_raw) if a_raw.isdigit() else 0
-                del_n = int(d_raw) if d_raw.isdigit() else 0
-                files.append({
-                    "status": status_map.get(path, "M"),
-                    "path": path,
-                    "add": add_n,
-                    "del": del_n,
-                })
-    return files
-
-
 def _list_local_branches(repo_root: Path) -> set[str]:
     res = subprocess.run(
         [git_exe(), "-C", str(repo_root), "for-each-ref", "--format=%(refname:short)", "refs/heads/"],
@@ -204,16 +160,6 @@ def _git_short_rev(repo_root: Path, rev: str) -> str:
         check=False,
     )
     return (res.stdout or "").strip()
-
-
-def _branch_exists(repo_root: Path, branch: str) -> bool:
-    return (
-        subprocess.run(
-            [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
-            check=False,
-        ).returncode
-        == 0
-    )
 
 
 def list_run_commits(

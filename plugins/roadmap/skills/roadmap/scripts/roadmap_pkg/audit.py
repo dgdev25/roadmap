@@ -143,11 +143,6 @@ def _ensure_audit_loop_worktree(repo_root: Path) -> tuple[Path, str] | None:
     return wt, candidate
 
 
-def _ensure_audit_loop_branch(repo_root: Path) -> str | None:
-    wt_info = _ensure_audit_loop_worktree(repo_root)
-    return wt_info[1] if wt_info else None
-
-
 def _audit_finding_signature(findings: list[dict], *, only_open: bool = False) -> tuple[tuple[str, str, str], ...]:
     rows = []
     for f in findings:
