@@ -4806,13 +4806,15 @@ function openModal(id, preferredTab) {
         if (it.status !== "done" && !isRunningHere) {
           if (earliestUnmet) {
             const prereqRunning = Boolean(activeRunFor(earliestUnmet.id));
+            const earliestTitle = (earliestUnmet.display_title || earliestUnmet.title || "").trim();
+            const earliestLabel = earliestTitle ? `${earliestUnmet.id} — ${earliestTitle}` : earliestUnmet.id;
             if (prereqRunning) {
               addAction(`View ${earliestUnmet.id} (Running) →`, "btn-approve", () => openModal(earliestUnmet.id, "agent"), {
-                title: `${it.id} depends on ${it.waiting_on.join(", ")} — ${earliestUnmet.id} is currently running`,
+                title: `${earliestLabel} (currently running; prerequisite for ${it.id})`,
               });
             } else {
               addAction(`Run ${earliestUnmet.id} First →`, "btn-approve", () => startTicketById(earliestUnmet), {
-                title: `${it.id} depends on ${it.waiting_on.join(", ")} — run prerequisite ${earliestUnmet.id} first to preserve chain order`,
+                title: `${earliestLabel} (run prerequisite first to preserve chain order for ${it.id})`,
               });
             }
           } else if (isTitleOnlyHere && !stoppedStageLabel) {
@@ -4826,8 +4828,12 @@ function openModal(id, preferredTab) {
         } else if (it.status === "done" && inChain) {
           const nextReadyDep = nextDeps.find((x) => x.status !== "done" && (!x.waiting_on || x.waiting_on.length === 0));
           if (nextReadyDep) {
+            const nextTitle = (nextReadyDep.display_title || nextReadyDep.title || "").trim();
+            const nextLabel = nextTitle ? `${nextReadyDep.id} — ${nextTitle}` : nextReadyDep.id;
             if (activeRunFor(nextReadyDep.id)) {
-              addAction(`View ${nextReadyDep.id} (Running) →`, "btn-approve", () => openModal(nextReadyDep.id, "agent"));
+              addAction(`View ${nextReadyDep.id} (Running) →`, "btn-approve", () => openModal(nextReadyDep.id, "agent"), {
+                title: `${nextLabel} (currently running)`,
+              });
             } else {
               const pc = ROADMAP_META && ROADMAP_META.pending_chain;
               const isCountingDown = Boolean(pc && pc.next_id && String(pc.next_id).toUpperCase() === nextReadyDep.id.toUpperCase());
@@ -4835,8 +4841,8 @@ function openModal(id, preferredTab) {
               const lblNext = isCountingDown ? `Run ${nextReadyDep.id} Next (${remSec}s) →` : `Run ${nextReadyDep.id} Next →`;
               addAction(lblNext, "btn-approve", () => startTicketById(nextReadyDep), {
                 title: isCountingDown
-                  ? `Auto-Chain will start ${nextReadyDep.id} in ${remSec}s — click to start immediately`
-                  : `Start the next ticket in this dependency chain (${nextReadyDep.id})`,
+                  ? `${nextLabel} (Auto-Chain starts in ${remSec}s — click to start now)`
+                  : `${nextLabel} (Start the next ticket in this dependency chain)`,
               });
               if (isCountingDown) {
                 addAction("Cancel Auto-Start", "", async () => {
