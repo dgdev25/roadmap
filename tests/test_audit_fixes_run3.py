@@ -155,6 +155,17 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_cli_set_done_with_auto_start_chain_does_not_crash(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `RM-001` First task\n- [ ] `RM-002` Second task [depends: RM-001]\n")
+            cli.run("agents", "--auto-start-chain", "on", "--worktrees", "off", str(cli.roadmap), check=True)
+            res = cli.run("set", "RM-001", "done", "--summary", "Finished first", str(cli.roadmap), check=True)
+            self.assertEqual(res.returncode, 0)
+            self.assertIn("- [x] `RM-001`", cli.roadmap.read_text(encoding="utf-8"))
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

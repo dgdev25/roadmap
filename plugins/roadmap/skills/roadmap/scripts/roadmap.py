@@ -419,7 +419,7 @@ def main() -> int:
             if cfg.get("auto_push"):
                 auto_commit_and_push_roadmap(roadmap_path, args.id)
             if cfg.get("auto_start_chain"):
-                start_next_in_chain(roadmap_path, args.id, spawn=True)
+                start_next_in_chain(roadmap_path, args.id)
             elif cfg.get("auto_start"):
                 start_next_ready(roadmap_path, spawn=True)
     elif cmd == "next":
