@@ -435,6 +435,32 @@ class ContentSecurityPolicyTests(unittest.TestCase):
             self.assertTrue(sentinel.exists())
             self.assertIsNone(roadmap.ensure_ticket_worktree(repo, "RM-01"))
 
+    def test_parent_symlink_docs_blocked_for_audits_and_mockups(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = base / "repo"
+            ext = base / "outside"
+            (ext / "audits").mkdir(parents=True)
+            (ext / "mockups").mkdir(parents=True)
+            ext_audit = ext / "audits" / "audit-2026-01-01.md"
+            ext_audit.write_text("# External\n", encoding="utf-8")
+            ext_mock = ext / "mockups" / "m.html"
+            ext_mock.write_text("<h1>ext</h1>", encoding="utf-8")
+            repo.mkdir()
+            rm = repo / "ROADMAP.md"
+            rm.write_text("# R\n- [ ] RM-01 Task\n", encoding="utf-8")
+            try:
+                (repo / "docs").symlink_to(ext, target_is_directory=True)
+            except OSError:
+                self.skipTest("symlinks unavailable on this platform")
+            self.assertEqual(roadmap.list_audit_reports(rm), [])
+            self.assertIsNone(roadmap.resolve_audit_md_path(rm, "docs/audits/audit-2026-01-01.md"))
+            ok, _, deleted = roadmap.delete_audit_report(rm, "docs/audits/audit-2026-01-01.md")
+            self.assertFalse(ok)
+            self.assertEqual(deleted, [])
+            self.assertTrue(ext_audit.exists())
+            self.assertIsNone(roadmap.resolve_ticket_mockup(repo, "RM-01", "m.html"))
+
 
 class HttpServerIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:

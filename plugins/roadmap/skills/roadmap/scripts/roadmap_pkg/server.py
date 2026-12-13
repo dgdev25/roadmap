@@ -665,9 +665,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.send_response(404)
                 self.end_headers()
             elif path == "/api/audit/stream":
-                rdir = runs_dir_for(roadmap_path)
                 lp = audit_log_path_for(roadmap_path)
-                if not _is_safe_contained_path(lp, rdir):
+                if not _is_safe_contained_path(lp, repo_root):
                     self.send_response(403)
                     self.end_headers()
                     return
@@ -801,7 +800,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 tid = Path(urllib.parse.unquote(path.split("/api/run-stream/", 1)[1].strip())).name
                 rdir = runs_dir_for(roadmap_path)
                 lp = rdir / f"{tid}.log"
-                if not _is_safe_contained_path(lp, rdir):
+                if not _is_safe_contained_path(lp, repo_root):
                     self.send_response(403)
                     self.end_headers()
                     return

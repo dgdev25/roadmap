@@ -503,7 +503,7 @@ def resolve_ticket_mockup(repo_root: Path, item_id: str, filename: str) -> Path 
         return None
     for d in (worktree_path_for(repo_root, item_id) / "docs" / "mockups", repo_root / "docs" / "mockups"):
         cand = d / safe
-        if _is_safe_contained_path(cand, d) and cand.exists() and cand.is_file():
+        if _is_safe_contained_path(cand, repo_root) and _is_safe_contained_path(cand, d) and cand.exists() and cand.is_file():
             return cand
     return None
 

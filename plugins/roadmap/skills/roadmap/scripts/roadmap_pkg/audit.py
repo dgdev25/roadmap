@@ -334,7 +334,7 @@ def _audits_dir_for(roadmap_path: Path) -> Path:
 def list_audit_reports(roadmap_path: Path) -> list[dict]:
     repo_root = roadmap_path.resolve().parent
     audits_dir = _audits_dir_for(roadmap_path)
-    if not audits_dir.exists() or audits_dir.is_symlink():
+    if not audits_dir.exists() or not _is_safe_contained_path(audits_dir, repo_root):
         return []
     files = [
         p for p in audits_dir.glob("*.md")
@@ -364,7 +364,7 @@ def resolve_audit_md_path(roadmap_path: Path, rel_file: str | None = None) -> Pa
         return latest_audit_md_path(roadmap_path)
     repo_root = roadmap_path.resolve().parent
     audits_dir = _audits_dir_for(roadmap_path)
-    if not audits_dir.exists() or audits_dir.is_symlink():
+    if not audits_dir.exists() or not _is_safe_contained_path(audits_dir, repo_root):
         return None
     cand = (repo_root / rel_file.strip()).resolve()
     if (
@@ -372,6 +372,7 @@ def resolve_audit_md_path(roadmap_path: Path, rel_file: str | None = None) -> Pa
         and cand.is_file()
         and not cand.is_symlink()
         and _is_safe_contained_path(cand, audits_dir)
+        and _is_safe_contained_path(cand, repo_root)
     ):
         return cand
     return None
@@ -429,7 +430,7 @@ def delete_audit_report(roadmap_path: Path, rel_file: str) -> tuple[bool, str, l
         return False, "Cannot delete audit reports while an audit is running.", []
     repo_root = roadmap_path.resolve().parent
     audits_dir = _audits_dir_for(roadmap_path)
-    if not audits_dir.exists() or audits_dir.is_symlink():
+    if not audits_dir.exists() or not _is_safe_contained_path(audits_dir, repo_root):
         return False, "No docs/audits directory found.", []
     raw = (rel_file or "").strip()
     if not raw:
@@ -451,9 +452,8 @@ def delete_audit_report(roadmap_path: Path, rel_file: str) -> tuple[bool, str, l
         return False, "Audit report not found.", []
     # Clear AUDIT.log when no audit reports remain so the console starts clean
     if not latest_audit_md_path(roadmap_path):
-        rdir = runs_dir_for(roadmap_path)
         lp = audit_log_path_for(roadmap_path)
-        if lp.exists() and lp.is_file() and not lp.is_symlink() and _is_safe_contained_path(lp, rdir):
+        if lp.exists() and lp.is_file() and not lp.is_symlink() and _is_safe_contained_path(lp, repo_root):
             try:
                 lp.unlink()
                 deleted.append(lp.relative_to(repo_root).as_posix())
@@ -468,7 +468,7 @@ def delete_all_audit_reports(roadmap_path: Path) -> tuple[bool, str, list[str]]:
     repo_root = roadmap_path.resolve().parent
     audits_dir = _audits_dir_for(roadmap_path)
     deleted: list[str] = []
-    if audits_dir.exists() and not audits_dir.is_symlink():
+    if audits_dir.exists() and _is_safe_contained_path(audits_dir, repo_root):
         for cand in sorted(audits_dir.iterdir()):
             if (
                 cand.is_file()
@@ -481,9 +481,8 @@ def delete_all_audit_reports(roadmap_path: Path) -> tuple[bool, str, list[str]]:
                     deleted.append(cand.relative_to(repo_root).as_posix())
                 except OSError:
                     pass
-    rdir = runs_dir_for(roadmap_path)
     lp = audit_log_path_for(roadmap_path)
-    if lp.exists() and lp.is_file() and not lp.is_symlink() and _is_safe_contained_path(lp, rdir):
+    if lp.exists() and lp.is_file() and not lp.is_symlink() and _is_safe_contained_path(lp, repo_root):
         try:
             lp.unlink()
             deleted.append(lp.relative_to(repo_root).as_posix())
@@ -2604,7 +2603,8 @@ def cancel_active_audit(roadmap_path: Path) -> tuple[bool, str]:
         except OSError:
             pass
     lp = audit_log_path_for(roadmap_path)
-    if lp.exists():
+    repo_root = roadmap_path.resolve().parent
+    if lp.exists() and _is_safe_contained_path(lp, repo_root):
         try:
             with open(lp, "ab") as lf:
                 lf.write(b"\n=== Audit cancelled by user ===\n")
