@@ -421,11 +421,11 @@ def active_run_info(roadmap_path: Path, item_id: str | None = None) -> dict | No
 
 
 def feedback_path_for(roadmap_path: Path, item_id: str) -> Path:
-    return user_state_dir_for(roadmap_path) / "runs" / f"{item_id}-feedback.md"
+    return user_state_dir_for(roadmap_path) / "approvals" / f"{item_id}-feedback.md"
 
 
 def plan_path_for(roadmap_path: Path, item_id: str) -> Path:
-    return user_state_dir_for(roadmap_path) / "runs" / f"{item_id}-plan.md"
+    return user_state_dir_for(roadmap_path) / "plans" / f"{item_id}-plan.md"
 
 
 def comments_path_for(roadmap_path: Path, item_id: str) -> Path:
@@ -1976,13 +1976,18 @@ def finish_active(
             active = next((i for i in items if i.status == "in_progress"), None)
         if not active:
             return None, None
+        cfg = load_config(roadmap_path)
+        roles = effective_roles(cfg)
+        if cfg.get("plan_approval", False) and roles.get("planner", "none") != "none" and not _has_plan_approval(roadmap_path, active.id):
+            raise RuntimeError(f"Cannot finish {active.id}: awaiting human plan approval before merge.")
+        if _requires_mockup_first(active, cfg) and not _has_human_approval(roadmap_path, active.id):
+            raise RuntimeError(f"Cannot finish {active.id}: awaiting human mockup approval before merge.")
         repo_root = roadmap_path.resolve().parent
         merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, active.id)
         if not merged_ok:
             raise RuntimeError(merge_err)
         resolved_sha = sha or git_short_head(repo_root)
         set_item_status(roadmap_path, active.id, "done", resolved_sha, summary, done_details)
-        cfg = load_config(roadmap_path)
         if cfg.get("auto_push"):
             push_ok, push_msg = auto_commit_and_push_roadmap(roadmap_path, active.id)
             if push_msg:

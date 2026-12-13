@@ -461,6 +461,21 @@ class ContentSecurityPolicyTests(unittest.TestCase):
             self.assertTrue(ext_audit.exists())
             self.assertIsNone(roadmap.resolve_ticket_mockup(repo, "RM-01", "m.html"))
 
+    def test_approval_files_isolated_from_plan_dir_and_finish_enforces_gates(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            repo.mkdir()
+            rm = repo / "ROADMAP.md"
+            rm.write_text("# R\n- [~] UI-01 Build dashboard [UI: HTML Mockup First]\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"ROADMAP_STATE_DIR": str(Path(td) / "state")}):
+                self.assertNotEqual(
+                    roadmap.feedback_path_for(rm, "UI-01").parent,
+                    roadmap.plan_path_for(rm, "UI-01").parent,
+                )
+                with self.assertRaises(RuntimeError) as ctx:
+                    roadmap.finish_active(rm, "done", None, item_id="UI-01")
+                self.assertIn("approval", str(ctx.exception).lower())
+
 
 class HttpServerIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
