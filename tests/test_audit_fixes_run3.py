@@ -640,6 +640,38 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_stream_usage_extraction_and_analytics_aggregation(self) -> None:
+        from roadmap_pkg.runner import _extract_stream_usage, record_run_status
+        from roadmap_pkg.analytics import compute_analytics
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [x] `US-01` Shipped\n")
+            line = json.dumps({
+                "type": "result",
+                "duration_ms": 4200,
+                "total_cost_usd": 0.125,
+                "usage": {"input_tokens": 1200, "output_tokens": 300},
+            })
+            u = _extract_stream_usage(line)
+            self.assertEqual(u, {"input_tokens": 1200, "output_tokens": 300, "cost_usd": 0.125})
+            old = os.environ.get("ROADMAP_STATE_DIR")
+            os.environ["ROADMAP_STATE_DIR"] = str(cli.state)
+            try:
+                record_run_status(cli.roadmap, "US-01", "completed", stage="builder", duration_sec=4.2, usage=u)
+                statuses = rm.load_run_statuses(cli.roadmap)
+                self.assertAlmostEqual(statuses["US-01"]["total_cost_usd"], 0.125)
+                an = compute_analytics(cli.roadmap, rm.parse_roadmap(cli.roadmap), statuses, {"builder": "claude"})
+                b_stat = next(s for s in an["agents"] if s["stage"] == "Builder")
+                self.assertAlmostEqual(b_stat["cost_usd"], 0.125)
+                self.assertEqual(b_stat["tokens"], 1500)
+            finally:
+                if old is None:
+                    os.environ.pop("ROADMAP_STATE_DIR", None)
+                else:
+                    os.environ["ROADMAP_STATE_DIR"] = old
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

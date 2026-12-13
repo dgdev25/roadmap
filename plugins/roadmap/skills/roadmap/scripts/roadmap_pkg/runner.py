@@ -304,6 +304,7 @@ def record_run_status(
     agent: str | None = None,
     failover_from: str | None = None,
     duration_sec: float | None = None,
+    usage: dict | None = None,
 ) -> None:
     state_root = user_state_dir_for(roadmap_path)
     sp = run_status_path_for(roadmap_path, item_id)
@@ -327,6 +328,25 @@ def record_run_status(
         stage_durations = {str(k): v for k, v in stage_durations.items() if isinstance(v, (int, float))}
     if stage and duration_sec is not None:
         stage_durations[str(stage).strip().lower()] = round(max(0.0, float(duration_sec)), 1)
+    stage_usage = existing.get("stage_usage")
+    if not isinstance(stage_usage, dict):
+        stage_usage = {}
+    else:
+        stage_usage = {str(k): v for k, v in stage_usage.items() if isinstance(v, dict)}
+    if stage and isinstance(usage, dict) and usage:
+        sk = str(stage).strip().lower()
+        clean_u: dict[str, object] = {}
+        for k in ("input_tokens", "output_tokens", "cache_read_input_tokens"):
+            if isinstance(usage.get(k), (int, float)):
+                clean_u[k] = int(usage[k])
+        if isinstance(usage.get("cost_usd"), (int, float)):
+            clean_u["cost_usd"] = round(max(0.0, float(usage["cost_usd"])), 6)
+        if clean_u:
+            stage_usage[sk] = clean_u
+    total_cost_usd = round(
+        sum(float(v.get("cost_usd", 0.0)) for v in stage_usage.values() if isinstance(v.get("cost_usd"), (int, float))),
+        6,
+    )
 
     payload: dict[str, object] = {
         "id": item_id,
@@ -338,6 +358,8 @@ def record_run_status(
         "started_at": started_at,
         "updated_at": now_iso,
         "stage_durations": stage_durations,
+        "stage_usage": stage_usage,
+        "total_cost_usd": total_cost_usd,
     }
     if state in ("completed", "done"):
         payload["completed_at"] = now_iso
@@ -1006,6 +1028,31 @@ def _extract_heavy_step_label(line: str) -> str | None:
     return None
 
 
+def _extract_stream_usage(raw_line: str) -> dict | None:
+    """Extract optional token usage and cost_usd from a claude/agy stream-json result event."""
+    stripped = raw_line.strip()
+    if not stripped.startswith("{"):
+        return None
+    try:
+        ev = json.loads(stripped)
+    except Exception:
+        return None
+    if not isinstance(ev, dict):
+        return None
+    if ev.get("type") != "result" and ev.get("event") != "result":
+        return None
+    out: dict[str, object] = {}
+    usage = ev.get("usage")
+    if isinstance(usage, dict):
+        for k in ("input_tokens", "output_tokens", "cache_read_input_tokens"):
+            if isinstance(usage.get(k), (int, float)):
+                out[k] = int(usage[k])
+    cost = ev.get("total_cost_usd") if "total_cost_usd" in ev else ev.get("cost_usd")
+    if isinstance(cost, (int, float)):
+        out["cost_usd"] = round(max(0.0, float(cost)), 6)
+    return out or None
+
+
 def _stream_process_output(
     proc: subprocess.Popen,
     cli_name: str,
@@ -1015,6 +1062,7 @@ def _stream_process_output(
     stage_timeout: int = 0,
     heartbeat_sec: float = 30.0,
     captured_lines: list[str] | None = None,
+    usage_out: dict | None = None,
 ) -> int:
     """Stream agent stdout with heartbeats, heavy-step milestones, and timeout warnings."""
     assert proc.stdout is not None
@@ -1083,6 +1131,10 @@ def _stream_process_output(
         if item_q is None:
             eof = True
             break
+        if usage_out is not None:
+            u = _extract_stream_usage(item_q)
+            if u:
+                usage_out.update(u)
 
         now = time.monotonic()
         last_output_mono = now
@@ -1374,6 +1426,7 @@ def _run_ticket_pipeline(
                         last_stage_lines = []
                         last_stage_name = stage_name
                         hb_sec = float(cfg.get("heartbeat_sec", 30.0) or 30.0)
+                        stage_usage_captured: dict = {}
                         try:
                             rc = _stream_process_output(
                                 proc,
@@ -1383,6 +1436,7 @@ def _run_ticket_pipeline(
                                 stage_timeout=stage_timeout,
                                 heartbeat_sec=hb_sec,
                                 captured_lines=last_stage_lines,
+                                usage_out=stage_usage_captured,
                             )
                         finally:
                             if timer is not None:
@@ -1405,6 +1459,7 @@ def _run_ticket_pipeline(
                                 agent=actual_cli,
                                 failover_from=failover_from,
                                 duration_sec=stage_elapsed,
+                                usage=stage_usage_captured or None,
                             )
 
                     if not stage_failed:

@@ -168,7 +168,7 @@ def _compute_agent_stats(roadmap_path: Path, run_statuses: dict[str, dict], role
     """Summarize per-stage counts, pass rates, avg durations, and approval pauses from .roadmap/runs/*-status.json."""
     stages_order = ["planner", "builder", "tester", "auditor"]
     buckets: dict[str, dict] = {
-        s: {"stage": s.capitalize(), "cli": roles.get(s, "auto"), "runs": 0, "passed": 0, "pauses": 0, "failed": 0, "durs": []}
+        s: {"stage": s.capitalize(), "cli": roles.get(s, "auto"), "runs": 0, "passed": 0, "pauses": 0, "failed": 0, "durs": [], "cost_usd": 0.0, "tokens": 0}
         for s in stages_order
     }
     for _tid, info in (run_statuses or {}).items():
@@ -193,6 +193,14 @@ def _compute_agent_stats(roadmap_path: Path, run_statuses: dict[str, dict], role
                 sk = str(sname).strip().lower()
                 if sk in buckets and isinstance(sec, (int, float)) and sec >= 0:
                     buckets[sk]["durs"].append(float(sec))
+        susage = info.get("stage_usage")
+        if isinstance(susage, dict):
+            for sname, u in susage.items():
+                sk = str(sname).strip().lower()
+                if sk in buckets and isinstance(u, dict):
+                    if isinstance(u.get("cost_usd"), (int, float)):
+                        buckets[sk]["cost_usd"] += max(0.0, float(u["cost_usd"]))
+                    buckets[sk]["tokens"] += int(u.get("input_tokens") or 0) + int(u.get("output_tokens") or 0)
     # Check audit log presence as 1 run if audit log exists
     audit_log = runs_dir_for(roadmap_path) / "AUDIT.log"
     if audit_log.exists() and buckets["auditor"]["runs"] == 0:
@@ -213,6 +221,8 @@ def _compute_agent_stats(roadmap_path: Path, run_statuses: dict[str, dict], role
             "failed": b["failed"],
             "avg_sec": avg_sec,
             "avg_label": _fmt_duration(avg_sec),
+            "cost_usd": round(b["cost_usd"], 4),
+            "tokens": int(b["tokens"]),
         })
     return out
 
