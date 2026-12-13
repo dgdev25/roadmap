@@ -791,6 +791,66 @@ class HttpServerIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(ddata)["ok"])
 
+    def test_additional_api_endpoints_and_chain_cancel(self) -> None:
+        status, _, body = self._req("GET", "/")
+        self.assertEqual(status, 200)
+        m = re.search(r'"api_token"\s*:\s*"([^"]+)"', body.decode("utf-8"))
+        self.assertIsNotNone(m)
+        token = m.group(1)
+        hdrs = {"Content-Type": "application/json", "X-Roadmap-Token": token}
+
+        # GET /api/audit/latest, /api/commits/diff (invalid sha -> 400)
+        status, _, aud = self._req("GET", "/api/audit/latest")
+        self.assertEqual(status, 200)
+        self.assertIn("exists", json.loads(aud))
+        status, _, _ = self._req("GET", "/api/commits/diff?sha=bad&file=x.py")
+        self.assertEqual(status, 400)
+
+        # POST /api/enrich/scan, /api/enrich/apply, /api/resequence
+        status, _, scan = self._req("POST", "/api/enrich/scan", headers=hdrs, body=b"{}")
+        self.assertEqual(status, 200)
+        self.assertIn("thin", json.loads(scan))
+        status, _, app = self._req(
+            "POST",
+            "/api/enrich/apply",
+            headers=hdrs,
+            body=json.dumps({"drafts": [{"id": "RM-01", "title": "Enriched task", "story": "As a dev, I want X."}]}).encode("utf-8"),
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(app)["ok"])
+        status, _, resq = self._req("POST", "/api/resequence", headers=hdrs, body=b'{"mode":"deterministic"}')
+        self.assertEqual(status, 200)
+        self.assertIn("ok", json.loads(resq))
+
+        # POST /api/ticket/RM-01/start, /api/ticket/RM-01/resume, /api/cancel, /api/audit/cancel, /api/chain/cancel
+        status, _, st = self._req("POST", "/api/ticket/RM-01/start", headers=hdrs, body=b"{}")
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(st)["ok"])
+        status, _, rs = self._req("POST", "/api/ticket/RM-01/resume", headers=hdrs, body=b'{"action":"approve","message":"go"}')
+        self.assertIn(status, (200, 400))
+        self.assertIn("ok", json.loads(rs))
+        status, _, _ = self._req("POST", "/api/cancel", headers=hdrs, body=b'{"id":"RM-01"}')
+        self.assertIn(status, (200, 400, 404))
+        status, _, _ = self._req("POST", "/api/audit/cancel", headers=hdrs, body=b"{}")
+        self.assertIn(status, (200, 400))
+        status, _, _ = self._req("POST", "/api/chain/cancel", headers=hdrs, body=b"{}")
+        self.assertEqual(status, 200)
+        status, _, _ = self._req("POST", "/api/commits/merge", headers=hdrs, body=b'{"id":"RM-01"}')
+        self.assertEqual(status, 200)
+
+        # POST /api/check-stale/apply with action="archive"
+        status, _, arch = self._req(
+            "POST",
+            "/api/check-stale/apply",
+            headers=hdrs,
+            body=json.dumps({"action": "archive", "tickets": [{"id": "RM-01", "summary": "obsolete"}]}).encode("utf-8"),
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("RM-01", json.loads(arch).get("marked", []))
+        self.assertEqual(roadmap.parse_roadmap(self.rm)[0].status, "archived")
+        from roadmap_pkg.runner import cancel_pending_chain
+        self.assertFalse(cancel_pending_chain(self.rm))
+
 
 from unittest import mock
 
