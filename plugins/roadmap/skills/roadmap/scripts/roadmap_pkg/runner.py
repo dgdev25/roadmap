@@ -1259,6 +1259,7 @@ def _run_ticket_pipeline(
                             stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT,
                             env=env,
+                            start_new_session=(os.name != "nt"),
                         )
                         assert proc.stdout is not None
                         timed_out = threading.Event()
@@ -1267,10 +1268,17 @@ def _run_ticket_pipeline(
                         if stage_timeout > 0:
                             def _on_timeout(p: subprocess.Popen = proc) -> None:
                                 timed_out.set()
+                                _terminate_pid(p.pid, group=True)
                                 try:
-                                    p.terminate()
-                                except OSError:
-                                    pass
+                                    p.wait(timeout=5)
+                                except Exception:
+                                    try:
+                                        if os.name != "nt":
+                                            os.killpg(p.pid, signal.SIGKILL)
+                                        else:
+                                            p.kill()
+                                    except OSError:
+                                        pass
                             timer = threading.Timer(stage_timeout, _on_timeout)
                             timer.daemon = True
                             timer.start()
@@ -1441,26 +1449,39 @@ def _run_ticket_pipeline(
                             stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT,
-                            bufsize=1,
+                            start_new_session=(os.name != "nt"),
                         )
+                        g_timeout = int(cfg.get("stage_timeout_sec", 1800) or 0)
+                        g_timer: threading.Timer | None = None
+                        if g_timeout > 0:
+                            def _on_guard_timeout(p: subprocess.Popen = g_proc) -> None:
+                                _terminate_pid(p.pid, group=True)
+                                try:
+                                    p.wait(timeout=5)
+                                except Exception:
+                                    try:
+                                        if os.name != "nt":
+                                            os.killpg(p.pid, signal.SIGKILL)
+                                        else:
+                                            p.kill()
+                                    except OSError:
+                                        pass
+                            g_timer = threading.Timer(g_timeout, _on_guard_timeout)
+                            g_timer.daemon = True
+                            g_timer.start()
                         g_lines: list[str] = []
-                        g_delta: list[str] = []
-                        assert g_proc.stdout is not None
-                        for raw_b in g_proc.stdout:
-                            raw_s = raw_b.decode("utf-8", errors="replace")
-                            for fmt_ln in _format_stream_line(guard_cli, raw_s, g_delta):
-                                g_lines.append(fmt_ln)
-                                if len(g_lines) > 80:
-                                    g_lines = g_lines[-80:]
-                                lf.write((fmt_ln + "\n").encode("utf-8"))
-                                lf.flush()
-                        if g_delta:
-                            flushed = "".join(g_delta).strip()
-                            if flushed:
-                                g_lines.append(flushed)
-                                lf.write((flushed + "\n").encode("utf-8"))
-                                lf.flush()
-                        g_proc.wait()
+                        try:
+                            _stream_process_output(
+                                g_proc,
+                                guard_cli,
+                                lf,
+                                stage_label=f"Completion Guard ({guard_stage.title()}: {guard_cli})",
+                                heartbeat_sec=float(cfg.get("heartbeat_sec", 30.0) or 30.0),
+                                tail_lines=g_lines,
+                            )
+                        finally:
+                            if g_timer is not None:
+                                g_timer.cancel()
                         refreshed_items = parse_roadmap(roadmap_path)
                         refreshed_it = next((i for i in refreshed_items if i.id.upper() == item.id.upper()), None)
                         if refreshed_it and refreshed_it.status == "done":
