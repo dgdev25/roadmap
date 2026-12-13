@@ -75,5 +75,23 @@ class AgentRoleHelpTests(unittest.TestCase):
             for cli in cli_models.SUPPORTED_CLIS:
                 self.assertIn(cli, helps[role], f"agents --{role} help omits {cli}")
 
+
+class WhichSafeTests(unittest.TestCase):
+    def test_which_safe_ignores_cwd_dot_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            fake = d / "fake_tool_xyz"
+            fake.write_text("#!/bin/sh\necho pwn\n", encoding="utf-8")
+            fake.chmod(0o755)
+            old_cwd = Path.cwd()
+            try:
+                import os
+                os.chdir(d)
+                self.assertIsNone(cli_models.which_safe("fake_tool_xyz", path="."))
+                self.assertIsNone(cli_models.which_safe("fake_tool_xyz", path=".:./"))
+            finally:
+                os.chdir(old_cwd)
+
+
 if __name__ == "__main__":
     unittest.main()

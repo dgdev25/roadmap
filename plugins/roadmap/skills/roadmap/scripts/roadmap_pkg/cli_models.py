@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -16,8 +17,39 @@ from pathlib import Path
 SUPPORTED_CLIS = ("claude", "codex", "agy", "grok")
 
 
+def which_safe(cmd: str, path: str | None = None) -> str | None:
+    """Resolve an executable on PATH without searching the current working directory.
+
+    On Windows, shutil.which() prepends os.curdir ahead of PATH unless
+    NoDefaultCurrentDirectoryInExePath is set, which lets an untrusted cloned
+    repository hijack binary resolution via a repo-local executable.
+    """
+    raw_path = os.environ.get("PATH", "") if path is None else path
+    if not raw_path:
+        return None
+    parts = [p for p in raw_path.split(os.pathsep) if p and p.strip() not in (".", "./", ".\\")]
+    if not parts:
+        return None
+    clean_path = os.pathsep.join(parts)
+    if sys.platform == "win32":
+        os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
+    found = shutil.which(cmd, path=clean_path)
+    if not found:
+        return None
+    try:
+        found_dir = Path(found).resolve().parent
+        cwd_real = Path.cwd().resolve()
+        if found_dir == cwd_real:
+            explicit_dirs = {Path(p).resolve() for p in parts if Path(p).is_absolute()}
+            if cwd_real not in explicit_dirs:
+                return None
+    except OSError:
+        return None
+    return found
+
+
 def detect_installed_clis() -> list[str]:
-    return [name for name in SUPPORTED_CLIS if shutil.which(name)]
+    return [name for name in SUPPORTED_CLIS if which_safe(name)]
 
 
 def default_roles(installed: list[str]) -> dict[str, str]:
@@ -158,7 +190,7 @@ def effective_audit_config(cfg: dict, installed: list[str] | None = None) -> dic
 
 
 def _discover_agy_models() -> list[dict[str, str]]:
-    exe = shutil.which("agy")
+    exe = which_safe("agy")
     if not exe:
         return []
     try:
@@ -183,7 +215,7 @@ def _discover_agy_models() -> list[dict[str, str]]:
 
 
 def _discover_grok_models() -> list[dict[str, str]]:
-    exe = shutil.which("grok")
+    exe = which_safe("grok")
     if not exe:
         return []
     try:
@@ -246,7 +278,7 @@ def _discover_codex_models() -> list[dict[str, str]]:
         if out:
             return out
     # Before that (a fresh install), `codex debug models` prints the same catalog, signed in or not.
-    exe = shutil.which("codex")
+    exe = which_safe("codex")
     if not exe:
         return []
     try:
@@ -261,7 +293,7 @@ def _discover_codex_models() -> list[dict[str, str]]:
 
 def _discover_claude_efforts() -> list[str]:
     default_efforts = ["low", "medium", "high", "xhigh", "max"]
-    exe = shutil.which("claude")
+    exe = which_safe("claude")
     if not exe:
         return default_efforts
     try:
@@ -370,7 +402,7 @@ def command_for_cli(
     name = cli.strip().lower()
     if name not in SUPPORTED_CLIS:
         return None
-    exe = shutil.which(name)
+    exe = which_safe(name)
     if not exe:
         return None
     m = _sanitize_model_id(model)
