@@ -1495,8 +1495,9 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIn("Open session bug", rm_txt)
 
         tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
+        self.assertIn("function isFindingComplete(f)", tpl)
         self.assertIn("function isFindingSelectable(f)", tpl)
-        self.assertIn("return !f.done && !isFindingInRoadmap(f);", tpl)
+        self.assertIn("return !isFindingComplete(f) && !isFindingInRoadmap(f);", tpl)
         self.assertIn("visibleAuditFindings().filter(isFindingSelectable)", tpl)
 
     def test_audit_auto_import_and_run_sequence(self) -> None:
@@ -1558,7 +1559,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertIn("SQ-03", by_id["SQ-01"].depends_on)
 
         tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
-        for needle in ("aud-auto-import", "aud-auto-seq", "aud-import-all-btn", "aud-run-seq-btn", "/api/audit/run-sequence"):
+        for needle in ("aud-auto-import", "aud-auto-seq", "aud-import-btn", "aud-run-seq-btn", "/api/audit/run-sequence"):
             self.assertIn(needle, tpl)
 
     def test_priority_sort_and_backlog_resequence(self) -> None:

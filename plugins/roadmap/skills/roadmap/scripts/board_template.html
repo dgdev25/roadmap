@@ -1617,9 +1617,11 @@
           <button type="button" class="modal-tab" data-audtab="findings" id="aud-tab-findings">Audit Results (0)</button>
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <select class="stage-sel" id="aud-report-sel" style="display:none;width:auto;max-width:290px;font-family:var(--mono);font-size:11.5px;padding:4px 8px;" aria-label="Select audit report"></select>
+          <select class="stage-sel" id="aud-report-sel" style="display:none;width:auto;max-width:260px;font-family:var(--mono);font-size:11.5px;padding:4px 8px;" aria-label="Select audit report"></select>
           <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);" id="aud-file-meta">No audit report yet</span>
-          <button type="button" class="btn btn-block" id="aud-delete-btn" style="display:none;padding:4px 9px;font-size:11.5px;" title="Delete selected audit report and its related .md/.html files">Delete Report</button>
+          <a class="btn" id="aud-html-link" href="/api/audit/html" target="_blank" rel="noopener" style="display:none;padding:4px 9px;font-size:11.5px;text-decoration:none;" title="Open HTML audit report in a new tab">Open HTML</a>
+          <a class="btn" id="aud-export-link" href="/api/audit/html?download=1" style="display:none;padding:4px 9px;font-size:11.5px;text-decoration:none;" title="Download HTML audit report">Export</a>
+          <button type="button" class="btn btn-block" id="aud-delete-btn" style="display:none;padding:4px 9px;font-size:11.5px;" title="Delete selected audit report and its related .md/.html files">Delete</button>
           <button type="button" class="btn btn-block" id="aud-delete-all-btn" style="display:none;padding:4px 9px;font-size:11.5px;" title="Delete all previous audit reports and related .md/.html files in docs/audits/">Delete All</button>
         </div>
       </div>
@@ -1673,13 +1675,10 @@
       </div>
     </div>
     <div class="modal-footer">
-      <span style="font-size:12px;color:var(--ink-muted);" id="aud-sel-summary">Review findings and check the issues you approve to fix.</span>
+      <span style="font-size:12px;color:var(--ink-muted);" id="aud-sel-summary">Run an audit to inspect your codebase, or review findings below.</span>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <a class="btn" id="aud-html-link" href="/api/audit/html" target="_blank" rel="noopener" style="display:none;text-decoration:none;">Open HTML</a>
-        <a class="btn" id="aud-export-link" href="/api/audit/html?download=1" style="display:none;text-decoration:none;">Export HTML</a>
-        <button type="button" class="btn" id="aud-import-all-btn" style="display:none;" title="Import every remaining open finding onto the Kanban board">Add All to Board (0)</button>
-        <button type="button" class="btn btn-done" id="aud-import-btn" disabled>Approve &amp; Add to Roadmap (0)</button>
-        <button type="button" class="btn btn-approve" id="aud-run-seq-btn" disabled title="Ensure open findings are on the board, chain them sequentially (P0→P3), enable Auto-Chain, and start running">Run Sequence (0)</button>
+        <button type="button" class="btn btn-done" id="aud-import-btn" style="display:none;" title="Import selected or all open findings onto the Kanban board">Add to Board (0)</button>
+        <button type="button" class="btn btn-approve" id="aud-run-seq-btn" style="display:none;" title="Add open findings to the board if needed, chain them sequentially (P0→P3), enable Auto-Chain, and start running">Run Sequence (0)</button>
       </div>
     </div>
   </div>
@@ -5625,7 +5624,6 @@ function updateAuditSelectionUI() {
   const openCount = auditFindings.filter(isFindingSelectable).length;
   const totalOpenCount = auditFindings.filter((f) => !isFindingComplete(f)).length;
   const btn = document.getElementById("aud-import-btn");
-  const addAllBtn = document.getElementById("aud-import-all-btn");
   const runSeqBtn = document.getElementById("aud-run-seq-btn");
   const sum = document.getElementById("aud-sel-summary");
   const master = document.getElementById("aud-sel-all-cb");
@@ -5640,7 +5638,6 @@ function updateAuditSelectionUI() {
   }
   const isLoop = auditRunMode !== "readonly";
   if (isLoop) {
-    if (addAllBtn) addAllBtn.style.display = "none";
     if (btn) btn.style.display = "none";
     if (runSeqBtn) runSeqBtn.style.display = "none";
     if (sum) {
@@ -5650,25 +5647,28 @@ function updateAuditSelectionUI() {
     }
     return;
   }
-  if (addAllBtn) {
-    addAllBtn.style.display = (openCount > 0 && n === 0) ? "inline-flex" : "none";
-    addAllBtn.textContent = `Add All to Board (${openCount})`;
+  const importCount = n > 0 ? n : openCount;
+  if (btn) {
+    btn.style.display = importCount > 0 ? "inline-flex" : "none";
+    btn.textContent = n > 0 ? `Add Selected to Board (${n})` : `Add to Board (${openCount})`;
+    btn.disabled = auditImportInFlight || importCount === 0;
   }
-  if (btn) { btn.style.display = "inline-flex"; btn.textContent = `Approve & Add to Roadmap (${n})`; btn.disabled = n === 0; }
   if (runSeqBtn) {
-    runSeqBtn.style.display = "inline-flex";
     const seqCount = n > 0 ? n : totalOpenCount;
-    runSeqBtn.textContent = n > 0 ? `Run Selected in Sequence (${seqCount})` : `Run Sequence (${seqCount})`;
+    runSeqBtn.style.display = seqCount > 0 ? "inline-flex" : "none";
+    runSeqBtn.textContent = n > 0 ? `Run Selected (${seqCount})` : `Run Sequence (${seqCount})`;
     runSeqBtn.disabled = seqCount === 0;
   }
   if (sum) {
     sum.textContent = n
       ? `${n} finding${n === 1 ? "" : "s"} selected — add to board or run in sequence.`
       : (openCount
-        ? `${openCount} open finding${openCount === 1 ? "" : "s"} not yet on board — add all or run the results list in sequence.`
+        ? `${openCount} open finding${openCount === 1 ? "" : "s"} — add to board or run in sequence.`
         : (totalOpenCount
-          ? `${totalOpenCount} open audit finding${totalOpenCount === 1 ? "" : "s"} on board — ready to run in sequence.`
-          : "All findings in this audit are already completed."));
+          ? `${totalOpenCount} open finding${totalOpenCount === 1 ? "" : "s"} on board — ready to run in sequence.`
+          : (auditFindings.length
+            ? "All findings in this audit are already completed."
+            : "Run an audit to inspect your codebase, or review findings below.")));
   }
 }
 
@@ -6402,9 +6402,7 @@ async function importAuditFindingsList(nums) {
   if (!nums.length || auditImportInFlight) return;
   auditImportInFlight = true;
   const impBtn = document.getElementById("aud-import-btn");
-  const impAllBtn = document.getElementById("aud-import-all-btn");
   if (impBtn) impBtn.disabled = true;
-  if (impAllBtn) impAllBtn.disabled = true;
   try {
     const res = await fetch("/api/audit/import", {
       method: "POST",
@@ -6443,11 +6441,12 @@ if (audAutoImpCb) {
     syncAuditModeUI();
   };
 }
-document.getElementById("aud-import-btn").onclick = () => importAuditFindingsList([...auditSelected]);
-const audImportAllBtn = document.getElementById("aud-import-all-btn");
-if (audImportAllBtn) {
-  audImportAllBtn.onclick = () => importAuditFindingsList(auditFindings.filter(isFindingSelectable).map((f) => f.num));
-}
+document.getElementById("aud-import-btn").onclick = () => {
+  const nums = auditSelected.size > 0
+    ? [...auditSelected]
+    : auditFindings.filter(isFindingSelectable).map((f) => f.num);
+  importAuditFindingsList(nums);
+};
 const audRunSeqBtn = document.getElementById("aud-run-seq-btn");
 if (audRunSeqBtn) {
   audRunSeqBtn.onclick = async () => {
