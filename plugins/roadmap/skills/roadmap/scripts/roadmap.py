@@ -529,7 +529,12 @@ def main() -> int:
         )
         if cmd == "audit":
             latest_md = latest_audit_md_path(roadmap_path)
-            findings = parse_audit_markdown_file(latest_md) if latest_md else []
+            parsed = (
+                parse_audit_markdown_file(latest_md, roadmap_path.resolve().parent)
+                if latest_md
+                else {}
+            )
+            findings = parsed.get("findings", []) if isinstance(parsed, dict) else []
             br = get_audit_branch_status(roadmap_path)
             summary = {
                 "ok": rc == 0,

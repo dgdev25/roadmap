@@ -127,6 +127,34 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_cli_audit_json_parses_report_and_counts_findings(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `RM-001` Task\n")
+            audits = cli.repo / "docs" / "audits"
+            audits.mkdir(parents=True, exist_ok=True)
+            (audits / "audit-2026-12-13.md").write_text(
+                "# Codebase Audit — repo — 2026-12-13\n\n## Bugs\n\n"
+                "- [ ] **[1] [P1] Bug** — First bug\n"
+                "      Details one.\n"
+                "      Impact one.\n"
+                "      📍 a.py:1\n\n"
+                "- [ ] **[2] [P2] Bug** — Second bug\n"
+                "      Details two.\n"
+                "      Impact two.\n"
+                "      📍 b.py:2\n",
+                encoding="utf-8",
+            )
+            fake = Path(__file__).resolve().parent / "fixtures" / "fake_agent.py"
+            cli.env["ROADMAP_AGENT_CMD"] = f'"{sys.executable}" "{fake}"'
+            res = cli.run("audit", "--mode", "readonly", "--json", str(cli.roadmap), check=True)
+            out = json.loads(res.stdout)
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["findings_count"], 2)
+            self.assertTrue(str(out["report"]).endswith("audit-2026-12-13.md"))
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
