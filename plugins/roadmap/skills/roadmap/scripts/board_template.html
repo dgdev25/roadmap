@@ -5019,54 +5019,19 @@ function syncMaxParallelUI() {
   }
 }
 
-function syncWorktreesSwitch() {
-  const btn = document.getElementById("ag-worktrees-btn");
-  const lbl = document.getElementById("ag-worktrees-lbl");
-  if (btn) btn.setAttribute("aria-checked", draftWorktrees ? "true" : "false");
-  if (lbl) lbl.textContent = draftWorktrees ? "ON" : "OFF";
-  syncMaxParallelUI();
+function syncToggleSwitch(btnId, lblId, val) {
+  const btn = document.getElementById(btnId);
+  const lbl = document.getElementById(lblId);
+  if (btn) btn.setAttribute("aria-checked", val ? "true" : "false");
+  if (lbl) lbl.textContent = val ? "ON" : "OFF";
 }
-
-function syncPlanApprovalSwitch() {
-  const btn = document.getElementById("ag-plan-approval-btn");
-  const lbl = document.getElementById("ag-plan-approval-lbl");
-  if (btn) btn.setAttribute("aria-checked", draftPlanApproval ? "true" : "false");
-  if (lbl) lbl.textContent = draftPlanApproval ? "ON" : "OFF";
-}
-
-function syncMockupFirstSwitch() {
-  const btn = document.getElementById("ag-mockup-first-btn");
-  const lbl = document.getElementById("ag-mockup-first-lbl");
-  if (btn) btn.setAttribute("aria-checked", draftMockupFirst ? "true" : "false");
-  if (lbl) lbl.textContent = draftMockupFirst ? "ON" : "OFF";
-}
-
-function syncAutoPushSwitch() {
-  const btn = document.getElementById("ag-auto-push-btn");
-  const lbl = document.getElementById("ag-auto-push-lbl");
-  if (btn) btn.setAttribute("aria-checked", draftAutoPush ? "true" : "false");
-  if (lbl) lbl.textContent = draftAutoPush ? "ON" : "OFF";
-}
-
-function syncAutoFailoverSwitch() {
-  const btn = document.getElementById("ag-auto-failover-btn");
-  const lbl = document.getElementById("ag-auto-failover-lbl");
-  if (btn) btn.setAttribute("aria-checked", draftAutoFailover ? "true" : "false");
-  if (lbl) lbl.textContent = draftAutoFailover ? "ON" : "OFF";
-}
-
-function syncCheckStaleStartupSwitch() {
-  const btn = document.getElementById("ag-check-stale-startup-btn");
-  const lbl = document.getElementById("ag-check-stale-startup-lbl");
-  if (btn) btn.setAttribute("aria-checked", draftCheckStaleOnStartup ? "true" : "false");
-  if (lbl) lbl.textContent = draftCheckStaleOnStartup ? "ON" : "OFF";
-}
-function syncAutoChainSwitch() {
-  const btn = document.getElementById("ag-auto-chain-btn");
-  const lbl = document.getElementById("ag-auto-chain-lbl");
-  if (btn) btn.setAttribute("aria-checked", draftAutoStartChain ? "true" : "false");
-  if (lbl) lbl.textContent = draftAutoStartChain ? "ON" : "OFF";
-}
+function syncWorktreesSwitch() { syncToggleSwitch("ag-worktrees-btn", "ag-worktrees-lbl", draftWorktrees); syncMaxParallelUI(); }
+function syncPlanApprovalSwitch() { syncToggleSwitch("ag-plan-approval-btn", "ag-plan-approval-lbl", draftPlanApproval); }
+function syncMockupFirstSwitch() { syncToggleSwitch("ag-mockup-first-btn", "ag-mockup-first-lbl", draftMockupFirst); }
+function syncAutoPushSwitch() { syncToggleSwitch("ag-auto-push-btn", "ag-auto-push-lbl", draftAutoPush); }
+function syncAutoFailoverSwitch() { syncToggleSwitch("ag-auto-failover-btn", "ag-auto-failover-lbl", draftAutoFailover); }
+function syncCheckStaleStartupSwitch() { syncToggleSwitch("ag-check-stale-startup-btn", "ag-check-stale-startup-lbl", draftCheckStaleOnStartup); }
+function syncAutoChainSwitch() { syncToggleSwitch("ag-auto-chain-btn", "ag-auto-chain-lbl", draftAutoStartChain); }
 
 function openAgentsModal() {
   agentsOpen = true;
