@@ -5781,7 +5781,17 @@ function connectAuditStream() {
     pollBoardState(true);
     loadLatestAudit(true);
   });
-  es.onerror = () => { stopAuditStream(); };
+  es.onerror = () => {
+    audLiveNow = false;
+    updateFreshnessPill(freshEl, false, 0);
+    stopAuditStream();
+    pill.className = "live-pill idle";
+    pill.textContent = "STREAM DISCONNECTED";
+    runBtn.disabled = false;
+    cancelBtn.style.display = "none";
+    loadLatestAudit(true);
+    showToast("Audit live stream disconnected.", "danger");
+  };
 }
 
 function populateAuditModalModels() {
