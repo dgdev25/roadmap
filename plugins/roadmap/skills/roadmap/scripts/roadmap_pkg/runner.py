@@ -1746,6 +1746,17 @@ def _is_owner_gated(item: RoadmapItem) -> bool:
     return any(t.strip().lower() in ("owner-gated", "owner", "manual") for t in (item.tags or []))
 
 
+def _ticket_declared_files(item: RoadmapItem) -> set[str]:
+    """Return normalized file paths declared on a ticket (for parallel conflict avoidance)."""
+    sec = _extract_structured_sections(item.title, item.details)
+    paths: set[str] = set()
+    for raw in sec.get("files") or []:
+        p = str(raw).strip().strip("`").split(":")[0].replace("\\", "/").lstrip("./").lower()
+        if p:
+            paths.add(p)
+    return paths
+
+
 def start_next_ready(
     roadmap_path: Path,
     spawn: bool = False,
@@ -1774,21 +1785,30 @@ def start_next_ready(
             # Don't start another ticket if an existing in_progress ticket is running or paused and we're at capacity
             cfg = load_config(roadmap_path)
             max_parallel = clamp_max_parallel(cfg.get("max_parallel", 1)) if cfg.get("worktrees", True) else 1
-            in_prog_count = sum(1 for i in items if i.status == "in_progress")
-            if in_prog_count >= max_parallel:
+            in_prog_items = [i for i in items if i.status == "in_progress"]
+            if len(in_prog_items) >= max_parallel:
                 return None, None
-            active = next(
-                (
-                    i
-                    for i in items
-                    if i.status == "todo"
-                    and not i.waiting_on
-                    and not (should_skip_owner and _is_owner_gated(i))
-                ),
-                None,
-            )
-            if not active:
+            ready_candidates = [
+                i
+                for i in items
+                if i.status == "todo"
+                and not i.waiting_on
+                and not (should_skip_owner and _is_owner_gated(i))
+            ]
+            if not ready_candidates:
                 return None, None
+            active = ready_candidates[0]
+            if max_parallel > 1 and in_prog_items:
+                in_prog_files: set[str] = set()
+                for ip in in_prog_items:
+                    in_prog_files.update(_ticket_declared_files(ip))
+                if in_prog_files:
+                    disjoint = next(
+                        (cand for cand in ready_candidates if not (_ticket_declared_files(cand) & in_prog_files)),
+                        None,
+                    )
+                    if disjoint is not None:
+                        active = disjoint
             set_item_status(roadmap_path, active.id, "in_progress", None, None)
     run_info = resolve_override("spawn_agent_for_ticket", spawn_agent_for_ticket)(roadmap_path, active) if spawn else None
     return active, run_info

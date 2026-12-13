@@ -2964,6 +2964,24 @@ class ArchivedTicketTests(unittest.TestCase):
         self.assertIsNotNone(data["cycle_time"]["median_sec"])
         self.assertTrue(any(k["lbl"] == "Median Cycle Time" for k in data["kpis"]))
 
+    def test_parallel_scheduler_prefers_non_overlapping_files(self) -> None:
+        self.rm.write_text(
+            "# Roadmap\n\n## Core\n"
+            "- [~] `AB-001` Refactor auth\n"
+            "  - **Files:** `src/auth.py`\n"
+            "- [ ] `AB-002` Add auth rate limit\n"
+            "  - **Files:** `src/auth.py`\n"
+            "- [ ] `AB-003` Add billing invoice export\n"
+            "  - **Files:** `src/billing.py`\n",
+            encoding="utf-8",
+        )
+        roadmap.save_config(self.rm, {"max_parallel": 2, "worktrees": True})
+        # Mark AB-001 as actively running so start_next_ready picks a second ticket
+        roadmap.record_run_status(self.rm, "AB-001", "awaiting_approval", stage="planner")
+        started, _ = roadmap.start_next_ready(self.rm, spawn=False)
+        self.assertIsNotNone(started)
+        self.assertEqual(started.id, "AB-003")
+
 
 if __name__ == "__main__":
     unittest.main()
