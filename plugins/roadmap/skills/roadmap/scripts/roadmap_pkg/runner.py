@@ -1103,6 +1103,36 @@ def _remove_empty_dirs(root: Path) -> bool:
     return True
 
 
+def _start_timeout_timer(
+    proc: subprocess.Popen,
+    timeout_sec: int,
+    on_fire: threading.Event | None = None,
+) -> threading.Timer | None:
+    """Start a daemon timer that terminates `proc`'s process group and escalates to SIGKILL after 5s."""
+    if timeout_sec <= 0:
+        return None
+
+    def _on_timeout() -> None:
+        if on_fire is not None:
+            on_fire.set()
+        _terminate_pid(proc.pid, group=True)
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                if os.name != "nt":
+                    os.killpg(proc.pid, signal.SIGKILL)
+                else:
+                    proc.kill()
+            except OSError:
+                pass
+
+    t = threading.Timer(timeout_sec, _on_timeout)
+    t.daemon = True
+    t.start()
+    return t
+
+
 def _run_ticket_pipeline(
     roadmap_path: Path,
     item_id: str,
@@ -1263,24 +1293,7 @@ def _run_ticket_pipeline(
                         assert proc.stdout is not None
                         timed_out = threading.Event()
                         stage_timeout = int(cfg.get("stage_timeout_sec", 1800) or 0)
-                        timer: threading.Timer | None = None
-                        if stage_timeout > 0:
-                            def _on_timeout(p: subprocess.Popen = proc) -> None:
-                                timed_out.set()
-                                _terminate_pid(p.pid, group=True)
-                                try:
-                                    p.wait(timeout=5)
-                                except Exception:
-                                    try:
-                                        if os.name != "nt":
-                                            os.killpg(p.pid, signal.SIGKILL)
-                                        else:
-                                            p.kill()
-                                    except OSError:
-                                        pass
-                            timer = threading.Timer(stage_timeout, _on_timeout)
-                            timer.daemon = True
-                            timer.start()
+                        timer = _start_timeout_timer(proc, stage_timeout, on_fire=timed_out)
                         last_stage_lines = []
                         last_stage_name = stage_name
                         hb_sec = float(cfg.get("heartbeat_sec", 30.0) or 30.0)
@@ -1451,23 +1464,7 @@ def _run_ticket_pipeline(
                             start_new_session=(os.name != "nt"),
                         )
                         g_timeout = int(cfg.get("stage_timeout_sec", 1800) or 0)
-                        g_timer: threading.Timer | None = None
-                        if g_timeout > 0:
-                            def _on_guard_timeout(p: subprocess.Popen = g_proc) -> None:
-                                _terminate_pid(p.pid, group=True)
-                                try:
-                                    p.wait(timeout=5)
-                                except Exception:
-                                    try:
-                                        if os.name != "nt":
-                                            os.killpg(p.pid, signal.SIGKILL)
-                                        else:
-                                            p.kill()
-                                    except OSError:
-                                        pass
-                            g_timer = threading.Timer(g_timeout, _on_guard_timeout)
-                            g_timer.daemon = True
-                            g_timer.start()
+                        g_timer = _start_timeout_timer(g_proc, g_timeout)
                         g_lines: list[str] = []
                         try:
                             _stream_process_output(
