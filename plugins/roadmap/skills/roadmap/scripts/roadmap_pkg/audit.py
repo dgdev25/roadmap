@@ -157,6 +157,31 @@ def _audit_finding_signature(findings: list[dict], *, only_open: bool = False) -
     return tuple(rows)
 
 
+def _next_audit_target_path(repo_root: Path) -> Path:
+    today = datetime.date.today().isoformat()
+    out_dir = repo_root / "docs" / "audits"
+    target_file = out_dir / f"audit-{today}.md"
+    suffix = 2
+    while target_file.exists():
+        target_file = out_dir / f"audit-{today}-{suffix}.md"
+        suffix += 1
+    return target_file
+
+
+def _extract_readonly_audit_markdown(lines: list[str]) -> str | None:
+    """Extract an audit markdown document emitted on stdout by a read-only sandboxed agent."""
+    text = "\n".join(lines)
+    m = re.search(r"<<<AUDIT_REPORT_START>>>\s*(.*?)\s*<<<AUDIT_REPORT_END>>>", text, re.S)
+    if m and m.group(1).strip():
+        return m.group(1).strip() + "\n"
+    idx = text.find("# Codebase Audit")
+    if idx != -1:
+        candidate = text[idx:].strip()
+        if any(h in candidate for h in ("## Bugs", "## Refactoring", "## Features")):
+            return candidate + "\n"
+    return None
+
+
 def build_audit_prompt(
     roadmap_path: Path,
     scope: list[str],
@@ -167,18 +192,14 @@ def build_audit_prompt(
     pass_num: int = 1,
     max_passes: int = 1,
     audit_branch: str | None = None,
+    target_file: Path | None = None,
 ) -> str:
     repo_root = roadmap_path.resolve().parent
     wf_path = _audit_workflow_path()
     wf_text = wf_path.read_text(encoding="utf-8", errors="replace") if wf_path.exists() else ""
-    today = datetime.date.today().isoformat()
-    out_dir = repo_root / "docs" / "audits"
-    target_file = out_dir / f"audit-{today}.md"
-    suffix = 2
-    while target_file.exists():
-        target_file = out_dir / f"audit-{today}-{suffix}.md"
-        suffix += 1
-    rel_target = target_file.relative_to(repo_root)
+    if target_file is None:
+        target_file = _next_audit_target_path(repo_root)
+    rel_target = target_file.relative_to(repo_root) if target_file.is_relative_to(repo_root) else target_file
     norm_mode = _normalize_audit_mode(mode)
     scope_csv = ", ".join(scope) if scope else "bugs, refactor"
     focus_line = focus.strip() or "full audit"
@@ -193,7 +214,7 @@ def build_audit_prompt(
             f"Output file: {rel_target} (absolute: {target_file})\n\n"
             "STRICT RULES:\n"
             "- Do NOT edit any production source files, do NOT run git commit or git push.\n"
-            "- Write ONLY the audit markdown file at the Output file path above using the exact checklist format below.\n"
+            "- Because this audit runs in a read-only sandbox where file writes are disabled, print the complete final audit markdown document between exact markers `<<<AUDIT_REPORT_START>>>` and `<<<AUDIT_REPORT_END>>>` on stdout (the runner will write it safely to the Output file path above).\n"
             "- Keep each finding title concise and human-readable with NO file paths or line numbers in the title (put paths on the 📍 line instead).\n"
             "- Under each finding, optionally include `Story: As a <user>, I want <goal> so I can <outcome>.`, `Verify: <repro or test command>`, and `Guardrails: <invariant not to break>`.\n"
             "- Print clear phase progress lines (=== Phase 0: Security ===, === Phase 1: Reconnaissance ===, === Phase 2: Synthesis ===, === Phase 3: Report ===) as you work.\n"
@@ -2356,6 +2377,7 @@ def run_audit_task(
             auto_failover = bool(cfg.get("auto_failover", False))
             hb_sec = float(cfg.get("heartbeat_sec", 30.0) or 30.0)
             for pass_num in range(1, total_passes + 1):
+                pass_target_md = _next_audit_target_path(repo_root)
                 prompt = build_audit_prompt(
                     roadmap_path,
                     chosen_scope,
@@ -2365,6 +2387,7 @@ def run_audit_task(
                     pass_num=pass_num,
                     max_passes=total_passes,
                     audit_branch=audit_branch,
+                    target_file=pass_target_md,
                 )
                 cur_cli = chosen_cli
                 cur_model = chosen_model
@@ -2425,6 +2448,7 @@ def run_audit_task(
                             start_new_session=(os.name != "nt"),
                         )
                         assert proc.stdout is not None
+                        pass_captured: list[str] = []
                         timed_out = threading.Event()
                         timer = _start_timeout_timer(proc, stage_timeout, on_fire=timed_out)
                         try:
@@ -2434,6 +2458,7 @@ def run_audit_task(
                                 lf,
                                 stage_label=f"Audit Pass {pass_num}/{total_passes}: {actual_cli}",
                                 heartbeat_sec=hb_sec,
+                                captured_lines=pass_captured,
                             )
                         finally:
                             if timer is not None:
@@ -2461,6 +2486,13 @@ def run_audit_task(
                     lf.write(f"\n=== Audit failed on pass {pass_num} (exit {rc}) ===\n".encode("utf-8"))
                     lf.flush()
                     return rc
+
+                if norm_mode == "readonly" and not pass_target_md.exists():
+                    extracted_md = _extract_readonly_audit_markdown(pass_captured)
+                    if extracted_md:
+                        write_text_atomic(pass_target_md, extracted_md, allowed_root=repo_root)
+                        lf.write(f"=== Captured read-only audit report to {pass_target_md.relative_to(repo_root).as_posix()} ===\n".encode("utf-8"))
+                        lf.flush()
 
                 latest_md = latest_audit_md_path(roadmap_path)
                 renderer = _audit_renderer_path()

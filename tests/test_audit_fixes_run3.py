@@ -289,6 +289,35 @@ class AuditRun3Tests(unittest.TestCase):
             self.assertIn("--permission-mode", grok_cmd)
             self.assertIn("plan", grok_cmd)
 
+    def test_readonly_audit_captures_stdout_report_when_agent_cannot_write_files(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `RM-01` Task\n")
+            helper = cli.base / "ro_agent.py"
+            helper.write_text(
+                "print('=== Phase 0: Security ===')\n"
+                "print('<<<AUDIT_REPORT_START>>>')\n"
+                "print('# Codebase Audit — repo — 2026-12-13')\n"
+                "print('')\n"
+                "print('## Bugs')\n"
+                "print('- [ ] **[1] [P1] Bug** — Captured from stdout')\n"
+                "print('      Details here.')\n"
+                "print('      Impact here.')\n"
+                "print('      📍 app.py:10')\n"
+                "print('<<<AUDIT_REPORT_END>>>')\n",
+                encoding="utf-8",
+            )
+            cli.env["ROADMAP_AGENT_CMD"] = f'"{sys.executable}" "{helper}"'
+            res = cli.run("audit", "--mode", "readonly", "--json", str(cli.roadmap), check=True)
+            out = json.loads(res.stdout)
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["findings_count"], 1)
+            rep = Path(out["report"])
+            self.assertTrue(rep.exists())
+            self.assertIn("Captured from stdout", rep.read_text(encoding="utf-8"))
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
