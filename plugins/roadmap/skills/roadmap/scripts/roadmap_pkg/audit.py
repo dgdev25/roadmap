@@ -2245,7 +2245,9 @@ def merge_and_push_audit_branch(
         )
         if m_res.returncode != 0:
             subprocess.run(["git", "-C", str(repo_root), "merge", "--abort"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-            subprocess.run(["git", "-C", str(repo_root), "checkout", target_branch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            restore_branch = cur_branch if cur_branch and cur_branch != "HEAD" else default_branch
+            if restore_branch and restore_branch != default_branch:
+                subprocess.run(["git", "-C", str(repo_root), "checkout", restore_branch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             err = (m_res.stderr or m_res.stdout or "merge conflict").strip()
             return {"ok": False, "error": f"Merge conflict integrating {target_branch} into {default_branch} (aborted): {err}"}
 
