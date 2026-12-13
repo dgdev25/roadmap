@@ -930,14 +930,22 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             elif path == "/api/commits/merge":
                 payload, ok = self._read_json_body(4096)
                 tid = str((payload or {}).get("id", "")).strip()
+                req_branch = str((payload or {}).get("branch", "")).strip()
                 if not ok or not tid or not re.match(r"^[A-Za-z0-9._-]+$", tid):
                     self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
                     return
-                with roadmap_lock(roadmap_path):
-                    merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, tid)
-                if not merged_ok:
-                    self._send_json(409, {"ok": False, "error": merge_err})
-                    return
+                if req_branch.startswith("audit/run-") or tid.upper().startswith("AUDIT-RUN-"):
+                    audit_branch = req_branch if req_branch.startswith("audit/run-") else ("audit/run-" + tid[len("AUDIT-RUN-"):].lower())
+                    res = merge_and_push_audit_branch(roadmap_path, branch=audit_branch, push=False)
+                    if not res.get("ok"):
+                        self._send_json(409, {"ok": False, "error": res.get("error", "Audit branch merge failed")})
+                        return
+                else:
+                    with roadmap_lock(roadmap_path):
+                        merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, tid)
+                    if not merged_ok:
+                        self._send_json(409, {"ok": False, "error": merge_err})
+                        return
                 regenerate()
                 self._send_json(200, {"ok": True, "id": tid, "head": git_short_head(repo_root)})
             elif path == "/api/agents":

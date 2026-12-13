@@ -605,10 +605,13 @@ function renderAll() {
     return;
   }
   const tagsHtml = (run.tags || []).map((t) => `<span class="badge ${tagBadgeClass(t)}">${esc(t)}</span>`).join("");
+  const isAuditRun = Boolean((run.branch || "").startsWith("audit/run-") || (run.id || "").toUpperCase().startsWith("AUDIT-RUN-"));
+  const ticketHref = isAuditRun ? "/" : `/#${encodeURIComponent(run.id)}`;
+  const openLabel = isAuditRun ? "Open Board" : "Open Ticket";
   hdrEl.innerHTML = `
     <div class="rh-row1">
       <div class="rh-title-wrap">
-        <a class="rh-ticket-link" href="/#${encodeURIComponent(run.id)}" title="Open ${esc(run.id)} on the Roadmap board">
+        <a class="rh-ticket-link" href="${ticketHref}" title="Open ${esc(run.id)} on the Roadmap board">
           <span class="rh-id">${esc(run.id)}</span>
           <span class="rh-title">${esc(run.title)}</span>
         </a>
@@ -616,7 +619,7 @@ function renderAll() {
         <span class="badge badge-${esc(run.state_tone || "gray")}">${esc(run.state)}</span>
       </div>
       <div class="rh-actions">
-        <a class="btn" href="/#${encodeURIComponent(run.id)}">Open Ticket</a>
+        <a class="btn" href="${ticketHref}">${openLabel}</a>
         ${run.unmerged ? `<button type="button" class="btn btn-primary" id="merge-run-btn">Merge to Main</button>` : ""}
       </div>
     </div>
@@ -648,7 +651,7 @@ function renderAll() {
         const resp = await fetch("/api/commits/merge", {
           method: "POST",
           headers: apiHeaders(),
-          body: JSON.stringify({ id: run.id }),
+          body: JSON.stringify({ id: run.id, branch: run.branch || "" }),
         });
         const data = await resp.json();
         if (!resp.ok || !data.ok) {

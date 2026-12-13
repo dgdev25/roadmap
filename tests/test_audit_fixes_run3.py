@@ -366,6 +366,49 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_commits_merge_actually_merges_audit_run_branch(self) -> None:
+        from _support import git
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `RM-01` Task\n")
+            git(cli.repo, "checkout", "-b", "audit/run-2026-12-13")
+            (cli.repo / "audit_fix.txt").write_text("fixed\n", encoding="utf-8")
+            git(cli.repo, "add", "audit_fix.txt")
+            git(cli.repo, "commit", "-m", "fix: audit fix")
+            git(cli.repo, "checkout", "main")
+            self.assertFalse((cli.repo / "audit_fix.txt").exists())
+
+            old = os.environ.get("ROADMAP_STATE_DIR")
+            os.environ["ROADMAP_STATE_DIR"] = str(cli.state)
+            try:
+                port, token, _, stop = _start_test_server(cli.roadmap)
+                try:
+                    headers = {
+                        "Host": f"127.0.0.1:{port}",
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "Sec-Fetch-Site": "same-origin",
+                        "Content-Type": "application/json",
+                        "X-Roadmap-Token": token,
+                    }
+                    payload = json.dumps({"id": "AUDIT-RUN-2026-12-13", "branch": "audit/run-2026-12-13"}).encode("utf-8")
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+                    conn.request("POST", "/api/commits/merge", body=payload, headers=headers)
+                    resp = conn.getresponse()
+                    data = json.loads(resp.read().decode("utf-8"))
+                    conn.close()
+                    self.assertEqual(resp.status, 200)
+                    self.assertTrue(data["ok"])
+                    self.assertTrue((cli.repo / "audit_fix.txt").exists())
+                finally:
+                    stop()
+            finally:
+                if old is None:
+                    os.environ.pop("ROADMAP_STATE_DIR", None)
+                else:
+                    os.environ["ROADMAP_STATE_DIR"] = old
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
