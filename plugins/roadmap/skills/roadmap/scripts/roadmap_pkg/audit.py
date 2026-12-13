@@ -420,10 +420,14 @@ def resolve_audit_md_path(roadmap_path: Path, rel_file: str | None = None) -> Pa
 
 
 def latest_audit_md_path(roadmap_path: Path) -> Path | None:
+    repo_root = roadmap_path.resolve().parent
     audits_dir = _audits_dir_for(roadmap_path)
-    if not audits_dir.exists() or audits_dir.is_symlink():
+    if not audits_dir.exists() or not _is_safe_contained_path(audits_dir, repo_root):
         return None
-    files = [p for p in audits_dir.glob("audit-*.md") if p.is_file() and not p.is_symlink()]
+    files = [
+        p for p in audits_dir.glob("audit-*.md")
+        if p.is_file() and _is_safe_contained_path(p, repo_root)
+    ]
     if not files:
         return None
     files.sort(key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
@@ -431,13 +435,14 @@ def latest_audit_md_path(roadmap_path: Path) -> Path | None:
 
 
 def previous_audit_md_path(roadmap_path: Path, exclude: Path | None = None) -> Path | None:
+    repo_root = roadmap_path.resolve().parent
     audits_dir = _audits_dir_for(roadmap_path)
-    if not audits_dir.exists() or audits_dir.is_symlink():
+    if not audits_dir.exists() or not _is_safe_contained_path(audits_dir, repo_root):
         return None
     excluded = exclude.resolve() if exclude else None
     files = [
         p for p in audits_dir.glob("audit-*.md")
-        if p.is_file() and not p.is_symlink() and (excluded is None or p.resolve() != excluded)
+        if p.is_file() and _is_safe_contained_path(p, repo_root) and (excluded is None or p.resolve() != excluded)
     ]
     if not files:
         return None
@@ -1406,7 +1411,7 @@ def _repo_context_snippet(repo_root: Path) -> str:
     except OSError:
         pass
     pkg = repo_root / "package.json"
-    if pkg.exists() and pkg.is_file():
+    if pkg.exists() and pkg.is_file() and _is_safe_contained_path(pkg, repo_root):
         try:
             data = json.loads(pkg.read_text(encoding="utf-8", errors="replace"))
             scripts = data.get("scripts")

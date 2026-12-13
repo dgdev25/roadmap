@@ -525,6 +525,26 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_symlinked_docs_and_package_json_rejected_by_audit_readers(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `RM-01` Task\n")
+            ext_docs = cli.base / "ext_docs"
+            (ext_docs / "audits").mkdir(parents=True, exist_ok=True)
+            (ext_docs / "audits" / "audit-2026-12-13.md").write_text("# External\n", encoding="utf-8")
+            ext_pkg = cli.base / "ext_pkg.json"
+            ext_pkg.write_text('{"scripts":{"secret":"echo SECRET_TOKEN"}}', encoding="utf-8")
+            try:
+                (cli.repo / "docs").symlink_to(ext_docs, target_is_directory=True)
+                (cli.repo / "package.json").symlink_to(ext_pkg)
+            except OSError:
+                self.skipTest("symlinks not supported")
+            self.assertIsNone(rm.latest_audit_md_path(cli.roadmap))
+            from roadmap_pkg.audit import _repo_context_snippet
+            self.assertNotIn("SECRET_TOKEN", _repo_context_snippet(cli.repo))
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
