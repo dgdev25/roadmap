@@ -256,7 +256,17 @@ def ensure_roadmap_gitignored(repo_root: Path) -> None:
         if exclude.exists() and exclude.is_file() and not exclude.is_symlink():
             cur = exclude.read_text(encoding="utf-8", errors="replace")
             existing = set(cur.splitlines())
-            missing = [pat for pat in (".roadmap/", "/mockups/*.html", "/mockups/**/*.html") if pat not in existing]
+            missing = [
+                pat
+                for pat in (
+                    ".roadmap/",
+                    "/mockups/*.html",
+                    "/mockups/**/*.html",
+                    "/docs/mockups/*.html",
+                    "/docs/mockups/**/*.html",
+                )
+                if pat not in existing
+            ]
             if missing:
                 sep = "" if (not cur or cur.endswith("\n")) else "\n"
                 with open(exclude, "a", encoding="utf-8") as fh:
