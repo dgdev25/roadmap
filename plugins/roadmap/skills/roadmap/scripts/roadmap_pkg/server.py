@@ -38,7 +38,6 @@ from .audit import (
     find_thin_tickets,
     get_audit_branch_status,
     import_audit_findings_to_roadmap,
-    latest_audit_md_path,
     merge_and_push_audit_branch,
     parse_latest_audit,
     resequence_backlog_dependencies,
@@ -82,7 +81,6 @@ from .parser import (
 from .runner import (
     CHAIN_DELAY_SECONDS,
     _detached_popen_kwargs,
-    _server_alive,
     active_run_info,
     active_runs_info,
     add_ticket_comment,

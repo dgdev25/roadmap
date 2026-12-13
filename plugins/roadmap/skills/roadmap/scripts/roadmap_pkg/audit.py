@@ -6,11 +6,9 @@ import datetime
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 from . import ROADMAP_SCRIPT, SKILL_ROOT, resolve_override
@@ -38,7 +36,6 @@ from .parser import (
 )
 from .runner import (
     _detached_popen_kwargs,
-    _format_stream_line,
     _pid_is_alive,
     _stream_process_output,
     _terminate_pid,
