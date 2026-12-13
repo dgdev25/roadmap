@@ -27,6 +27,7 @@ from .cli_models import (
     failover_candidates,
 )
 from .git_ops import (
+    _is_safe_worktree_path,
     auto_commit_and_push_roadmap,
     ensure_ticket_worktree,
     git_short_head,
@@ -173,13 +174,13 @@ def prune_orphan_worktrees(roadmap_path: Path, *, force: bool = False) -> list[s
     if not is_git_repo(repo_root):
         return []
     wt_root = repo_root / ".roadmap" / "worktrees"
-    if not wt_root.exists():
+    if not wt_root.exists() or not _is_safe_contained_path(wt_root, repo_root):
         return []
     items = {it.id.upper(): it for it in parse_roadmap(roadmap_path)}
     active_ids = {str(r.get("id", "")).upper() for r in active_runs_info(roadmap_path) if r.get("id")}
     removed: list[str] = []
     for entry in sorted(wt_root.iterdir()):
-        if not entry.is_dir() or entry.is_symlink():
+        if not entry.is_dir() or not _is_safe_worktree_path(repo_root, entry):
             continue
         eid = entry.name.upper()
         if eid in active_ids:
@@ -1107,7 +1108,7 @@ def _reap_finished_worktree(roadmap_path: Path, item_id: str) -> None:
             return
         repo_root = roadmap_path.resolve().parent
         wt = worktree_path_for(repo_root, item.id)
-        if not wt.exists():
+        if not wt.exists() or not _is_safe_worktree_path(repo_root, wt):
             return
         for args in (["worktree", "remove", "--force", str(wt)], ["worktree", "prune"],
                      ["branch", "-d", worktree_branch_for(item.id)]):

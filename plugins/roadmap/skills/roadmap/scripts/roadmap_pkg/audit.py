@@ -22,7 +22,12 @@ from .cli_models import (
     effective_roles,
     failover_candidates,
 )
-from .git_ops import is_git_repo, worktree_branch_for, worktree_path_for
+from .git_ops import (
+    _is_safe_worktree_path,
+    is_git_repo,
+    worktree_branch_for,
+    worktree_path_for,
+)
 from .parser import (
     CHECKBOX_RE,
     RoadmapItem,
@@ -2247,7 +2252,7 @@ def merge_and_push_audit_branch(
         # Remove any isolated audit worktree holding target_branch before deleting the branch
         wt_slug = target_branch.replace("/", "-")
         wt_path = repo_root / ".roadmap" / "worktrees" / wt_slug
-        if wt_path.exists():
+        if wt_path.exists() and _is_safe_worktree_path(repo_root, wt_path):
             subprocess.run(
                 [git_exe(), "-C", str(repo_root), "worktree", "remove", "--force", str(wt_path)],
                 stdout=subprocess.DEVNULL,

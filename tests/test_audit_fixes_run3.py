@@ -507,6 +507,24 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_worktree_cleanup_refuses_symlinked_worktrees_dir(self) -> None:
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [x] `WT-01` Done task\n")
+            ext_dir = cli.base / "ext_wt"
+            (ext_dir / "WT-01").mkdir(parents=True, exist_ok=True)
+            (cli.repo / ".roadmap").mkdir(parents=True, exist_ok=True)
+            try:
+                (cli.repo / ".roadmap" / "worktrees").symlink_to(ext_dir, target_is_directory=True)
+            except OSError:
+                self.skipTest("symlinks not supported")
+            self.assertEqual(rm.prune_orphan_worktrees(cli.roadmap, force=True), [])
+            from roadmap_pkg.runner import _reap_finished_worktree
+            _reap_finished_worktree(cli.roadmap, "WT-01")
+            self.assertTrue((ext_dir / "WT-01").exists())
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
