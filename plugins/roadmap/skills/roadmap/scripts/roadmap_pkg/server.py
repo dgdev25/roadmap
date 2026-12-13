@@ -709,6 +709,12 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         offset = 0
                         mid_file_seek = False
                     if size > offset:
+                        skipped_bytes = 0
+                        max_chunk = 262144
+                        if size - offset > max_chunk:
+                            skipped_bytes = (size - offset) - max_chunk
+                            offset = size - max_chunk
+                            mid_file_seek = True
                         with open(lp, "rb") as fh:
                             fh.seek(offset)
                             chunk = fh.read(size - offset)
@@ -717,6 +723,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         mid_file_seek = False
                         offset = size
                         batch = chunk.decode("utf-8", errors="replace").splitlines()
+                        if skipped_bytes > 0:
+                            batch.insert(0, f"... ({skipped_bytes // 1024} KiB of earlier log burst omitted) ...")
                         if len(batch) > 600:
                             batch = [f"... ({len(batch) - 600} earlier lines omitted) ..."] + batch[-600:]
                         if batch:
