@@ -2090,21 +2090,22 @@ async function applySelectedStale(action = "done") {
       }
       staleSelected.clear();
       renderStaleBanner();
+      const isArchive = action === "archive";
       if (markedIds.length && !errList.length) {
         closeStaleModal();
-        showToast(`Marked ${markedIds.length} stale ticket${markedIds.length === 1 ? "" : "s"} done: ${markedIds.join(", ")}.`);
+        showToast(`${isArchive ? "Archived" : "Marked"} ${markedIds.length} stale ticket${markedIds.length === 1 ? "" : "s"}${isArchive ? "" : " done"}: ${markedIds.join(", ")}.`);
       } else if (errList.length) {
         renderStaleModalBody();
-        showToast(`Marked ${markedIds.length} done; ${errList.length} error(s): ${errList[0].error || "failed"}`, "danger");
+        showToast(`${isArchive ? "Archived" : "Marked"} ${markedIds.length}${isArchive ? "" : " done"}; ${errList.length} error(s): ${errList[0].error || "failed"}`, "danger");
       } else {
         closeStaleModal();
       }
     } else {
-      showToast((d && d.error) || "Could not mark selected tickets done.", "danger");
+      showToast((d && d.error) || `Could not ${action === "archive" ? "archive" : "mark"} selected tickets${action === "archive" ? "" : " done"}.`, "danger");
       syncStaleApplyBtn();
     }
   } catch (_) {
-    showToast("Network error while marking tickets done.", "danger");
+    showToast(`Network error while ${action === "archive" ? "archiving" : "marking"} tickets${action === "archive" ? "" : " done"}.`, "danger");
     syncStaleApplyBtn();
   }
 }
