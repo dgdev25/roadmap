@@ -3424,6 +3424,7 @@ function renderDependencyCanvas(mount, list) {
         ed.classList.remove("hl", "edge-up", "edge-down", "dim");
         ed.setAttribute("marker-end", ed.dataset.baseMarker || "url(#arr-brand)");
       });
+      if (critActive) applyCriticalHighlight();
     };
     stage.appendChild(el);
     nodeEls.push(el);
@@ -3488,22 +3489,25 @@ function renderDependencyCanvas(mount, list) {
     warnEl.style.display = "inline-flex";
   }
   let critActive = false;
+  function applyCriticalHighlight() {
+    nodeEls.forEach((n) => {
+      const hit = critSet.has(n.dataset.id);
+      n.classList.toggle("up-hl", critActive && hit);
+      n.classList.toggle("dim", critActive && !hit);
+    });
+    edges.forEach((ed) => {
+      const hit = critSet.has(ed.dataset.from) && critSet.has(ed.dataset.to);
+      ed.classList.toggle("edge-up", critActive && hit);
+      ed.classList.toggle("dim", critActive && !hit);
+    });
+  }
   const critBtn = shell.querySelector("#z-crit");
   if (critBtn) {
     critBtn.onclick = () => {
       critActive = !critActive;
       critBtn.setAttribute("aria-pressed", String(critActive));
       critBtn.classList.toggle("active", critActive);
-      nodeEls.forEach((n) => {
-        const hit = critSet.has(n.dataset.id);
-        n.classList.toggle("up-hl", critActive && hit);
-        n.classList.toggle("dim", critActive && !hit);
-      });
-      edges.forEach((ed) => {
-        const hit = critSet.has(ed.dataset.from) && critSet.has(ed.dataset.to);
-        ed.classList.toggle("edge-up", critActive && hit);
-        ed.classList.toggle("dim", critActive && !hit);
-      });
+      applyCriticalHighlight();
     };
   }
 
