@@ -252,12 +252,24 @@ class SecurityBoundaryTests(unittest.TestCase):
 
     def test_invalid_server_json_port_is_ignored(self) -> None:
         repo = self.root / "badport"
-        (repo / ".roadmap").mkdir(parents=True)
-        (repo / ".roadmap" / "server.json").write_text(json.dumps({"port": '47950" onclick="alert(1)'}), encoding="utf-8")
+        repo.mkdir(parents=True)
         rm = repo / "ROADMAP.md"
         rm.write_text("# Roadmap\n\n## Core\n- [ ] RM-01 Task\n", encoding="utf-8")
+        sp = roadmap.server_state_path(rm)
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_text(json.dumps({"port": '47950" onclick="alert(1)'}), encoding="utf-8")
         _, meta, _ = roadmap.build_board_state(roadmap.parse_roadmap(rm), "badport", rm)
         self.assertIsNone(meta["server_url"])
+
+    def test_repo_local_pid_files_are_ignored(self) -> None:
+        repo = self.root / "pidrepo"
+        (repo / ".roadmap" / "runs").mkdir(parents=True)
+        rm = repo / "ROADMAP.md"
+        rm.write_text("# Roadmap\n\n## Core\n- [ ] RM-01 Task\n", encoding="utf-8")
+        (repo / ".roadmap" / "runs" / "audit-active.json").write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
+        (repo / ".roadmap" / "runs" / "RM-01-active.json").write_text(json.dumps({"pid": os.getpid(), "id": "RM-01"}), encoding="utf-8")
+        self.assertIsNone(roadmap.active_audit_info(rm))
+        self.assertEqual(roadmap.active_runs_info(rm), [])
 
 
 class WorktreeSafetyTests(unittest.TestCase):

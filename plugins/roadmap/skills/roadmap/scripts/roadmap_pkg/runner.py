@@ -48,7 +48,7 @@ from .storage import (
 )
 
 def server_state_path(roadmap_path: Path) -> Path:
-    return roadmap_path.resolve().parent / ".roadmap" / "server.json"
+    return user_state_dir_for(roadmap_path) / "server.json"
 
 
 def _server_alive(port: int, expected_roadmap: Path | None = None) -> bool:
@@ -382,20 +382,17 @@ def _pid_is_alive(pid: int) -> bool:
 
 
 def active_run_path_for(roadmap_path: Path, item_id: str) -> Path:
-    return runs_dir_for(roadmap_path) / f"{item_id}-active.json"
+    return user_state_dir_for(roadmap_path) / "runs" / f"{item_id}-active.json"
 
 
 def active_runs_info(roadmap_path: Path) -> list[dict]:
-    """Return all currently alive per-ticket runs (plus legacy active.json if present)."""
-    rdir = runs_dir_for(roadmap_path)
+    """Return all currently alive per-ticket runs from user_state_dir."""
+    rdir = user_state_dir_for(roadmap_path) / "runs"
     if not rdir.exists() or rdir.is_symlink():
         return []
     seen: set[str] = set()
     runs: list[dict] = []
     candidates = sorted(rdir.glob("*-active.json"))
-    legacy = rdir / "active.json"
-    if legacy.exists():
-        candidates.append(legacy)
     for ap in candidates:
         if not _is_safe_contained_path(ap, rdir):
             continue
@@ -1171,7 +1168,7 @@ def _run_ticket_pipeline(
             "branch": wt_branch,
         }
         ap = active_run_path_for(roadmap_path, item.id)
-        write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=rdir)
+        write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=ap.parent)
 
     _ensure_safe_target(log_path, rdir)
     try:
@@ -1593,7 +1590,7 @@ def spawn_agent_for_ticket(
             "roles": roles,
         }
         ap = active_run_path_for(roadmap_path, item.id)
-        _ensure_safe_target(ap, rdir)
+        _ensure_safe_target(ap, ap.parent)
         # Only write initial stub if the child has not already written richer state or exited.
         already_written = False
         if ap.exists():
@@ -1604,7 +1601,7 @@ def spawn_agent_for_ticket(
             except Exception:
                 pass
         if not already_written and proc.poll() is None:
-            write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=rdir)
+            write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=ap.parent)
         threading.Thread(target=proc.wait, daemon=True).start()
         return info
 

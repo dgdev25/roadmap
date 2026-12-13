@@ -53,6 +53,7 @@ from .storage import (
     roadmap_lock,
     runs_dir_for,
     save_config,
+    user_state_dir_for,
     write_text_atomic,
 )
 
@@ -61,7 +62,7 @@ def audit_log_path_for(roadmap_path: Path) -> Path:
 
 
 def audit_active_path_for(roadmap_path: Path) -> Path:
-    return runs_dir_for(roadmap_path) / "audit-active.json"
+    return user_state_dir_for(roadmap_path) / "runs" / "audit-active.json"
 
 
 def active_audit_info(roadmap_path: Path) -> dict | None:
@@ -2376,7 +2377,7 @@ def run_audit_task(
                     "focus": focus.strip(),
                     "started_at": started_at,
                 }
-                write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=rdir)
+                write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=ap.parent)
 
                 if norm_mode == "readonly":
                     lf.write(f"=== Running Audit ({actual_cli}{model_tag} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
@@ -2593,7 +2594,7 @@ def spawn_audit_task(
     }
     ap = audit_active_path_for(roadmap_path)
     if not ap.exists():
-        write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=rdir)
+        write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=ap.parent)
     return info
 
 
@@ -2602,16 +2603,7 @@ def cancel_active_audit(roadmap_path: Path) -> tuple[bool, str]:
     if not act:
         return False, "No active audit is running."
     pid = int(act.get("pid", 0))
-    try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-        else:
-            os.killpg(os.getpgid(pid), signal.SIGTERM)
-    except Exception:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except Exception:
-            pass
+    _terminate_pid(pid, group=True)
     ap = audit_active_path_for(roadmap_path)
     if ap.exists():
         try:
