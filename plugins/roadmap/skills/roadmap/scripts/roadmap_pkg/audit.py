@@ -723,6 +723,74 @@ def resequence_backlog_dependencies(roadmap_path: Path) -> dict:
     }
 
 
+def _extract_json_with_key(raw_out: str, expected_key: str, *, require_list: bool = False) -> dict | None:
+    """Extract the last JSON object containing `expected_key` from plain or stream-json CLI output."""
+    candidates = [raw_out]
+    for line in raw_out.splitlines():
+        s = line.strip()
+        if s.startswith("{") and s.endswith("}"):
+            try:
+                ev = json.loads(s)
+                if isinstance(ev, dict):
+                    if expected_key in ev and (not require_list or isinstance(ev[expected_key], list)):
+                        return ev
+                    txt = ev.get("result") or ev.get("text") or ""
+                    if isinstance(txt, str) and "{" in txt:
+                        candidates.append(txt)
+            except Exception:
+                pass
+    decoder = json.JSONDecoder()
+    needle = f'"{expected_key}"'
+    for cand in reversed(candidates):
+        if needle not in cand:
+            continue
+        pos = cand.find("{")
+        while pos != -1:
+            try:
+                obj, _end = decoder.raw_decode(cand, pos)
+                if isinstance(obj, dict) and expected_key in obj and (not require_list or isinstance(obj[expected_key], list)):
+                    return obj
+            except Exception:
+                pass
+            pos = cand.find("{", pos + 1)
+    return None
+
+
+def _run_planner_llm_json(
+    repo_root: Path,
+    cli: str,
+    model: str,
+    prompt: str,
+    expected_key: str,
+    *,
+    timeout: int = 90,
+    require_list: bool = False,
+) -> tuple[dict | None, str | None]:
+    """Run a read-only Planner CLI call and extract structured JSON containing `expected_key`."""
+    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
+    if _cmd_fn is command_for_cli:
+        resolved = _cmd_fn(cli, prompt, model=model, readonly=True) if model else _cmd_fn(cli, prompt, readonly=True)
+    else:
+        resolved = _cmd_fn(cli, prompt, model=model) if model else _cmd_fn(cli, prompt)
+    if not resolved:
+        return None, f"CLI '{cli}' unavailable."
+    _, cmd = resolved
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(repo_root),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            check=False,
+        )
+        raw_out = proc.stdout.decode("utf-8", errors="replace")
+    except Exception as exc:
+        return None, str(exc)
+    return _extract_json_with_key(raw_out, expected_key, require_list=require_list), None
+
+
 def resequence_backlog_llm(roadmap_path: Path) -> dict:
     """Run deterministic dependency wiring, then ask the Planner CLI for semantic edges & drift notes."""
     base = resequence_backlog_dependencies(roadmap_path)
@@ -760,57 +828,14 @@ def resequence_backlog_llm(roadmap_path: Path) -> dict:
         '"drift_notes": [{"id": "TICKET_X", "note": "short drift/duplicate note"}]}\n'
         "If none are needed, return {\"add_depends\": [], \"drift_notes\": []}."
     )
-    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-    if _cmd_fn is command_for_cli:
-        resolved = _cmd_fn(planner_cli, prompt, model=planner_model, readonly=True) if planner_model else _cmd_fn(planner_cli, prompt, readonly=True)
-    else:
-        resolved = _cmd_fn(planner_cli, prompt, model=planner_model) if planner_model else _cmd_fn(planner_cli, prompt)
-    if not resolved:
-        return base
-    _, cmd = resolved
-    try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(roadmap_path.resolve().parent),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=90,
-            check=False,
-        )
-        raw_out = proc.stdout.decode("utf-8", errors="replace")
-    except Exception:
-        return base
-
-    # Extract JSON payload (handles plain JSON or stream-json assistant text)
-    parsed_obj: dict | None = None
-    candidates = [raw_out]
-    for line in raw_out.splitlines():
-        s = line.strip()
-        if s.startswith("{") and s.endswith("}"):
-            try:
-                ev = json.loads(s)
-                if isinstance(ev, dict):
-                    if "add_depends" in ev:
-                        parsed_obj = ev
-                        break
-                    txt = ev.get("result") or ev.get("text") or ""
-                    if isinstance(txt, str) and "{" in txt:
-                        candidates.append(txt)
-            except Exception:
-                pass
-    if parsed_obj is None:
-        for cand in reversed(candidates):
-            m = re.search(r"\{[\s\S]*\"add_depends\"[\s\S]*\}", cand)
-            if m:
-                try:
-                    obj = json.loads(m.group(0))
-                    if isinstance(obj, dict):
-                        parsed_obj = obj
-                        break
-                except Exception:
-                    continue
-
+    parsed_obj, _err = _run_planner_llm_json(
+        roadmap_path.resolve().parent,
+        planner_cli,
+        planner_model,
+        prompt,
+        "add_depends",
+        timeout=90,
+    )
     if not parsed_obj:
         return base
 
@@ -1188,56 +1213,17 @@ def check_stale_tickets_llm(roadmap_path: Path) -> dict:
         '{"stale": [{"id": "TICKET_ID", "confidence": "high|medium", "reason": "short concrete reason", "sha": "optional short sha"}]}\n'
         'If no tickets look stale, return {"stale": []}.'
     )
-    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-    if _cmd_fn is command_for_cli:
-        resolved = _cmd_fn(planner_cli, prompt, model=planner_model, readonly=True) if planner_model else _cmd_fn(planner_cli, prompt, readonly=True)
-    else:
-        resolved = _cmd_fn(planner_cli, prompt, model=planner_model) if planner_model else _cmd_fn(planner_cli, prompt)
-    if not resolved:
+    parsed_obj, err = _run_planner_llm_json(
+        repo_root,
+        planner_cli,
+        planner_model,
+        prompt,
+        "stale",
+        timeout=90,
+        require_list=True,
+    )
+    if err is not None:
         return base
-    _, cmd = resolved
-    try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(repo_root),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=90,
-            check=False,
-        )
-        raw_out = proc.stdout.decode("utf-8", errors="replace")
-    except Exception:
-        return base
-
-    parsed_obj: dict | None = None
-    candidates = [raw_out]
-    for line in raw_out.splitlines():
-        s = line.strip()
-        if s.startswith("{") and s.endswith("}"):
-            try:
-                ev = json.loads(s)
-                if isinstance(ev, dict):
-                    if "stale" in ev and isinstance(ev["stale"], list):
-                        parsed_obj = ev
-                        break
-                    txt = ev.get("result") or ev.get("text") or ""
-                    if isinstance(txt, str) and "{" in txt:
-                        candidates.append(txt)
-            except Exception:
-                pass
-    if parsed_obj is None:
-        for cand in reversed(candidates):
-            m = re.search(r"\{[\s\S]*\"stale\"[\s\S]*\}", cand)
-            if m:
-                try:
-                    obj = json.loads(m.group(0))
-                    if isinstance(obj, dict) and isinstance(obj.get("stale"), list):
-                        parsed_obj = obj
-                        break
-                except Exception:
-                    continue
-
     if not parsed_obj:
         base["mode"] = "llm"
         base["message"] = f"{base['message']} (LLM review returned no structured findings.)"
@@ -1445,56 +1431,17 @@ def draft_ticket_enrichments(roadmap_path: Path, item_ids: list[str] | None = No
         '"title": "...", "story": "As a ..., I want ... so I can ...", '
         '"technical_context": "...", "files": ["path/file.ext"], "verify": "...", "guardrails": "..."}]}'
     )
-    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-    if _cmd_fn is command_for_cli:
-        resolved = _cmd_fn(cli, prompt, model=model, readonly=True) if model else _cmd_fn(cli, prompt, readonly=True)
-    else:
-        resolved = _cmd_fn(cli, prompt, model=model) if model else _cmd_fn(cli, prompt)
-    if not resolved:
-        return {"ok": False, "error": f"CLI '{cli}' unavailable for enrichment.", "drafts": [], "count": 0}
-    _, cmd = resolved
-    try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(repo_root),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=120,
-            check=False,
-        )
-        raw_out = proc.stdout.decode("utf-8", errors="replace")
-    except Exception as exc:
-        return {"ok": False, "error": f"Enrichment CLI failed: {exc}", "drafts": [], "count": 0}
-
-    parsed_obj: dict | None = None
-    candidates = [raw_out]
-    for line in raw_out.splitlines():
-        s = line.strip()
-        if s.startswith("{") and s.endswith("}"):
-            try:
-                ev = json.loads(s)
-                if isinstance(ev, dict):
-                    if "enriched" in ev and isinstance(ev["enriched"], list):
-                        parsed_obj = ev
-                        break
-                    txt = ev.get("result") or ev.get("text") or ""
-                    if isinstance(txt, str) and "{" in txt:
-                        candidates.append(txt)
-            except Exception:
-                pass
-    if parsed_obj is None:
-        for cand in reversed(candidates):
-            m = re.search(r"\{[\s\S]*\"enriched\"[\s\S]*\}", cand)
-            if m:
-                try:
-                    obj = json.loads(m.group(0))
-                    if isinstance(obj, dict) and isinstance(obj.get("enriched"), list):
-                        parsed_obj = obj
-                        break
-                except Exception:
-                    continue
-
+    parsed_obj, err = _run_planner_llm_json(
+        repo_root,
+        cli,
+        model,
+        prompt,
+        "enriched",
+        timeout=120,
+        require_list=True,
+    )
+    if err is not None:
+        return {"ok": False, "error": f"Enrichment CLI failed: {err}", "drafts": [], "count": 0}
     if not parsed_obj:
         return {
             "ok": False,
