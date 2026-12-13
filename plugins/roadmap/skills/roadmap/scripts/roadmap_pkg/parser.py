@@ -136,27 +136,40 @@ def analyze_dependencies(items: list[RoadmapItem]) -> dict:
                 q.append(v)
     cycle_ids = [by_id[uid].id for uid, deg in indeg.items() if deg > 0]
 
-    # Longest open dependency chain (ignoring cycles)
+    # Longest open dependency chain (iterative topological DP — O(V+E), no RecursionError)
     open_ids = {it.id.upper() for it in items if it.status not in ("done", "archived") and it.id not in cycle_ids}
-    memo: dict[str, list[str]] = {}
-
-    def longest_from(uid: str) -> list[str]:
-        if uid in memo:
-            return memo[uid]
-        best: list[str] = []
+    open_indeg: dict[str, int] = {uid: 0 for uid in open_ids}
+    for uid in open_ids:
         for ch in children.get(uid, []):
             if ch in open_ids:
-                cand = longest_from(ch)
-                if len(cand) > len(best):
-                    best = cand
-        memo[uid] = [by_id[uid].id] + best
-        return memo[uid]
-
+                open_indeg[ch] += 1
+    topo: list[str] = [uid for uid, deg in open_indeg.items() if deg == 0]
+    t_idx = 0
+    while t_idx < len(topo):
+        u = topo[t_idx]
+        t_idx += 1
+        for ch in children.get(u, []):
+            if ch in open_ids:
+                open_indeg[ch] -= 1
+                if open_indeg[ch] == 0:
+                    topo.append(ch)
+    best_len: dict[str, int] = {}
+    next_hop: dict[str, str | None] = {}
+    for uid in reversed(topo):
+        b_len = 1
+        b_next: str | None = None
+        for ch in children.get(uid, []):
+            if ch in best_len and best_len[ch] + 1 > b_len:
+                b_len = best_len[ch] + 1
+                b_next = ch
+        best_len[uid] = b_len
+        next_hop[uid] = b_next
+    best_start = max(best_len, key=lambda u: best_len[u], default=None)
     critical_path: list[str] = []
-    for uid in open_ids:
-        chain = longest_from(uid)
-        if len(chain) > len(critical_path):
-            critical_path = chain
+    cur_u = best_start
+    while cur_u is not None:
+        critical_path.append(by_id[cur_u].id)
+        cur_u = next_hop.get(cur_u)
 
     return {
         "missing_deps": missing_deps,
@@ -638,7 +651,7 @@ _FILE_LOC_TOKEN_RE = re.compile(
     r"^(?:\./)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8}(?::\d+(?:(?:,|-)\d+)*)?$"
 )
 _USER_STORY_RE = re.compile(r"^as\s+(?:a|an)\s+.+,\s*i\s+want\b", re.IGNORECASE)
-_INLINE_REPRO_RE = re.compile(r"\s*\(repro:\s*([^)]+)\)\.?\s*$", re.IGNORECASE)
+_INLINE_REPRO_RE = re.compile(r"\(repro:\s*([^)]+)\)\.?\s*$", re.IGNORECASE)
 
 
 def _split_file_loc_list(raw: str) -> list[str]:

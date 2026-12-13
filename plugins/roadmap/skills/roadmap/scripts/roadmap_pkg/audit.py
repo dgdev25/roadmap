@@ -495,7 +495,7 @@ def delete_all_audit_reports(roadmap_path: Path) -> tuple[bool, str, list[str]]:
 
 
 _FILE_PATH_RE = re.compile(
-    r"(?:`|\b)([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})(?::\d+)?(?:`|\b)"
+    r"(?<![A-Za-z0-9_./-])`?([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})(?::\d+)?(?:`|\b)"
 )
 
 
@@ -855,7 +855,7 @@ def resequence_backlog_llm(roadmap_path: Path) -> dict:
 
 
 _STALE_PATH_RE = re.compile(
-    r"(?<!://)(?:`|\b)((?:\./)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})(:\d+)?(?:`|\b)"
+    r"(?<!://)(?<![A-Za-z0-9_./-])`?((?:\./)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})(:\d+)?(?:`|\b)"
 )
 _CREATE_VERB_RE = re.compile(
     r"\b(?:add|adding|create|creating|new|write|writing|introduce|introducing|scaffold|scaffolding|generate|generating|save|saving|output)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+)?(?:file\s+)?$",
