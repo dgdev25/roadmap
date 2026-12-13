@@ -492,25 +492,35 @@ function renderFileRow(f, sha) {
   `;
 }
 
-async function loadFileDiff(sha, filePath, boxEl) {
-  const key = `${sha}::${filePath}`;
+async function loadFileDiff(shaSpec, filePath, boxEl) {
+  const shas = String(shaSpec || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const key = `${shas.join(",")}::${filePath}`;
   if (diffCache.has(key)) {
     boxEl.innerHTML = diffCache.get(key);
     return;
   }
   boxEl.innerHTML = `<div class="dl dl-meta">Loading diff...</div>`;
   try {
-    const u = `/api/commits/diff?sha=${encodeURIComponent(sha)}&file=${encodeURIComponent(filePath)}`;
-    const r = await fetch(u, { cache: "no-store" });
-    const d = await r.json();
-    if (!r.ok || !d.ok) {
-      boxEl.innerHTML = `<div class="dl dl-del">${esc(d.error || "Could not load diff")}</div>`;
-      return;
+    const chunks = [];
+    for (const sha of shas) {
+      const u = `/api/commits/diff?sha=${encodeURIComponent(sha)}&file=${encodeURIComponent(filePath)}`;
+      const r = await fetch(u, { cache: "no-store" });
+      const d = await r.json();
+      if (!r.ok || !d.ok) {
+        chunks.push(`<div class="dl dl-del">${esc(d.error || `Could not load diff for ${sha.slice(0, 7)}`)}</div>`);
+        continue;
+      }
+      if (shas.length > 1) {
+        chunks.push(`<div class="dl dl-meta">=== Commit ${esc(sha.slice(0, 7))} ===</div>`);
+      }
+      chunks.push(
+        (d.lines || []).length
+          ? d.lines.map((l) => `<div class="dl dl-${esc(l.t)}">${esc(l.s)}</div>`).join("") +
+            (d.truncated ? `<div class="dl dl-meta">... diff truncated at 60 KB ...</div>` : "")
+          : `<div class="dl dl-meta">(Binary file or empty diff)</div>`,
+      );
     }
-    const html = (d.lines || []).length
-      ? d.lines.map((l) => `<div class="dl dl-${esc(l.t)}">${esc(l.s)}</div>`).join("") +
-        (d.truncated ? `<div class="dl dl-meta">... diff truncated at 60 KB ...</div>` : "")
-      : `<div class="dl dl-meta">(Binary file or empty diff)</div>`;
+    const html = chunks.join("") || `<div class="dl dl-meta">(No diff available)</div>`;
     diffCache.set(key, html);
     boxEl.innerHTML = html;
   } catch (_) {
@@ -670,7 +680,7 @@ function renderContent(run) {
   if (activeTab === "files") {
     const files = aggregateFiles(run).filter((f) => !q || f.path.toLowerCase().includes(q));
     area.innerHTML = files.length
-      ? `<div class="file-list">${files.map((f) => renderFileRow(f, f.shas[0])).join("")}</div>`
+      ? `<div class="file-list">${files.map((f) => renderFileRow(f, f.shas.join(","))).join("")}</div>`
       : `<div class="empty-box">${run.file_count ? "No files match this filter." : "No changed files recorded yet."}</div>`;
     bindFileToggles(area);
     return;
