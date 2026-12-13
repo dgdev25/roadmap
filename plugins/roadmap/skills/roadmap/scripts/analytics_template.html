@@ -402,7 +402,8 @@ function renderBurndown(bd) {
   const dotsShip = shipped.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="3.5" fill="var(--green)"><title>${esc(days[i])}: ${v} shipped</title></circle>`).join("");
 
   const lastOpen = open[n - 1] || 0;
-  const projLine = lastOpen > 0
+  const recentShipped = (shipped[n - 1] || 0) - (shipped[0] || 0);
+  const projLine = (lastOpen > 0 && recentShipped > 0)
     ? `<line x1="${x(n - 1)}" y1="${y(lastOpen)}" x2="${W - 4}" y2="${y(0)}" stroke="var(--amber)" stroke-width="2" stroke-dasharray="5,4" opacity="0.85" />`
     : "";
 
@@ -522,10 +523,10 @@ function renderThroughput(daily) {
     const cx = padL + i * step + step / 2;
     let curY = H - padB;
     const parts = [
-      { v: row.bug,  c: "#FCA5A5" },
-      { v: row.feat, c: "#FB923C" },
-      { v: row.sec,  c: "#4C9AFF" },
-      { v: row.ops || 0, c: "#94A3B8" }
+      { v: row.bug,  c: "var(--red)" },
+      { v: row.feat, c: "var(--orange)" },
+      { v: row.sec,  c: "var(--brand)" },
+      { v: row.ops || 0, c: "var(--ink-muted)" }
     ];
     let rects = "";
     for (const p of parts) {
@@ -539,6 +540,12 @@ function renderThroughput(daily) {
   }).join("");
 
   document.getElementById("throughput-svg").innerHTML = `
+    <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--ink-muted);margin-bottom:6px;">
+      <span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--red);margin-right:4px;"></span>Bugs</span>
+      <span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--orange);margin-right:4px;"></span>Features</span>
+      <span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--brand);margin-right:4px;"></span>Security</span>
+      <span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--ink-muted);margin-right:4px;"></span>Ops/Misc</span>
+    </div>
     <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
       <line x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}" stroke="var(--ink-border)" />
       ${bars}
