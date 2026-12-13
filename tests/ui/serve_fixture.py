@@ -8,6 +8,7 @@ Terminating this process stops the server and deletes the repository.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -131,7 +132,8 @@ def main() -> int:
         except OSError:
             pass
         shutdown()
-    print(json.dumps({"url": url, "repo": str(repo), "roadmap": str(repo / "ROADMAP.md")}), flush=True)
+    state_runs_dir = str((tmp / "state") / "roadmap" / hashlib.sha256(str((repo / "ROADMAP.md").resolve()).encode("utf-8")).hexdigest()[:16] / "runs")
+    print(json.dumps({"url": url, "repo": str(repo), "roadmap": str(repo / "ROADMAP.md"), "stateRunsDir": state_runs_dir}), flush=True)
     try:
         # Exit when the parent closes our stdin (works on every OS, even if signals are not delivered).
         sys.stdin.read()

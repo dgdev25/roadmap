@@ -47,6 +47,7 @@ from .audit import (
     spawn_audit_task,
 )
 from .cli_models import (
+    git_exe,
     _sanitize_model_id,
     allowed_clis_for_role,
     detect_installed_clis,
@@ -75,6 +76,7 @@ from .parser import (
     _extract_story,
     _extract_structured_sections,
     add_roadmap_ticket,
+    update_roadmap_ticket,
     analyze_dependencies,
     parse_roadmap,
     set_item_status,
@@ -91,10 +93,12 @@ from .runner import (
     ensure_auto_started,
     find_ticket_mockups,
     last_stopped_stage,
+    list_worktrees_status,
     load_pending_chain,
     load_run_statuses,
     load_ticket_comments,
     plan_path_for,
+    prune_orphan_worktrees,
     resolve_ticket_mockup,
     resume_ticket,
     server_state_path,
@@ -169,6 +173,54 @@ def _hashed_inline_csp(html_str: str) -> str:
     )
 
 
+_BOARD_CACHE_LOCK = threading.Lock()
+_CLI_CACHE: dict[str, tuple[float, list[str]]] = {}
+_COMMIT_SUMMARY_CACHE: dict[str, tuple[float, tuple, dict]] = {}
+
+
+def _cached_installed_clis() -> list[str]:
+    path_env = os.environ.get("PATH", "")
+    now = time.monotonic()
+    with _BOARD_CACHE_LOCK:
+        hit = _CLI_CACHE.get(path_env)
+        if hit and (now - hit[0]) < 10.0:
+            return list(hit[1])
+    found = detect_installed_clis()
+    with _BOARD_CACHE_LOCK:
+        _CLI_CACHE.clear()
+        _CLI_CACHE[path_env] = (now, list(found))
+    return found
+
+
+def _git_state_sig(repo_root: Path) -> tuple[int, int]:
+    head_ns = 0
+    refs_ns = 0
+    try:
+        head_p = repo_root / ".git" / "HEAD"
+        if head_p.exists():
+            head_ns = head_p.stat().st_mtime_ns
+        refs_p = repo_root / ".git" / "refs" / "heads"
+        if refs_p.exists():
+            refs_ns = refs_p.stat().st_mtime_ns
+    except OSError:
+        pass
+    return (head_ns, refs_ns)
+
+
+def _cached_commit_summary(repo_root: Path, items: list[RoadmapItem]) -> dict:
+    key = str(repo_root)
+    sig = (_git_state_sig(repo_root), tuple((it.id, it.status) for it in items))
+    now = time.monotonic()
+    with _BOARD_CACHE_LOCK:
+        hit = _COMMIT_SUMMARY_CACHE.get(key)
+        if hit and hit[1] == sig and (now - hit[0]) < 5.0:
+            return hit[2]
+    summary = summarize_run_commits(repo_root, items)
+    with _BOARD_CACHE_LOCK:
+        _COMMIT_SUMMARY_CACHE[key] = (now, sig, summary)
+    return summary
+
+
 def build_board_state(
     items: list[RoadmapItem],
     project_name: str,
@@ -221,7 +273,7 @@ def build_board_state(
         enriched.append(row)
 
     cfg = load_config(roadmap_path)
-    installed = detect_installed_clis()
+    installed = _cached_installed_clis()
     roles = effective_roles(cfg, installed)
     active_runs = active_runs_info(roadmap_path)
     run_info = active_runs[0] if active_runs else None
@@ -262,7 +314,7 @@ def build_board_state(
         "server_url": srv_url,
         "api_token": api_token,
         "dep_analysis": analyze_dependencies(items),
-        "commit_summary": summarize_run_commits(roadmap_path.resolve().parent, items),
+        "commit_summary": _cached_commit_summary(roadmap_path.resolve().parent, items),
     }
     fp_payload = json.dumps(
         {
@@ -445,6 +497,9 @@ class _BoardHTTPServer(ThreadingHTTPServer):
 
 
 def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
+    if roadmap_path.is_symlink():
+        print(f"Refusing to serve symlinked ROADMAP.md: {roadmap_path}", file=sys.stderr)
+        return 1
     repo_root = roadmap_path.resolve().parent
     board_path = repo_root / ".roadmap" / "board.html"
     session_token = secrets.token_urlsafe(32)
@@ -455,6 +510,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
 
     last_written_fp: list[str | None] = [None]
     startup_stale_ref: list[dict | None] = [None]
+    audit_html_cache: dict[str, tuple[tuple[int, int], bytes, str]] = {}
+    audit_html_lock = threading.Lock()
     if load_config(roadmap_path).get("check_stale_on_startup", False):
         try:
             startup_stale_ref[0] = check_stale_tickets(roadmap_path)
@@ -655,6 +712,12 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         offset = 0
                         mid_file_seek = False
                     if size > offset:
+                        skipped_bytes = 0
+                        max_chunk = 262144
+                        if size - offset > max_chunk:
+                            skipped_bytes = (size - offset) - max_chunk
+                            offset = size - max_chunk
+                            mid_file_seek = True
                         with open(lp, "rb") as fh:
                             fh.seek(offset)
                             chunk = fh.read(size - offset)
@@ -663,6 +726,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         mid_file_seek = False
                         offset = size
                         batch = chunk.decode("utf-8", errors="replace").splitlines()
+                        if skipped_bytes > 0:
+                            batch.insert(0, f"... ({skipped_bytes // 1024} KiB of earlier log burst omitted) ...")
                         if len(batch) > 600:
                             batch = [f"... ({len(batch) - 600} earlier lines omitted) ..."] + batch[-600:]
                         if batch:
@@ -702,6 +767,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 )
                 meta.pop("api_token", None)
                 self._send_json(200, {"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")})
+            elif path == "/api/worktrees":
+                self._send_json(200, {"ok": True, "worktrees": list_worktrees_status(roadmap_path)})
             elif path == "/api/models":
                 qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 force = qs.get("refresh", ["0"])[0] in ("1", "true", "yes")
@@ -721,28 +788,45 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 if latest_md:
                     hp = latest_md.with_suffix(".html")
                     body: bytes | None = None
+                    csp_hdr: str | None = None
                     renderer = _audit_renderer_path()
                     if renderer.exists() and _is_safe_contained_path(latest_md, repo_root):
+                        cache_key = str(latest_md.resolve())
                         try:
-                            with tempfile.TemporaryDirectory(prefix="roadmap-audit-html-") as td:
-                                out_html = Path(td).resolve() / (re.sub(r"[^A-Za-z0-9._-]+", "-", hp.name) or "audit-report.html")
-                                res = subprocess.run(
-                                    [sys.executable, str(renderer), str(latest_md), "--out", str(out_html)],
-                                    cwd=str(repo_root),
-                                    stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL,
-                                    timeout=20,
-                                    check=False,
-                                )
-                                if res.returncode == 0 and out_html.exists() and not out_html.is_symlink():
-                                    body = out_html.read_bytes()
-                        except Exception:
-                            body = None
+                            st = latest_md.stat()
+                            sig = (st.st_mtime_ns, st.st_size)
+                        except OSError:
+                            sig = None
+                        if sig is not None:
+                            with audit_html_lock:
+                                cached = audit_html_cache.get(cache_key)
+                                if cached and cached[0] == sig:
+                                    body, csp_hdr = cached[1], cached[2]
+                        if body is None:
+                            try:
+                                with tempfile.TemporaryDirectory(prefix="roadmap-audit-html-") as td:
+                                    out_html = Path(td).resolve() / (re.sub(r"[^A-Za-z0-9._-]+", "-", hp.name) or "audit-report.html")
+                                    res = subprocess.run(
+                                        [sys.executable, str(renderer), str(latest_md), "--out", str(out_html)],
+                                        cwd=str(repo_root),
+                                        stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL,
+                                        timeout=20,
+                                        check=False,
+                                    )
+                                    if res.returncode == 0 and out_html.exists() and not out_html.is_symlink():
+                                        body = out_html.read_bytes()
+                                        csp_hdr = _hashed_inline_csp(body.decode("utf-8", "replace"))
+                                        if sig is not None:
+                                            with audit_html_lock:
+                                                audit_html_cache[cache_key] = (sig, body, csp_hdr)
+                            except Exception:
+                                body = None
                     if body is not None:
                         self.send_response(200)
                         self.send_header("Content-Type", "text/html; charset=utf-8")
                         self.send_header("Content-Length", str(len(body)))
-                        self.send_header("Content-Security-Policy", _hashed_inline_csp(body.decode("utf-8", "replace")))
+                        self.send_header("Content-Security-Policy", csp_hdr or _hashed_inline_csp(body.decode("utf-8", "replace")))
                         if download:
                             safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", hp.name) or "audit-report.html"
                             self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
@@ -793,8 +877,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     wt = worktree_path_for(repo_root, tid)
                     if wt.exists() and not wt.is_symlink():
                         source = f"worktree:{worktree_branch_for(tid)}"
-                        st = subprocess.run(["git", "-C", str(wt), "diff", "--stat", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
-                        log_diff = subprocess.run(["git", "-C", str(repo_root), "diff", "--stat", f"HEAD...{worktree_branch_for(tid)}"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+                        st = subprocess.run([git_exe(), "-C", str(wt), "diff", "--stat", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+                        log_diff = subprocess.run([git_exe(), "-C", str(repo_root), "diff", "--stat", f"HEAD...{worktree_branch_for(tid)}"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
                         parts = [p.strip() for p in (log_diff.stdout, st.stdout) if p and p.strip()]
                         diff_txt = "\n\n".join(parts)[:32768]
                     else:
@@ -805,7 +889,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                             sha = _extract_completed_sha(comp_sum)
                             if sha and re.fullmatch(r"[0-9a-fA-F]{6,40}", sha):
                                 source = f"commit:{sha}"
-                                sh = subprocess.run(["git", "-C", str(repo_root), "show", "--stat", "--oneline", sha], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+                                sh = subprocess.run([git_exe(), "-C", str(repo_root), "show", "--stat", "--oneline", sha], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
                                 diff_txt = (sh.stdout or "").strip()[:32768]
                 self._send_json(200, {"ok": True, "id": tid, "source": source, "diff": diff_txt})
             elif path.startswith("/api/mockup/"):
@@ -926,14 +1010,22 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             elif path == "/api/commits/merge":
                 payload, ok = self._read_json_body(4096)
                 tid = str((payload or {}).get("id", "")).strip()
+                req_branch = str((payload or {}).get("branch", "")).strip()
                 if not ok or not tid or not re.match(r"^[A-Za-z0-9._-]+$", tid):
                     self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
                     return
-                with roadmap_lock(roadmap_path):
-                    merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, tid)
-                if not merged_ok:
-                    self._send_json(409, {"ok": False, "error": merge_err})
-                    return
+                if req_branch.startswith("audit/run-") or tid.upper().startswith("AUDIT-RUN-"):
+                    audit_branch = req_branch if req_branch.startswith("audit/run-") else ("audit/run-" + tid[len("AUDIT-RUN-"):].lower())
+                    res = merge_and_push_audit_branch(roadmap_path, branch=audit_branch, push=False)
+                    if not res.get("ok"):
+                        self._send_json(409, {"ok": False, "error": res.get("error", "Audit branch merge failed")})
+                        return
+                else:
+                    with roadmap_lock(roadmap_path):
+                        merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, tid)
+                    if not merged_ok:
+                        self._send_json(409, {"ok": False, "error": merge_err})
+                        return
                 regenerate()
                 self._send_json(200, {"ok": True, "id": tid, "head": git_short_head(repo_root)})
             elif path == "/api/agents":
@@ -987,7 +1079,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         sc = [s for s in (str(x).strip().lower() for x in ain["scope"]) if s in ("bugs", "refactor", "features")]
                         if sc:
                             ac["scope"] = sc
-                    if str(ain.get("depth", "")).strip().lower() in ("quick", "deep"):
+                    if str(ain.get("depth", "")).strip().lower() in ("quick", "standard", "deep"):
                         ac["depth"] = str(ain["depth"]).strip().lower()
                     updates["audit"] = ac
                 saved = save_config(roadmap_path, updates)
@@ -1011,7 +1103,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 })
             elif path == "/api/tickets/add":
                 incoming, ok = self._read_json_body(16384)
-                if not ok:
+                if not ok or incoming is None:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
                     return
                 res = add_roadmap_ticket(
                     roadmap_path,
@@ -1026,7 +1119,30 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     self._send_json(400, res)
                     return
                 regenerate()
-                self._send_json(200, {**res, "state": build_board_state(roadmap_path)})
+                items = parse_roadmap(roadmap_path)
+                enriched, meta, _ = build_board_state(
+                    items,
+                    repo_root.name,
+                    roadmap_path,
+                    api_token=None,
+                    startup_stale=startup_stale_ref[0],
+                )
+                meta.pop("api_token", None)
+                self._send_json(200, {**res, "state": {"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")}})
+            elif path == "/api/worktrees/prune":
+                incoming, _ = self._read_json_body(2048, allow_empty=True)
+                force = bool((incoming or {}).get("force", False))
+                removed = prune_orphan_worktrees(roadmap_path, force=force)
+                regenerate()
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "removed": removed,
+                        "count": len(removed),
+                        "worktrees": list_worktrees_status(roadmap_path),
+                    },
+                )
             elif path == "/api/resequence":
                 incoming, _ = self._read_json_body(4096, allow_empty=True)
                 incoming = incoming or {}
@@ -1097,7 +1213,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         had_branch = is_git_repo(repo_root) and (
                             worktree_path_for(repo_root, match_it.id).exists()
                             or subprocess.run(
-                                ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+                                [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
                                 check=False,
                             ).returncode == 0
                         )
@@ -1234,6 +1350,29 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     return
                 regenerate()
                 self._send_json(200, res)
+            elif path.startswith("/api/ticket/") and path.endswith("/edit"):
+                tid = urllib.parse.unquote(path[len("/api/ticket/") : -len("/edit")]).strip()
+                if not tid or not re.fullmatch(r"[A-Za-z0-9._-]+", tid):
+                    self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
+                    return
+                incoming, ok = self._read_json_body(16384)
+                if not ok or incoming is None:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                    return
+                raw_tags = incoming.get("tags")
+                raw_deps = incoming.get("depends")
+                res = update_roadmap_ticket(
+                    roadmap_path,
+                    tid,
+                    title=incoming.get("title") if "title" in incoming else None,
+                    tags=raw_tags if isinstance(raw_tags, list) else None,
+                    depends=raw_deps if isinstance(raw_deps, list) else None,
+                )
+                if not res.get("ok"):
+                    self._send_json(400, res)
+                    return
+                regenerate()
+                self._send_json(200, res)
             elif path.startswith("/api/ticket/") and path.endswith("/comments"):
                 tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/comments")].strip("/"))).name
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", tid):
@@ -1294,7 +1433,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         had_branch = is_git_repo(repo_root) and (
                             worktree_path_for(repo_root, match_it.id).exists()
                             or subprocess.run(
-                                ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+                                [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
                                 check=False,
                             ).returncode == 0
                         )
@@ -1398,7 +1537,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         set_item_status(roadmap_path, item.id, "in_progress", None, None)
                 if was_blocked:
                     try:
-                        blk_reason, blk_resolve = _extract_blocked_block(item.details)
+                        blk_reason, blk_resolve, _ = _extract_blocked_block(item.details)
                         blk_reason = blk_reason or item.blocked_reason
                         blk_resolve = blk_resolve or item.blocked_resolve
                         blk_parts = []

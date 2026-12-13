@@ -401,8 +401,15 @@ def run_doctor(*, as_json: bool = False, fix: bool = False, assume_yes: bool = F
                         print(f"  skipped: {cmd}", file=out)
                         continue
                 print(f"  running: {cmd}", file=out)
+                exec_argv = list(argv)
+                if runner is subprocess.run and exec_argv and not Path(exec_argv[0]).is_absolute():
+                    resolved_bin = which_safe(exec_argv[0])
+                    if not resolved_bin:
+                        print(f"  failed: executable not found on system PATH: {exec_argv[0]}", file=out)
+                        return 1
+                    exec_argv[0] = resolved_bin
                 try:
-                    rc = runner(argv).returncode
+                    rc = runner(exec_argv).returncode
                 except OSError as exc:
                     print(f"  failed: {exc}", file=out)
                     rc = 1

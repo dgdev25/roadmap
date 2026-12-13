@@ -73,11 +73,11 @@ def _ensure_safe_target(path: Path, allowed_root: Path) -> None:
 
 def write_text_atomic(path: Path, text: str, *, allowed_root: Path | None = None) -> None:
     """Atomically write UTF-8 text via mkstemp + os.replace, refusing symlinks."""
-    path.parent.mkdir(parents=True, exist_ok=True)
     if allowed_root is not None:
         _ensure_safe_target(path, allowed_root)
     elif path.is_symlink():
         raise ValueError(f"Refusing to overwrite symlink: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
     with _FILE_LOCK:
         fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-", suffix=".tmp")
         try:

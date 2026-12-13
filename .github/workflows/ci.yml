@@ -61,6 +61,18 @@ jobs:
                       fh.write(js)
                   subprocess.check_call(["node", "--check", fh.name])
                   print(f"ok  {tpl.name} <script #{i}>")
+          import importlib.util
+          spec = importlib.util.spec_from_file_location(
+              "render_audit_html",
+              pathlib.Path("plugins/roadmap/skills/roadmap/audit/scripts/render_audit_html.py"),
+          )
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          report_js = mod.REPORT_JS.replace("__LIVE_JS_NAME__", "live.js")
+          with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as fh:
+              fh.write(report_js)
+          subprocess.check_call(["node", "--check", fh.name])
+          print("ok  render_audit_html.py REPORT_JS")
           EOF
 
   plugin:

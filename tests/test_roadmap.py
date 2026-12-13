@@ -1099,6 +1099,9 @@ class PlanApprovalGateTests(unittest.TestCase):
             blocked_reason="Waiting on credentials",
             blocked_resolve="Add credentials to .env",
         )
+        fb = roadmap.feedback_path_for(self.rm, "PL-01")
+        fb.parent.mkdir(parents=True, exist_ok=True)
+        fb.write_text("- [2026-12-13T00:00:00Z] [PLAN APPROVED] Approved\n", encoding="utf-8")
         stages_run: list[str] = []
 
         def fake_cmd(cli: str, prompt: str):

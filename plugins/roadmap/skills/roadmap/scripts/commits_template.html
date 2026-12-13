@@ -412,7 +412,8 @@ function esc(s) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function apiHeaders() {
@@ -430,10 +431,26 @@ function toast(msg) {
 }
 
 function copyText(text, label) {
+  const fallbackCopy = () => {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = String(text || "");
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand && document.execCommand("copy");
+      ta.remove();
+      toast(ok ? label : "Could not copy to clipboard");
+    } catch (_) {
+      toast("Could not copy to clipboard");
+    }
+  };
   if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(() => toast(label)).catch(() => toast(label));
+    navigator.clipboard.writeText(text).then(() => toast(label)).catch(fallbackCopy);
   } else {
-    toast(label);
+    fallbackCopy();
   }
 }
 
@@ -605,10 +622,13 @@ function renderAll() {
     return;
   }
   const tagsHtml = (run.tags || []).map((t) => `<span class="badge ${tagBadgeClass(t)}">${esc(t)}</span>`).join("");
+  const isAuditRun = Boolean((run.branch || "").startsWith("audit/run-") || (run.id || "").toUpperCase().startsWith("AUDIT-RUN-"));
+  const ticketHref = isAuditRun ? "/" : `/#${encodeURIComponent(run.id)}`;
+  const openLabel = isAuditRun ? "Open Board" : "Open Ticket";
   hdrEl.innerHTML = `
     <div class="rh-row1">
       <div class="rh-title-wrap">
-        <a class="rh-ticket-link" href="/#${encodeURIComponent(run.id)}" title="Open ${esc(run.id)} on the Roadmap board">
+        <a class="rh-ticket-link" href="${ticketHref}" title="Open ${esc(run.id)} on the Roadmap board">
           <span class="rh-id">${esc(run.id)}</span>
           <span class="rh-title">${esc(run.title)}</span>
         </a>
@@ -616,7 +636,7 @@ function renderAll() {
         <span class="badge badge-${esc(run.state_tone || "gray")}">${esc(run.state)}</span>
       </div>
       <div class="rh-actions">
-        <a class="btn" href="/#${encodeURIComponent(run.id)}">Open Ticket</a>
+        <a class="btn" href="${ticketHref}">${openLabel}</a>
         ${run.unmerged ? `<button type="button" class="btn btn-primary" id="merge-run-btn">Merge to Main</button>` : ""}
       </div>
     </div>
@@ -648,7 +668,7 @@ function renderAll() {
         const resp = await fetch("/api/commits/merge", {
           method: "POST",
           headers: apiHeaders(),
-          body: JSON.stringify({ id: run.id }),
+          body: JSON.stringify({ id: run.id, branch: run.branch || "" }),
         });
         const data = await resp.json();
         if (!resp.ok || !data.ok) {
@@ -731,10 +751,14 @@ function renderContent(run) {
   });
   area.querySelectorAll(".commit-row").forEach((r) => {
     const toggleCommit = () => {
-      const sha = r.closest(".commit-card").dataset.sha;
-      if (openCommits.has(sha)) openCommits.delete(sha);
-      else openCommits.add(sha);
-      renderContent(run);
+      const card = r.closest(".commit-card");
+      if (!card) return;
+      const sha = card.dataset.sha;
+      const nowOpen = !openCommits.has(sha);
+      if (nowOpen) openCommits.add(sha);
+      else openCommits.delete(sha);
+      card.classList.toggle("open", nowOpen);
+      r.setAttribute("aria-expanded", nowOpen ? "true" : "false");
     };
     r.onclick = toggleCommit;
     r.onkeydown = (e) => {
@@ -753,7 +777,15 @@ async function fetchCommits(force = false) {
   if (!force && mergingRunId) return;
   try {
     const r = await fetch("/api/commits", { cache: "no-store" });
-    if (!r.ok) return;
+    if (!r.ok) {
+      if (!lastCommitsSig) {
+        document.getElementById("base-pill").textContent = `HTTP ${r.status}`;
+        document.getElementById("run-header").innerHTML = `<div class="empty-box">Could not load commits (HTTP ${r.status}).</div>`;
+      } else {
+        toast(`Could not refresh commits (HTTP ${r.status}).`);
+      }
+      return;
+    }
     const data = await r.json();
     const nextRuns = Array.isArray(data.runs) ? data.runs : [];
     const sig = JSON.stringify({ is_git: data.is_git, base_branch: data.base_branch, head_sha: data.head_sha, runs: nextRuns });
@@ -826,7 +858,15 @@ document.getElementById("restart-btn").onclick = async () => {
       return;
     }
     toast("Restarting server...");
-    setTimeout(() => location.reload(), 1200);
+    const waitHealth = async (tries) => {
+      try {
+        const hr = await fetch("/health", { cache: "no-store" });
+        if (hr.ok) { location.reload(); return; }
+      } catch (_) {}
+      if (tries > 0) setTimeout(() => waitHealth(tries - 1), 300);
+      else location.reload();
+    };
+    setTimeout(() => waitHealth(20), 400);
   } catch (_) {
     toast("Could not reach server to restart.");
     btn.disabled = false;

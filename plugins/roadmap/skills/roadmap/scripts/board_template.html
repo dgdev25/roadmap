@@ -774,7 +774,6 @@
   .stage-sel:focus { outline: none; border-color: var(--brand); }
   .sp { font-family: var(--mono); font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--ink-border); color: var(--ink-muted); }
   .sp.live { border-color: #22C55E; background: var(--green-bg); color: var(--green); }
-  .cmd-preview { font-family: var(--mono); font-size: 11.5px; color: var(--ink-muted); background: var(--surface); border: 1px solid var(--ink-border); border-radius: var(--radius-sm); padding: 8px 10px; overflow-x: auto; white-space: nowrap; }
   .pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: #22C55E; display: inline-block; box-shadow: 0 0 0 0 rgba(34,197,94,0.7); animation: consolePing 1.6s cubic-bezier(0,0,0.2,1) infinite; }
   @keyframes consolePing { 0% { box-shadow: 0 0 0 0 rgba(34,197,94,0.7); } 70% { box-shadow: 0 0 0 7px rgba(34,197,94,0); } 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); } }
   .stepper { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
@@ -932,10 +931,6 @@
   .audit-d-val { color: var(--ink-2); line-height: 1.5; word-break: break-word; }
   .audit-d-val code { font-family: var(--mono); font-size: 11.5px; color: #93C5FD; background: var(--ink-bg); border: 1px solid var(--ink-border); padding: 1px 5px; border-radius: 4px; }
   .audit-drawer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid rgba(36, 50, 66, .55); }
-  .audit-card-body { margin-top: 5px; display: flex; flex-direction: column; gap: 4px; font-size: 12.2px; line-height: 1.45; }
-  .audit-card-what { color: var(--ink-soft, var(--ink)); }
-  .audit-card-why { color: var(--ink-muted); }
-  .audit-card-foot { margin-top: 6px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .audit-loc-btn { font-family: var(--mono); font-size: 11px; color: var(--ink-muted); background: var(--surface); border: 1px solid var(--ink-border); border-radius: 6px; padding: 2px 7px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .audit-loc-btn:hover { color: var(--ink); border-color: var(--brand); }
   .audit-empty { border: 1px dashed var(--ink-border); border-radius: var(--radius); padding: 26px 16px; text-align: center; color: var(--ink-muted); font-size: 12.5px; }
@@ -1137,7 +1132,7 @@
     <button class="next-btn" id="kpi-next" type="button">Loading...</button>
     <div class="kpi-sub">All dependencies met</div>
   </div>
-  <div class="kpi" id="kpi-parked-card" style="cursor:pointer;" title="Click to expand Parked column">
+  <div class="kpi" id="kpi-parked-card" role="button" tabindex="0" style="cursor:pointer;" title="Click to expand Parked column">
     <div class="kpi-lbl">Parked</div>
     <div class="kpi-val" id="kpi-parked" style="color:var(--park);">0</div>
     <div class="kpi-sub">On hold / deferred</div>
@@ -1200,9 +1195,9 @@
       <button class="btn" id="ag-close" type="button">Close</button>
     </div>
     <div class="ag-tabs" role="tablist">
-      <button type="button" class="ag-tab active" data-agtab="pipeline">Ticket Pipeline <span class="ag-tab-pill">3 stages</span></button>
-      <button type="button" class="ag-tab" data-agtab="automation">Automation &amp; Gates <span class="ag-tab-pill">4 toggles</span></button>
-      <button type="button" class="ag-tab" data-agtab="audit">Standalone Audit <span class="ag-tab-pill">Optional</span></button>
+      <button type="button" class="ag-tab active" role="tab" aria-selected="true" data-agtab="pipeline">Ticket Pipeline <span class="ag-tab-pill">3 stages</span></button>
+      <button type="button" class="ag-tab" role="tab" aria-selected="false" data-agtab="automation">Automation &amp; Gates <span class="ag-tab-pill">4 toggles</span></button>
+      <button type="button" class="ag-tab" role="tab" aria-selected="false" data-agtab="audit">Standalone Audit <span class="ag-tab-pill">Optional</span></button>
     </div>
     <div class="modal-body" style="min-height:360px;align-content:start;">
       <!-- Tab 1: Ticket Pipeline -->
@@ -1367,6 +1362,17 @@
               <button type="button" role="switch" aria-checked="false" id="ag-auto-chain-btn" class="toggle-switch"></button>
               <span id="ag-auto-chain-lbl">OFF</span>
             </label>
+          </div>
+          <div class="setting-row" style="margin-top:8px;">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:var(--ink);">Worktree Hygiene</div>
+              <div id="ag-wt-summary" style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
+                Inspect and prune completed or orphaned <code>.roadmap/worktrees/*</code> checkouts.
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0;">
+              <button type="button" class="btn" id="ag-wt-prune-btn">Prune Orphans</button>
+            </div>
           </div>
         </div>
       </div>
@@ -3243,6 +3249,7 @@ function renderDependencyCanvas(mount, list) {
   shell.querySelectorAll("[data-mapfilter]").forEach((btn) => {
     btn.onclick = () => {
       mapFilterMode = btn.dataset.mapfilter;
+      mount.innerHTML = "";
       renderDependencyCanvas(mount, list);
     };
   });
@@ -3591,7 +3598,7 @@ function renderDependencyCanvas(mount, list) {
     const tray = document.createElement("section");
     tray.className = "map-tray";
     tray.innerHTML = `
-      <div class="map-tray-head" id="map-tray-toggle">
+      <div class="map-tray-head" id="map-tray-toggle" role="button" tabindex="0" aria-expanded="${!mapTrayCollapsed}">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <span style="font-size:13px;font-weight:700;color:var(--ink);">Independent Open Tickets (No Dependencies)</span>
           <span class="badge badge-green">${openStandalone.length} parallel-safe</span>
@@ -3604,10 +3611,19 @@ function renderDependencyCanvas(mount, list) {
     openStandalone.forEach((it) => {
       grid.appendChild(makeCard(it));
     });
-    tray.querySelector("#map-tray-toggle").onclick = () => {
+    const trayToggle = tray.querySelector("#map-tray-toggle");
+    const toggleTray = () => {
       mapTrayCollapsed = !mapTrayCollapsed;
       grid.hidden = mapTrayCollapsed;
+      trayToggle.setAttribute("aria-expanded", String(!mapTrayCollapsed));
       tray.querySelector("#map-tray-chev").textContent = mapTrayCollapsed ? "Expand ▸" : "Collapse ▾";
+    };
+    trayToggle.onclick = toggleTray;
+    trayToggle.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggleTray();
+      }
     };
     mount.appendChild(tray);
   }
@@ -4824,11 +4840,16 @@ function openModal(id, preferredTab) {
               });
               if (isCountingDown) {
                 addAction("Cancel Auto-Start", "", async () => {
-                  await fetch("/api/chain/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
-                  if (ROADMAP_META) ROADMAP_META.pending_chain = null;
-                  renderChainBanner();
-                  showToast(`Cancelled auto-start for ${nextReadyDep.id}`);
-                  openModal(it.id, modalTab);
+                  try {
+                    const res = await fetch("/api/chain/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
+                    if (!res.ok) { showToast("Could not cancel auto-start.", "danger"); return; }
+                    if (ROADMAP_META) ROADMAP_META.pending_chain = null;
+                    renderChainBanner();
+                    showToast(`Cancelled auto-start for ${nextReadyDep.id}`);
+                    openModal(it.id, modalTab);
+                  } catch (_) {
+                    showToast("Network error cancelling auto-start.", "danger");
+                  }
                 });
               }
             }
@@ -4840,6 +4861,56 @@ function openModal(id, preferredTab) {
             await runEnrichDraft([it.id]);
           });
         }
+        addAction("Edit", "", () => {
+          const existing = document.getElementById("inline-edit-panel");
+          if (existing) { existing.remove(); return; }
+          const panel = document.createElement("form");
+          panel.id = "inline-edit-panel";
+          panel.style.cssText = "margin:10px 0 12px;padding:12px;border:1px solid var(--ink-border);border-radius:var(--radius);background:var(--surface-2);display:grid;gap:8px;";
+          panel.innerHTML = `
+            <div style="font-weight:700;font-size:12.5px;color:var(--ink);">Edit Ticket ${esc(it.id)}</div>
+            <input type="text" id="ie-title" class="search" style="width:100%;" value="${esc(it.title || "")}" placeholder="Ticket title" required />
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <input type="text" id="ie-tags" class="search" style="width:100%;" value="${esc((it.tags || []).join(", "))}" placeholder="Tags (comma-separated)" />
+              <input type="text" id="ie-deps" class="search" style="width:100%;" value="${esc((it.depends_on || []).join(", "))}" placeholder="Depends on (comma-separated IDs)" />
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="btn" id="ie-cancel">Cancel</button>
+              <button type="submit" class="btn btn-brand" id="ie-save">Save Changes</button>
+            </div>
+          `;
+          const mBody = document.getElementById("m-body");
+          if (mBody) mBody.prepend(panel);
+          const titleIn = panel.querySelector("#ie-title");
+          if (titleIn) titleIn.focus();
+          panel.querySelector("#ie-cancel").onclick = () => panel.remove();
+          panel.onsubmit = async (ev) => {
+            ev.preventDefault();
+            const saveBtn = panel.querySelector("#ie-save");
+            const newTitle = (panel.querySelector("#ie-title").value || "").trim();
+            if (!newTitle) return;
+            const newTags = (panel.querySelector("#ie-tags").value || "").split(",").map((s) => s.trim()).filter(Boolean);
+            const newDeps = (panel.querySelector("#ie-deps").value || "").split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+            saveBtn.disabled = true;
+            try {
+              const { ok, data } = await BoardApi.postJson(`/api/ticket/${encodeURIComponent(it.id)}/edit`, {
+                title: newTitle, tags: newTags, depends: newDeps,
+              });
+              if (!ok || !data || !data.ok) {
+                showToast((data && data.error) || "Could not update ticket.", "danger");
+                return;
+              }
+              panel.remove();
+              showToast(`Updated ${it.id}`);
+              await pollBoardState(true);
+              openModal(it.id, modalTab);
+            } catch (_) {
+              showToast("Network error updating ticket.", "danger");
+            } finally {
+              saveBtn.disabled = false;
+            }
+          };
+        }, runningLock);
         if (it.status === "parked") addAction("Unpark", "", () => setStatus("todo", "To Do"), runningLock);
         else if (it.status !== "done") addAction("Park", "", () => setStatus("parked", "Parked"), runningLock);
         if (it.status !== "blocked" && it.status !== "done") addAction("Block", "btn-block", showBlockForm, runningLock);
@@ -4874,6 +4945,8 @@ function openModal(id, preferredTab) {
               } else {
                 showToast("Could not update Auto-Start Chain.", "danger");
               }
+            } catch (_) {
+              showToast("Network error updating Auto-Start Chain.", "danger");
             } finally {
               sw.disabled = false;
             }
@@ -5194,7 +5267,43 @@ function closeAgentsModal() {
   lastAgentsTrigger = null;
 }
 
-document.getElementById("agents-btn").onclick = openAgentsModal;
+async function refreshWorktreesSummary() {
+  const sumEl = document.getElementById("ag-wt-summary");
+  if (!sumEl || (location.protocol !== "http:" && location.protocol !== "https:")) return;
+  try {
+    const r = await fetch("/api/worktrees", { cache: "no-store" });
+    if (!r.ok) return;
+    const d = await r.json();
+    const list = Array.isArray(d.worktrees) ? d.worktrees : [];
+    if (!list.length) {
+      sumEl.textContent = "No active or orphaned worktrees under .roadmap/worktrees/.";
+    } else {
+      const act = list.filter((w) => w.active).length;
+      const dirty = list.filter((w) => w.dirty).length;
+      sumEl.textContent = `${list.length} worktree(s) on disk (${act} active${dirty ? `, ${dirty} dirty` : ""}).`;
+    }
+  } catch (_) {}
+}
+const agWtPruneBtn = document.getElementById("ag-wt-prune-btn");
+if (agWtPruneBtn) {
+  agWtPruneBtn.onclick = async () => {
+    agWtPruneBtn.disabled = true;
+    try {
+      const { ok, data } = await BoardApi.postJson("/api/worktrees/prune", { force: false });
+      if (ok && data && data.ok) {
+        showToast(data.count ? `Pruned ${data.count} worktree(s): ${data.removed.join(", ")}` : "No clean orphan worktrees to prune.");
+        await refreshWorktreesSummary();
+      } else {
+        showToast((data && data.error) || "Could not prune worktrees.", "danger");
+      }
+    } catch (_) {
+      showToast("Network error pruning worktrees.", "danger");
+    } finally {
+      agWtPruneBtn.disabled = false;
+    }
+  };
+}
+document.getElementById("agents-btn").onclick = () => { refreshWorktreesSummary(); openAgentsModal(); };
 document.getElementById("ag-close").onclick = closeAgentsModal;
 document.getElementById("ag-cancel").onclick = closeAgentsModal;
 document.getElementById("agents-backdrop").onclick = (e) => { if (e.target.id === "agents-backdrop") closeAgentsModal(); };
@@ -5629,7 +5738,7 @@ function renderAuditFindings() {
     const disabledTitle = f.done ? "Already completed" : "Already added to Roadmap";
     return `
       <div class="audit-card sev-border-${esc(f.sev)} ${selCls} ${doneCls} ${impCls} ${openCls}" data-acard="${f.num}">
-        <div class="audit-row-summary" data-atoggle="${f.num}">
+        <div class="audit-row-summary" role="button" tabindex="0" aria-expanded="${isOpen}" data-atoggle="${f.num}">
           <input type="checkbox" data-afid="${f.num}" aria-label="Approve finding #${f.num}: ${esc(f.title)}" ${checked ? "checked" : ""} ${!selectable ? `disabled title="${disabledTitle}"` : ""} />
           <span class="sev-badge sev-${esc(f.sev)}">${esc(f.sev)}</span>
           <span class="audit-cat-pill cat-${esc(String(f.category || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "other")}">${esc(f.category)}</span>
@@ -5669,11 +5778,19 @@ function renderAuditFindings() {
     };
   });
   wrap.querySelectorAll("[data-atoggle]").forEach((row) => {
-    row.onclick = (e) => {
+    const toggleAuditRow = (e) => {
       if (e.target.closest("button, a, input")) return;
       const n = Number(row.dataset.atoggle);
       if (auditExpanded.has(n)) auditExpanded.delete(n); else auditExpanded.add(n);
       renderAuditFindings();
+    };
+    row.onclick = toggleAuditRow;
+    row.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        if (e.target.closest("button, a, input")) return;
+        e.preventDefault();
+        toggleAuditRow(e);
+      }
     };
   });
   wrap.querySelectorAll("[data-aimport-one]").forEach((btn) => {
@@ -5829,6 +5946,9 @@ function connectAuditStream() {
   stopAuditStream();
   if (location.protocol !== "http:" && location.protocol !== "https:") return;
   auditLines = [];
+  auditRenderedCount = 0;
+  const logBodyEl = document.getElementById("aud-log-body");
+  if (logBodyEl) logBodyEl.innerHTML = "";
   const pill = document.getElementById("aud-live-pill");
   const runBtn = document.getElementById("aud-run-btn");
   const cancelBtn = document.getElementById("aud-cancel-btn");
@@ -5918,6 +6038,11 @@ function connectAuditStream() {
     loadLatestAudit(true);
   });
   es.onerror = () => {
+    if (audLiveNow && es.readyState === EventSource.CONNECTING) {
+      pill.className = "live-pill idle";
+      pill.textContent = "RECONNECTING...";
+      return;
+    }
     audLiveNow = false;
     updateFreshnessPill(freshEl, false, 0);
     stopAuditStream();
@@ -5941,7 +6066,9 @@ function populateAuditModalModels() {
   if (want && [...sel.options].some((o) => o.value === want)) sel.value = want;
 }
 
+let auditPrevFocus = null;
 function openAuditModal() {
+  auditPrevFocus = document.activeElement;
   auditOpen = true;
   auditSelected.clear();
   auditSevFilter = "all";
@@ -5963,6 +6090,8 @@ function openAuditModal() {
   if (!modelsLoaded) fetchDiscoveredModels(false);
   syncAuditModeUI();
   document.getElementById("audit-backdrop").classList.add("open");
+  const audCloseEl = document.getElementById("aud-close");
+  if (audCloseEl) audCloseEl.focus();
   loadLatestAudit(true);
   connectAuditStream();
 }
@@ -5971,6 +6100,10 @@ function closeAuditModal() {
   auditOpen = false;
   stopAuditStream();
   document.getElementById("audit-backdrop").classList.remove("open");
+  if (auditPrevFocus && typeof auditPrevFocus.focus === "function") {
+    try { auditPrevFocus.focus(); } catch (_) {}
+  }
+  auditPrevFocus = null;
 }
 
 document.getElementById("audit-btn").onclick = openAuditModal;
@@ -6135,6 +6268,8 @@ async function runAuditMergePush(push) {
     } else {
       showToast((d && d.error) || "Could not merge audit branch.", "danger");
     }
+  } catch (_) {
+    showToast("Network error merging audit branch.", "danger");
   } finally {
     if (mpBtn) mpBtn.disabled = false;
     if (moBtn) moBtn.disabled = false;
@@ -6152,36 +6287,55 @@ document.getElementById("aud-report-sel").onchange = async (e) => {
   auditImported.clear();
   await loadLatestAudit(false, rel);
 };
+let auditDeleteInFlight = false;
 async function deleteAuditReportsUI(payload, confirmMsg) {
+  if (auditDeleteInFlight) return;
   if (location.protocol !== "http:" && location.protocol !== "https:") {
     showToast("Start the local board server (roadmap.py serve) to delete audit reports.");
     return;
   }
   if (!window.confirm(confirmMsg)) return;
-  const res = await fetch("/api/audit/delete", {
-    method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify(payload),
-  });
-  const d = await res.json().catch(() => ({}));
-  if (res.ok && d.ok) {
-    auditSelected.clear();
-    auditExpanded.clear();
-    auditImported.clear();
-    if (d.latest) {
-      applyAuditPayload(d.latest, false);
-      if (!d.latest.exists) {
-        auditLines = [];
-        auditPhase = -1;
-        drawAuditLog();
-        renderAuditStepper();
+  auditDeleteInFlight = true;
+  const delBtn = document.getElementById("aud-delete-btn");
+  const delAllBtn = document.getElementById("aud-delete-all-btn");
+  if (delBtn) delBtn.disabled = true;
+  if (delAllBtn) delAllBtn.disabled = true;
+  try {
+    const res = await fetch("/api/audit/delete", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify(payload),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok) {
+      auditSelected.clear();
+      auditExpanded.clear();
+      auditImported.clear();
+      if (d.latest) {
+        applyAuditPayload(d.latest, false);
+        if (!d.latest.exists) {
+          auditLines = [];
+  auditRenderedCount = 0;
+  const logBodyEl = document.getElementById("aud-log-body");
+  if (logBodyEl) logBodyEl.innerHTML = "";
+          auditRenderedCount = 0;
+          auditPhase = -1;
+          drawAuditLog();
+          renderAuditStepper();
+        }
+      } else {
+        await loadLatestAudit(false);
       }
+      showToast(d.message || `Deleted ${d.count || 0} audit file(s).`);
     } else {
-      await loadLatestAudit(false);
+      showToast((d && (d.error || d.message)) || "Could not delete audit report.", "danger");
     }
-    showToast(d.message || `Deleted ${d.count || 0} audit file(s).`);
-  } else {
-    showToast((d && (d.error || d.message)) || "Could not delete audit report.", "danger");
+  } catch (_) {
+    showToast("Network error deleting audit report.", "danger");
+  } finally {
+    auditDeleteInFlight = false;
+    if (delBtn) delBtn.disabled = false;
+    if (delAllBtn) delAllBtn.disabled = false;
   }
 }
 document.getElementById("aud-delete-btn").onclick = async () => {
@@ -6200,22 +6354,35 @@ document.getElementById("aud-delete-all-btn").onclick = async () => {
     `Permanently delete ALL ${reports.length} audit report(s) and related .md/.html/.json files in docs/audits/ (plus AUDIT.log) so the next audit starts with zero prior art?`,
   );
 };
+let auditImportInFlight = false;
 async function importAuditFindingsList(nums) {
-  if (!nums.length) return;
-  const res = await fetch("/api/audit/import", {
-    method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify({ nums, file: (auditMeta && auditMeta.file) || "" }),
-  });
-  const d = await res.json().catch(() => ({}));
-  if (res.ok && d.ok) {
-    showToast(`Added ${d.count} ticket(s) to ROADMAP.md: ${d.added.join(", ")}`);
-    nums.forEach((n) => auditImported.add(n));
-    auditSelected.clear();
-    await pollBoardState(true);
-    renderAuditFindings();
-  } else {
-    showToast((d && d.error) || "Could not import findings.", "danger");
+  if (!nums.length || auditImportInFlight) return;
+  auditImportInFlight = true;
+  const impBtn = document.getElementById("aud-import-btn");
+  const impAllBtn = document.getElementById("aud-import-all-btn");
+  if (impBtn) impBtn.disabled = true;
+  if (impAllBtn) impAllBtn.disabled = true;
+  try {
+    const res = await fetch("/api/audit/import", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({ nums, file: (auditMeta && auditMeta.file) || "" }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok) {
+      showToast(`Added ${d.count} ticket(s) to ROADMAP.md: ${d.added.join(", ")}`);
+      nums.forEach((n) => auditImported.add(n));
+      auditSelected.clear();
+      await pollBoardState(true);
+      renderAuditFindings();
+    } else {
+      showToast((d && d.error) || "Could not import findings.", "danger");
+    }
+  } catch (_) {
+    showToast("Network error importing audit findings.", "danger");
+  } finally {
+    auditImportInFlight = false;
+    updateAuditSelectionUI();
   }
 }
 const audAutoSeqCb = document.getElementById("aud-auto-seq");
@@ -6268,6 +6435,8 @@ if (audRunSeqBtn) {
       } else {
         showToast((d && d.error) || "Could not run audit sequence.", "danger");
       }
+    } catch (_) {
+      showToast("Network error running audit sequence.", "danger");
     } finally {
       updateAuditSelectionUI();
     }
@@ -6330,14 +6499,14 @@ function closeAddTicketModal() {
       const tags = tagsRaw ? tagsRaw.split(",").map((t) => t.trim()).filter(Boolean) : [];
       if (submitBtn) submitBtn.disabled = true;
       try {
-        const res = await BoardApi.postJson("/api/tickets/add", { title, epic, depends, tags, parked, notes });
-        if (!res.ok) {
-          showToast(res.error || "Could not create ticket.");
+        const { ok, data } = await BoardApi.postJson("/api/tickets/add", { title, epic, depends, tags, parked, notes });
+        if (!ok || !data || !data.ok) {
+          showToast((data && data.error) || "Could not create ticket.");
           return;
         }
-        if (res.state) applyState(res.state);
         closeAddTicketModal();
-        showToast(`Created ${res.id}: ${res.title}`);
+        showToast(`Created ${data.id}: ${data.title}`);
+        await pollBoardState(true);
       } catch (err) {
         showToast("Network error while creating ticket.");
       } finally {
@@ -6357,6 +6526,31 @@ document.addEventListener("keydown", (e) => {
     else if (agentsOpen) closeAgentsModal();
     else if (activeId) closeModal();
     return;
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && !addTicketOpen && !archivedOpen && !enrichOpen && !staleOpen && !auditOpen && !agentsOpen && !activeId) {
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : "";
+    const editable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable);
+    if (!editable) {
+      if (e.key === "/") {
+        e.preventDefault();
+        const s = document.getElementById("search");
+        if (s) s.focus();
+        return;
+      }
+      if (e.key === "n") {
+        e.preventDefault();
+        openAddTicketModal();
+        return;
+      }
+      if (e.key === "1") { setViewMode("board"); return; }
+      if (e.key === "2") { setViewMode("swim"); return; }
+      if (e.key === "3") { setViewMode("map"); return; }
+      if (e.key === "a") {
+        e.preventDefault();
+        openAuditModal();
+        return;
+      }
+    }
   }
   if (e.key === "Tab" && (addTicketOpen || archivedOpen || enrichOpen || staleOpen || auditOpen || agentsOpen || activeId)) {
     const dlgId = addTicketOpen ? "add-ticket-backdrop"
@@ -6400,7 +6594,10 @@ window.addEventListener("scroll", () => {
     ssSet("roadmap_y", String(window.scrollY));
   }, 150);
 }, { passive: true });
+let boardPollInFlight = false;
+let boardPollSeq = 0;
 async function pollBoardState(force = false) {
+  if (!force && (document.hidden || boardPollInFlight)) return;
   if (!force && (paused || activeId || agentsOpen || auditOpen || archivedOpen || addTicketOpen || canvasDragging)) return;
   if (!force && (staleOpen || enrichOpen)) return;
   const focused = document.activeElement;
@@ -6409,10 +6606,13 @@ async function pollBoardState(force = false) {
     location.reload();
     return;
   }
+  const seq = ++boardPollSeq;
+  boardPollInFlight = true;
   try {
     const res = await fetch("/api/state", { cache: "no-store" });
-    if (!res.ok) return;
+    if (!res.ok || seq !== boardPollSeq) return;
     const data = await res.json();
+    if (seq !== boardPollSeq) return;
     if (!data || !Array.isArray(data.items) || !data.meta) return;
     if (!force && data.fingerprint && data.fingerprint === lastFingerprint) return;
     lastFingerprint = data.fingerprint || "";
@@ -6443,7 +6643,10 @@ async function pollBoardState(force = false) {
     renderStaleBanner();
     renderChainBanner();
     render();
-  } catch (_) {}
+  } catch (_) {
+  } finally {
+    boardPollInFlight = false;
+  }
 }
 function updateCommitsNavBadge() {
   const pill = document.getElementById("commits-unmerged-pill");
@@ -6483,7 +6686,7 @@ function renderArchivedModal() {
   `).join("");
   listEl.querySelectorAll("[data-arch-open]").forEach((el) => {
     el.onclick = () => {
-      document.getElementById("archived-backdrop").classList.remove("open");
+      closeArchivedModal();
       openModal(el.dataset.archOpen);
     };
   });
@@ -6502,6 +6705,8 @@ function renderArchivedModal() {
         } else {
           showToast("Could not restore ticket.", "danger");
         }
+      } catch (_) {
+        showToast("Network error restoring ticket.", "danger");
       } finally {
         btn.disabled = false;
       }
@@ -6540,12 +6745,19 @@ if (archSearchEl) archSearchEl.oninput = renderArchivedModal;
 
 const kpiParkedCard = document.getElementById("kpi-parked-card");
 if (kpiParkedCard) {
-  kpiParkedCard.onclick = () => {
+  const openParkedCol = () => {
     setColCollapsed("parked", false);
     if (viewMode !== "board") setViewMode("board");
     else render();
     const colEl = document.querySelector(".col.col-parked");
     if (colEl) colEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+  };
+  kpiParkedCard.onclick = openParkedCol;
+  kpiParkedCard.onkeydown = (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openParkedCol();
+    }
   };
 }
 
@@ -6635,7 +6847,8 @@ function renderChainBanner() {
 }
 renderChainBanner();
 updateCommitsNavBadge();
-setInterval(() => pollBoardState(false), 3000);
+setInterval(() => { if (!document.hidden) pollBoardState(false); }, 3000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollBoardState(false); });
 </script>
 </body>
 </html>

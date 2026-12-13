@@ -39,8 +39,12 @@ def which_safe(cmd: str, path: str | None = None) -> str | None:
     if not found:
         return None
     try:
-        found_dir = Path(found).resolve().parent
         cwd_real = Path.cwd().resolve()
+    except OSError:
+        # CWD was deleted (e.g. a reaped git worktree): found binary cannot be inside it.
+        return found
+    try:
+        found_dir = Path(found).resolve().parent
         if found_dir == cwd_real:
             explicit_dirs = {Path(p).resolve() for p in parts if Path(p).is_absolute()}
             if cwd_real not in explicit_dirs:
@@ -48,6 +52,14 @@ def which_safe(cmd: str, path: str | None = None) -> str | None:
     except OSError:
         return None
     return found
+
+
+def git_exe() -> str:
+    """Resolve `git` via which_safe() so Windows never executes a repo-local git.exe."""
+    exe = which_safe("git")
+    if not exe:
+        raise FileNotFoundError("git executable not found on system PATH")
+    return exe
 
 
 def detect_installed_clis() -> list[str]:
@@ -186,7 +198,7 @@ def effective_audit_config(cfg: dict, installed: list[str] | None = None) -> dic
     if not scope:
         scope = ["bugs", "refactor"]
     depth = str(saved.get("depth", "quick")).strip().lower()
-    if depth not in ("quick", "deep"):
+    if depth not in ("quick", "standard", "deep"):
         depth = "quick"
     return {"cli": cli, "model": model, "scope": scope, "depth": depth}
 
@@ -458,7 +470,7 @@ def command_for_cli(
         if disable_skills:
             cmd.append("--disable-slash-commands")
         if readonly:
-            cmd.extend(["--output-format", "stream-json"])
+            cmd.extend(["--mode", "plan", "--sandbox", "--output-format", "stream-json"])
         else:
             cmd.extend(["--dangerously-skip-permissions", "--output-format", "stream-json"])
         return "agy", cmd
@@ -468,6 +480,8 @@ def command_for_cli(
             cmd.extend(["-m", base_m])
         if effort:
             cmd.extend(["--effort", effort])
+        if readonly:
+            cmd.extend(["--permission-mode", "plan"])
         return "grok", cmd
     return None
 
