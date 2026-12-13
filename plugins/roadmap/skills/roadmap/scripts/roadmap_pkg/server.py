@@ -251,6 +251,7 @@ def build_board_state(
         "check_stale_on_startup": bool(cfg.get("check_stale_on_startup", False)),
         "startup_stale": startup_stale,
         "max_parallel": clamp_max_parallel(cfg.get("max_parallel", 1)),
+        "stage_timeout_sec": max(0, int(cfg.get("stage_timeout_sec", 1800) or 0)),
         "active_run": run_info,
         "active_runs": active_runs,
         "installed_clis": installed,
@@ -281,6 +282,7 @@ def build_board_state(
             "mockup_first": meta["mockup_first"],
             "auto_push": meta["auto_push"],
             "max_parallel": meta["max_parallel"],
+            "stage_timeout_sec": meta["stage_timeout_sec"],
             "models": meta["models"],
             "audit": meta["audit"],
             "roles": meta["roles"],
@@ -968,6 +970,12 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         cancel_pending_chain(roadmap_path)
                 if "max_parallel" in incoming:
                     updates["max_parallel"] = clamp_max_parallel(incoming.get("max_parallel"))
+                if "stage_timeout_sec" in incoming:
+                    try:
+                        t_val = int(incoming.get("stage_timeout_sec"))
+                    except (TypeError, ValueError):
+                        t_val = 1800
+                    updates["stage_timeout_sec"] = max(0, min(86400, t_val))
                 if isinstance(incoming.get("audit"), dict):
                     ac = effective_audit_config(cfg, installed)
                     ain = incoming["audit"]
@@ -992,6 +1000,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "audit": effective_audit_config(saved, installed),
                     "worktrees": bool(saved.get("worktrees", True)),
                     "max_parallel": clamp_max_parallel(saved.get("max_parallel", 1)),
+                    "stage_timeout_sec": max(0, int(saved.get("stage_timeout_sec", 1800) or 0)),
                     "plan_approval": bool(saved.get("plan_approval", False)),
                     "mockup_first": bool(saved.get("mockup_first", True)),
                     "auto_push": bool(saved.get("auto_push", False)),

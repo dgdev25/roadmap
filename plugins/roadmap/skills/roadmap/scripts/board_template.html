@@ -1275,6 +1275,15 @@
               <button type="button" class="preset-btn" data-maxp="4" style="min-width:34px;text-align:center;">4</button>
             </div>
           </div>
+          <div class="setting-row" style="margin-top:8px;" id="ag-stage-timeout-row">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:var(--ink);">Stage Timeout (seconds)</div>
+              <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
+                Maximum time per Planner/Builder/Tester/Audit stage before terminating (default: 1800s; set <code>0</code> to disable).
+              </div>
+            </div>
+            <input type="number" id="ag-stage-timeout" min="0" max="86400" step="60" value="1800" aria-label="Stage Timeout in seconds" style="width:96px;flex-shrink:0;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:6px 8px;font-size:12.5px;font-family:var(--mono);text-align:right;" />
+          </div>
           <div class="setting-row" style="margin-top:8px;">
             <div>
               <div style="font-size:13px;font-weight:700;color:var(--ink);">Auto-Commit &amp; Push on Finish</div>
@@ -4943,6 +4952,7 @@ let currentWorktrees = (ROADMAP_META && typeof ROADMAP_META.worktrees === "boole
 let draftWorktrees = currentWorktrees;
 let currentMaxParallel = Math.min(4, Math.max(1, Number((ROADMAP_META && ROADMAP_META.max_parallel) || 1) || 1));
 let draftMaxParallel = currentMaxParallel;
+let currentStageTimeoutSec = Math.max(0, Number((ROADMAP_META && ROADMAP_META.stage_timeout_sec != null) ? ROADMAP_META.stage_timeout_sec : 1800) || 0);
 let currentPlanApproval = (ROADMAP_META && typeof ROADMAP_META.plan_approval === "boolean") ? ROADMAP_META.plan_approval : false;
 let draftPlanApproval = currentPlanApproval;
 let currentMockupFirst = (ROADMAP_META && typeof ROADMAP_META.mockup_first === "boolean") ? ROADMAP_META.mockup_first : true;
@@ -5153,6 +5163,8 @@ function openAgentsModal() {
   document.querySelectorAll("[data-adepth]").forEach((b) => b.classList.toggle("active", b.dataset.adepth === draftAuditDepth));
   draftWorktrees = currentWorktrees;
   draftMaxParallel = currentMaxParallel;
+  const timeoutInp = document.getElementById("ag-stage-timeout");
+  if (timeoutInp) timeoutInp.value = String(currentStageTimeoutSec);
   syncWorktreesSwitch();
   draftPlanApproval = currentPlanApproval;
   syncPlanApprovalSwitch();
@@ -5293,6 +5305,7 @@ document.getElementById("ag-save").onclick = () => {
     },
     worktrees: draftWorktrees,
     max_parallel: draftMaxParallel,
+    stage_timeout_sec: Math.max(0, Math.min(86400, Number(document.getElementById("ag-stage-timeout")?.value ?? currentStageTimeoutSec) || 0)),
     plan_approval: draftPlanApproval,
     mockup_first: draftMockupFirst,
     auto_push: draftAutoPush,
@@ -5320,6 +5333,7 @@ document.getElementById("ag-save").onclick = () => {
       if (d && d.audit) currentAuditCfg = Object.assign({}, currentAuditCfg, d.audit);
       if (d && typeof d.worktrees === "boolean") currentWorktrees = d.worktrees;
       if (d && Number.isFinite(Number(d.max_parallel))) currentMaxParallel = Math.min(4, Math.max(1, Number(d.max_parallel)));
+      if (d && Number.isFinite(Number(d.stage_timeout_sec))) currentStageTimeoutSec = Math.max(0, Number(d.stage_timeout_sec));
       if (d && typeof d.plan_approval === "boolean") currentPlanApproval = d.plan_approval;
       if (d && typeof d.mockup_first === "boolean") currentMockupFirst = d.mockup_first;
       if (d && typeof d.auto_push === "boolean") currentAutoPush = d.auto_push;
@@ -6413,6 +6427,7 @@ async function pollBoardState(force = false) {
     if (ROADMAP_META.audit) currentAuditCfg = Object.assign({}, currentAuditCfg, ROADMAP_META.audit);
     if (typeof ROADMAP_META.worktrees === "boolean") currentWorktrees = ROADMAP_META.worktrees;
     if (Number.isFinite(Number(ROADMAP_META.max_parallel))) currentMaxParallel = Math.min(4, Math.max(1, Number(ROADMAP_META.max_parallel)));
+    if (ROADMAP_META.stage_timeout_sec != null && Number.isFinite(Number(ROADMAP_META.stage_timeout_sec))) currentStageTimeoutSec = Math.max(0, Number(ROADMAP_META.stage_timeout_sec));
     if (typeof ROADMAP_META.plan_approval === "boolean") currentPlanApproval = ROADMAP_META.plan_approval;
     if (typeof ROADMAP_META.mockup_first === "boolean") currentMockupFirst = ROADMAP_META.mockup_first;
     if (typeof ROADMAP_META.auto_push === "boolean") currentAutoPush = ROADMAP_META.auto_push;
