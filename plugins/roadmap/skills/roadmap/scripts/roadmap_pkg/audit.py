@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import ROADMAP_SCRIPT, SKILL_ROOT, resolve_override
 from .cli_models import (
+    git_exe,
     _sanitize_model_id,
     command_for_cli,
     detect_installed_clis,
@@ -116,7 +117,7 @@ def _ensure_audit_loop_worktree(repo_root: Path) -> tuple[Path, str] | None:
     candidate = base
     suffix = 2
     while subprocess.run(
-        ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{candidate}"],
+        [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{candidate}"],
         check=False,
     ).returncode == 0:
         candidate = f"{base}-{suffix}"
@@ -127,7 +128,7 @@ def _ensure_audit_loop_worktree(repo_root: Path) -> tuple[Path, str] | None:
         return None
     wt.parent.mkdir(parents=True, exist_ok=True)
     res = subprocess.run(
-        ["git", "-C", str(repo_root), "worktree", "add", "-b", candidate, str(wt), "HEAD"],
+        [git_exe(), "-C", str(repo_root), "worktree", "add", "-b", candidate, str(wt), "HEAD"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -949,7 +950,7 @@ def _extract_ticket_file_refs(it: RoadmapItem, repo_root: Path | None = None) ->
 def _git_output(repo_root: Path, args: list[str], *, timeout: int = 10) -> str:
     try:
         res = subprocess.run(
-            ["git", "-C", str(repo_root), *args],
+            [git_exe(), "-C", str(repo_root), *args],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
@@ -1681,7 +1682,7 @@ def apply_ticket_enrichments(roadmap_path: Path, drafts: list[dict]) -> dict:
                     rel_rm = resolved_rm.name
                 # Only auto-commit if ROADMAP.md is tracked or modified in git; commit ONLY ROADMAP.md (-o)
                 ls_chk = subprocess.run(
-                    ["git", "-C", str(repo_root), "ls-files", "--error-unmatch", "--", rel_rm],
+                    [git_exe(), "-C", str(repo_root), "ls-files", "--error-unmatch", "--", rel_rm],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     check=False,
@@ -1689,7 +1690,7 @@ def apply_ticket_enrichments(roadmap_path: Path, drafts: list[dict]) -> dict:
                 if ls_chk.returncode == 0:
                     id_summary = ", ".join(reversed(applied[:5])) + (f" (+{len(applied) - 5} more)" if len(applied) > 5 else "")
                     c_res = subprocess.run(
-                        ["git", "-C", str(repo_root), "commit", "-o", "-m", f"chore(roadmap): enrich {id_summary}", "--", rel_rm],
+                        [git_exe(), "-C", str(repo_root), "commit", "-o", "-m", f"chore(roadmap): enrich {id_summary}", "--", rel_rm],
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                         check=False,
@@ -1841,14 +1842,14 @@ def sync_audit_loop_findings_to_roadmap(
             except ValueError:
                 rel_rm = resolved_rm.name
             ls_chk = subprocess.run(
-                ["git", "-C", str(repo_root), "ls-files", "--error-unmatch", "--", rel_rm],
+                [git_exe(), "-C", str(repo_root), "ls-files", "--error-unmatch", "--", rel_rm],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
             )
             if ls_chk.returncode == 0:
                 c_res = subprocess.run(
-                    ["git", "-C", str(repo_root), "commit", "-o", "-m", f"chore(roadmap): record audit loop findings ({len(fixed_ids)} fixed, {len(open_ids)} open)", "--", rel_rm],
+                    [git_exe(), "-C", str(repo_root), "commit", "-o", "-m", f"chore(roadmap): record audit loop findings ({len(fixed_ids)} fixed, {len(open_ids)} open)", "--", rel_rm],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     check=False,
@@ -2074,14 +2075,14 @@ def _resolve_default_branch(repo_root: Path) -> str | None:
         cand = sym[len("origin/"):].strip()
         if cand:
             chk = subprocess.run(
-                ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{cand}"],
+                [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{cand}"],
                 check=False,
             )
             if chk.returncode == 0:
                 return cand
     for cand in ("main", "master"):
         chk = subprocess.run(
-            ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{cand}"],
+            [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{cand}"],
             check=False,
         )
         if chk.returncode == 0:
@@ -2128,7 +2129,7 @@ def get_audit_branch_status(roadmap_path: Path) -> dict:
     if cur_branch == audit_branch:
         dirty = bool(_git_output(repo_root, ["status", "--porcelain"]).strip())
     has_origin = subprocess.run(
-        ["git", "-C", str(repo_root), "remote", "get-url", "origin"],
+        [git_exe(), "-C", str(repo_root), "remote", "get-url", "origin"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -2158,7 +2159,7 @@ def merge_and_push_audit_branch(
     if not target_branch or not target_branch.startswith("audit/run-"):
         return {"ok": False, "error": "No audit/run-* branch found to merge."}
     if subprocess.run(
-        ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{target_branch}"],
+        [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{target_branch}"],
         check=False,
     ).returncode != 0:
         return {"ok": False, "error": f"Audit branch '{target_branch}' does not exist."}
@@ -2172,9 +2173,9 @@ def merge_and_push_audit_branch(
     with roadmap_lock(roadmap_path):
         cur_branch = _git_output(repo_root, ["rev-parse", "--abbrev-ref", "HEAD"]).strip()
         if cur_branch == target_branch and _git_output(repo_root, ["status", "--porcelain"]).strip():
-            subprocess.run(["git", "-C", str(repo_root), "add", "-A"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run([git_exe(), "-C", str(repo_root), "add", "-A"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             c_res = subprocess.run(
-                ["git", "-C", str(repo_root), "commit", "-m", f"chore(audit): save audit artifacts from {target_branch}"],
+                [git_exe(), "-C", str(repo_root), "commit", "-m", f"chore(audit): save audit artifacts from {target_branch}"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True, encoding="utf-8", errors="replace",
@@ -2185,7 +2186,7 @@ def merge_and_push_audit_branch(
                 return {"ok": False, "error": f"Could not commit remaining changes on {target_branch}: {err}"}
 
         co_res = subprocess.run(
-            ["git", "-C", str(repo_root), "checkout", default_branch],
+            [git_exe(), "-C", str(repo_root), "checkout", default_branch],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace",
@@ -2196,17 +2197,17 @@ def merge_and_push_audit_branch(
             return {"ok": False, "error": f"Could not switch to {default_branch}: {err}"}
 
         m_res = subprocess.run(
-            ["git", "-C", str(repo_root), "merge", "--no-ff", target_branch, "-m", f"merge(audit): integrate {target_branch}"],
+            [git_exe(), "-C", str(repo_root), "merge", "--no-ff", target_branch, "-m", f"merge(audit): integrate {target_branch}"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace",
             check=False,
         )
         if m_res.returncode != 0:
-            subprocess.run(["git", "-C", str(repo_root), "merge", "--abort"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            subprocess.run([git_exe(), "-C", str(repo_root), "merge", "--abort"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             restore_branch = cur_branch if cur_branch and cur_branch != "HEAD" else default_branch
             if restore_branch and restore_branch != default_branch:
-                subprocess.run(["git", "-C", str(repo_root), "checkout", restore_branch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                subprocess.run([git_exe(), "-C", str(repo_root), "checkout", restore_branch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             err = (m_res.stderr or m_res.stdout or "merge conflict").strip()
             return {"ok": False, "error": f"Merge conflict integrating {target_branch} into {default_branch} (aborted): {err}"}
 
@@ -2215,13 +2216,13 @@ def merge_and_push_audit_branch(
         wt_path = repo_root / ".roadmap" / "worktrees" / wt_slug
         if wt_path.exists():
             subprocess.run(
-                ["git", "-C", str(repo_root), "worktree", "remove", "--force", str(wt_path)],
+                [git_exe(), "-C", str(repo_root), "worktree", "remove", "--force", str(wt_path)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
             )
         subprocess.run(
-            ["git", "-C", str(repo_root), "branch", "-d", target_branch],
+            [git_exe(), "-C", str(repo_root), "branch", "-d", target_branch],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -2230,7 +2231,7 @@ def merge_and_push_audit_branch(
     pushed = False
     push_note = ""
     has_origin = subprocess.run(
-        ["git", "-C", str(repo_root), "remote", "get-url", "origin"],
+        [git_exe(), "-C", str(repo_root), "remote", "get-url", "origin"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -2238,7 +2239,7 @@ def merge_and_push_audit_branch(
     if push and has_origin:
         try:
             p_res = subprocess.run(
-                ["git", "-C", str(repo_root), "push", "origin", default_branch],
+                [git_exe(), "-C", str(repo_root), "push", "origin", default_branch],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True, encoding="utf-8", errors="replace",

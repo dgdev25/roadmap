@@ -19,6 +19,7 @@ from pathlib import Path
 
 from . import ROADMAP_SCRIPT, resolve_override
 from .cli_models import (
+    git_exe,
     command_for_cli,
     detect_installed_clis,
     effective_models,
@@ -183,11 +184,11 @@ def prune_orphan_worktrees(roadmap_path: Path, *, force: bool = False) -> list[s
         if it is not None and it.status == "in_progress" and not force:
             continue
         if not force:
-            st = subprocess.run(["git", "-C", str(entry), "status", "--porcelain"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+            st = subprocess.run([git_exe(), "-C", str(entry), "status", "--porcelain"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
             dirty = [ln for ln in (st.stdout or "").splitlines() if ln.strip() and not ln[3:].strip().startswith(".roadmap/")]
             if dirty:
                 continue
-        cmd = ["git", "-C", str(repo_root), "worktree", "remove"]
+        cmd = [git_exe(), "-C", str(repo_root), "worktree", "remove"]
         if force:
             cmd.append("--force")
         cmd.append(str(entry))
@@ -195,8 +196,8 @@ def prune_orphan_worktrees(roadmap_path: Path, *, force: bool = False) -> list[s
         if res.returncode == 0:
             removed.append(entry.name)
             branch = worktree_branch_for(entry.name)
-            subprocess.run(["git", "-C", str(repo_root), "branch", "-d", branch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    subprocess.run(["git", "-C", str(repo_root), "worktree", "prune"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            subprocess.run([git_exe(), "-C", str(repo_root), "branch", "-d", branch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    subprocess.run([git_exe(), "-C", str(repo_root), "worktree", "prune"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     return removed
 
 
@@ -1105,7 +1106,7 @@ def _reap_finished_worktree(roadmap_path: Path, item_id: str) -> None:
             return
         for args in (["worktree", "remove", "--force", str(wt)], ["worktree", "prune"],
                      ["branch", "-d", worktree_branch_for(item.id)]):
-            subprocess.run(["git", "-C", str(repo_root), *args], stdout=subprocess.DEVNULL,
+            subprocess.run([git_exe(), "-C", str(repo_root), *args], stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, check=False)
         # On Windows git can delete a worktree's files and unregister it, yet fail to remove the
         # directory itself while another process still has it as its working directory. Git then
@@ -1446,7 +1447,7 @@ def _run_ticket_pipeline(
                     if not is_git_repo(check_dir):
                         return 0
                     st_res = subprocess.run(
-                        ["git", "-C", str(check_dir), "status", "--porcelain"],
+                        [git_exe(), "-C", str(check_dir), "status", "--porcelain"],
                         stdout=subprocess.PIPE,
                         stderr=subprocess.DEVNULL,
                         text=True, encoding="utf-8", errors="replace",

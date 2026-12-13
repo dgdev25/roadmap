@@ -50,6 +50,14 @@ def which_safe(cmd: str, path: str | None = None) -> str | None:
     return found
 
 
+def git_exe() -> str:
+    """Resolve `git` via which_safe() so Windows never executes a repo-local git.exe."""
+    exe = which_safe("git")
+    if not exe:
+        raise FileNotFoundError("git executable not found on system PATH")
+    return exe
+
+
 def detect_installed_clis() -> list[str]:
     return [name for name in SUPPORTED_CLIS if which_safe(name)]
 

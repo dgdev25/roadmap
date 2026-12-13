@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .cli_models import git_exe
+
 from .storage import write_text_atomic
 
 IGNORED_WORKTREE_PREFIXES = (".roadmap/", ".claude-flow/", ".swarm/", ".claude/")
@@ -20,7 +22,7 @@ def is_ignored_worktree_path(rel_path: str) -> bool:
 def is_git_repo(repo_root: Path) -> bool:
     try:
         out = subprocess.check_output(
-            ["git", "-C", str(repo_root), "rev-parse", "--is-inside-work-tree"],
+            [git_exe(), "-C", str(repo_root), "rev-parse", "--is-inside-work-tree"],
             stderr=subprocess.DEVNULL,
             text=True, encoding="utf-8", errors="replace",
             timeout=5,
@@ -70,13 +72,13 @@ def ensure_ticket_worktree(repo_root: Path, item_id: str) -> tuple[Path, str] | 
         return wt, branch
     wt.parent.mkdir(parents=True, exist_ok=True)
     branch_exists = subprocess.run(
-        ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
+        [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
         check=False,
     ).returncode == 0
     cmd = (
-        ["git", "-C", str(repo_root), "worktree", "add", str(wt), branch]
+        [git_exe(), "-C", str(repo_root), "worktree", "add", str(wt), branch]
         if branch_exists
-        else ["git", "-C", str(repo_root), "worktree", "add", "-b", branch, str(wt), "HEAD"]
+        else [git_exe(), "-C", str(repo_root), "worktree", "add", "-b", branch, str(wt), "HEAD"]
     )
     res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     if res.returncode != 0:
@@ -93,7 +95,7 @@ def check_ticket_branch_merged(repo_root: Path, item_id: str) -> tuple[bool, str
         return False, f"Refusing unsafe or symlinked worktree path for {item_id}: {wt}"
     if wt.exists() and (wt / ".git").exists():
         status_res = subprocess.run(
-            ["git", "-C", str(wt), "status", "--porcelain"],
+            [git_exe(), "-C", str(wt), "status", "--porcelain"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace",
@@ -109,13 +111,13 @@ def check_ticket_branch_merged(repo_root: Path, item_id: str) -> tuple[bool, str
                 f"Cannot mark {item_id} done: worktree {wt} has uncommitted changes ({len(dirty_lines)} path(s)). Commit and merge branch '{branch}' first or run 'roadmap.py finish'.",
             )
     branch_exists = subprocess.run(
-        ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
+        [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
         check=False,
     ).returncode == 0
     if not branch_exists:
         return True, ""
     anc_res = subprocess.run(
-        ["git", "-C", str(repo_root), "merge-base", "--is-ancestor", branch, "HEAD"],
+        [git_exe(), "-C", str(repo_root), "merge-base", "--is-ancestor", branch, "HEAD"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -136,14 +138,14 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bo
         return False, f"Refusing unsafe or symlinked worktree path for {item_id}: {wt}"
     branch = worktree_branch_for(item_id)
     branch_exists = subprocess.run(
-        ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
+        [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
         check=False,
     ).returncode == 0
     if not wt.exists() and not branch_exists:
         return True, ""
     if wt.exists() and (wt / ".git").exists():
         status_res = subprocess.run(
-            ["git", "-C", str(wt), "status", "--porcelain"],
+            [git_exe(), "-C", str(wt), "status", "--porcelain"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace",
@@ -165,7 +167,7 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bo
                     except OSError:
                         pass
             add_res = subprocess.run(
-                ["git", "-C", str(wt), "add", "-A"],
+                [git_exe(), "-C", str(wt), "add", "-A"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True, encoding="utf-8", errors="replace",
@@ -174,7 +176,7 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bo
             if add_res.returncode != 0:
                 return False, f"Failed to stage worktree changes for {item_id}: {(add_res.stderr or add_res.stdout).strip()}"
             c_res = subprocess.run(
-                ["git", "-C", str(wt), "commit", "-m", f"chore(roadmap): auto-commit worktree changes for {item_id}"],
+                [git_exe(), "-C", str(wt), "commit", "-m", f"chore(roadmap): auto-commit worktree changes for {item_id}"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True, encoding="utf-8", errors="replace",
@@ -184,7 +186,7 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bo
                 return False, f"Failed to auto-commit worktree changes for {item_id}: {(c_res.stderr or c_res.stdout).strip()}"
     if branch_exists:
         merge_res = subprocess.run(
-            ["git", "-C", str(repo_root), "merge", "--no-edit", branch],
+            [git_exe(), "-C", str(repo_root), "merge", "--no-edit", branch],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace",
@@ -193,7 +195,7 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bo
         if merge_res.returncode != 0:
             err_msg = (merge_res.stderr or merge_res.stdout or "merge conflict").strip()
             subprocess.run(
-                ["git", "-C", str(repo_root), "merge", "--abort"],
+                [git_exe(), "-C", str(repo_root), "merge", "--abort"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
@@ -209,21 +211,21 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bo
                 except OSError:
                     pass
         rm_res = subprocess.run(
-            ["git", "-C", str(repo_root), "worktree", "remove", str(wt)],
+            [git_exe(), "-C", str(repo_root), "worktree", "remove", str(wt)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
         )
         if rm_res.returncode != 0 and wt.exists():
             subprocess.run(
-                ["git", "-C", str(repo_root), "worktree", "remove", "--force", str(wt)],
+                [git_exe(), "-C", str(repo_root), "worktree", "remove", "--force", str(wt)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
             )
     if branch_exists:
         subprocess.run(
-            ["git", "-C", str(repo_root), "branch", "-d", branch],
+            [git_exe(), "-C", str(repo_root), "branch", "-d", branch],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -234,7 +236,7 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bo
 def git_short_head(repo_root: Path) -> str | None:
     try:
         out = subprocess.check_output(
-            ["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
+            [git_exe(), "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
             stderr=subprocess.DEVNULL,
             text=True, encoding="utf-8", errors="replace",
             timeout=5,
@@ -284,18 +286,18 @@ def auto_commit_and_push_roadmap(roadmap_path: Path, item_id: str) -> tuple[bool
     rel_rm = resolved.name
     committed = False
     subprocess.run(
-        ["git", "-C", str(repo_root), "add", "--", rel_rm],
+        [git_exe(), "-C", str(repo_root), "add", "--", rel_rm],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
     )
     has_staged = subprocess.run(
-        ["git", "-C", str(repo_root), "diff", "--cached", "--quiet", "--", rel_rm],
+        [git_exe(), "-C", str(repo_root), "diff", "--cached", "--quiet", "--", rel_rm],
         check=False,
     ).returncode != 0
     if has_staged:
         c_res = subprocess.run(
-            ["git", "-C", str(repo_root), "commit", "-m", f"chore(roadmap): mark {item_id} done", "--", rel_rm],
+            [git_exe(), "-C", str(repo_root), "commit", "-m", f"chore(roadmap): mark {item_id} done", "--", rel_rm],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace",
@@ -306,7 +308,7 @@ def auto_commit_and_push_roadmap(roadmap_path: Path, item_id: str) -> tuple[bool
             return False, f"Auto-commit failed: {err}"
         committed = True
     has_origin = subprocess.run(
-        ["git", "-C", str(repo_root), "remote", "get-url", "origin"],
+        [git_exe(), "-C", str(repo_root), "remote", "get-url", "origin"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -315,7 +317,7 @@ def auto_commit_and_push_roadmap(roadmap_path: Path, item_id: str) -> tuple[bool
         return True, "Committed ROADMAP.md locally (no origin remote)" if committed else "No origin remote configured"
     try:
         p_res = subprocess.run(
-            ["git", "-C", str(repo_root), "push", "origin", "HEAD"],
+            [git_exe(), "-C", str(repo_root), "push", "origin", "HEAD"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace",

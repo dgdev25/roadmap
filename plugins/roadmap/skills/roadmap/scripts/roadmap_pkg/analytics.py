@@ -7,6 +7,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from .cli_models import git_exe
+
 from .git_ops import is_git_repo
 from .parser import _epic_slug_and_label
 from .storage import load_history, runs_dir_for
@@ -63,7 +65,7 @@ def _compute_hotspots(repo_root: Path, days: int | None) -> list[dict]:
         return []
     if not is_git_repo(repo_root):
         return []
-    cmd = ["git", "-C", str(repo_root), "log", "-n", "60", "--format=__COMMIT__", "--numstat"]
+    cmd = [git_exe(), "-C", str(repo_root), "log", "-n", "60", "--format=__COMMIT__", "--numstat"]
     if days is not None:
         cmd.insert(4, f"--since={days} days ago")
     try:

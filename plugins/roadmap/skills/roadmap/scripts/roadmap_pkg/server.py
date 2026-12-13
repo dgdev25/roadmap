@@ -47,6 +47,7 @@ from .audit import (
     spawn_audit_task,
 )
 from .cli_models import (
+    git_exe,
     _sanitize_model_id,
     allowed_clis_for_role,
     detect_installed_clis,
@@ -793,8 +794,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     wt = worktree_path_for(repo_root, tid)
                     if wt.exists() and not wt.is_symlink():
                         source = f"worktree:{worktree_branch_for(tid)}"
-                        st = subprocess.run(["git", "-C", str(wt), "diff", "--stat", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
-                        log_diff = subprocess.run(["git", "-C", str(repo_root), "diff", "--stat", f"HEAD...{worktree_branch_for(tid)}"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+                        st = subprocess.run([git_exe(), "-C", str(wt), "diff", "--stat", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+                        log_diff = subprocess.run([git_exe(), "-C", str(repo_root), "diff", "--stat", f"HEAD...{worktree_branch_for(tid)}"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
                         parts = [p.strip() for p in (log_diff.stdout, st.stdout) if p and p.strip()]
                         diff_txt = "\n\n".join(parts)[:32768]
                     else:
@@ -805,7 +806,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                             sha = _extract_completed_sha(comp_sum)
                             if sha and re.fullmatch(r"[0-9a-fA-F]{6,40}", sha):
                                 source = f"commit:{sha}"
-                                sh = subprocess.run(["git", "-C", str(repo_root), "show", "--stat", "--oneline", sha], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+                                sh = subprocess.run([git_exe(), "-C", str(repo_root), "show", "--stat", "--oneline", sha], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
                                 diff_txt = (sh.stdout or "").strip()[:32768]
                 self._send_json(200, {"ok": True, "id": tid, "source": source, "diff": diff_txt})
             elif path.startswith("/api/mockup/"):
@@ -1107,7 +1108,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         had_branch = is_git_repo(repo_root) and (
                             worktree_path_for(repo_root, match_it.id).exists()
                             or subprocess.run(
-                                ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+                                [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
                                 check=False,
                             ).returncode == 0
                         )
@@ -1304,7 +1305,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         had_branch = is_git_repo(repo_root) and (
                             worktree_path_for(repo_root, match_it.id).exists()
                             or subprocess.run(
-                                ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+                                [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
                                 check=False,
                             ).returncode == 0
                         )

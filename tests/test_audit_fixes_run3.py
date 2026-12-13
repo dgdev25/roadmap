@@ -166,6 +166,21 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_git_exe_resolves_absolute_path_and_rejects_cwd_only_binary(self) -> None:
+        from roadmap_pkg.cli_models import git_exe
+        resolved = git_exe()
+        self.assertTrue(Path(resolved).is_absolute())
+        old_path = os.environ.get("PATH")
+        try:
+            os.environ["PATH"] = "."
+            with self.assertRaises(FileNotFoundError):
+                git_exe()
+        finally:
+            if old_path is None:
+                os.environ.pop("PATH", None)
+            else:
+                os.environ["PATH"] = old_path
+
 
 if __name__ == "__main__":
     unittest.main()

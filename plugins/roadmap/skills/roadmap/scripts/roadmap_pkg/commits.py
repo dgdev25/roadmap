@@ -7,6 +7,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from .cli_models import git_exe
+
 from .git_ops import is_git_repo, worktree_branch_for, worktree_path_for
 
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
@@ -45,7 +47,7 @@ def _parse_commit_files(repo_root: Path, full_sha: str) -> list[dict]:
     """Return [{status, path, add, del}] for a commit via git show --numstat and --name-status."""
     status_map: dict[str, str] = {}
     ns = subprocess.run(
-        ["git", "-C", str(repo_root), "show", "--format=", "--name-status", full_sha],
+        [git_exe(), "-C", str(repo_root), "show", "--format=", "--name-status", full_sha],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True, encoding="utf-8", errors="replace",
@@ -62,7 +64,7 @@ def _parse_commit_files(repo_root: Path, full_sha: str) -> list[dict]:
 
     files: list[dict] = []
     num = subprocess.run(
-        ["git", "-C", str(repo_root), "show", "--format=", "--numstat", full_sha],
+        [git_exe(), "-C", str(repo_root), "show", "--format=", "--numstat", full_sha],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True, encoding="utf-8", errors="replace",
@@ -87,7 +89,7 @@ def _parse_commit_files(repo_root: Path, full_sha: str) -> list[dict]:
 
 def _list_local_branches(repo_root: Path) -> set[str]:
     res = subprocess.run(
-        ["git", "-C", str(repo_root), "for-each-ref", "--format=%(refname:short)", "refs/heads/"],
+        [git_exe(), "-C", str(repo_root), "for-each-ref", "--format=%(refname:short)", "refs/heads/"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True, encoding="utf-8", errors="replace",
@@ -102,7 +104,7 @@ def _list_local_branches(repo_root: Path) -> set[str]:
 def _git_log_commits(repo_root: Path, rev_range: str, *, max_count: int = 40) -> list[dict]:
     fmt = "%x1e%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b%x1f"
     res = subprocess.run(
-        ["git", "-C", str(repo_root), "log", f"-n{max_count}", f"--format={fmt}", "--numstat", "--summary", rev_range],
+        [git_exe(), "-C", str(repo_root), "log", f"-n{max_count}", f"--format={fmt}", "--numstat", "--summary", rev_range],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True, encoding="utf-8", errors="replace",
@@ -182,7 +184,7 @@ def _git_single_commit(repo_root: Path, sha: str) -> list[dict]:
 
 def _git_current_branch(repo_root: Path) -> str:
     res = subprocess.run(
-        ["git", "-C", str(repo_root), "rev-parse", "--abbrev-ref", "HEAD"],
+        [git_exe(), "-C", str(repo_root), "rev-parse", "--abbrev-ref", "HEAD"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True, encoding="utf-8", errors="replace",
@@ -194,7 +196,7 @@ def _git_current_branch(repo_root: Path) -> str:
 
 def _git_short_rev(repo_root: Path, rev: str) -> str:
     res = subprocess.run(
-        ["git", "-C", str(repo_root), "rev-parse", "--short", rev],
+        [git_exe(), "-C", str(repo_root), "rev-parse", "--short", rev],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True, encoding="utf-8", errors="replace",
@@ -207,7 +209,7 @@ def _git_short_rev(repo_root: Path, rev: str) -> str:
 def _branch_exists(repo_root: Path, branch: str) -> bool:
     return (
         subprocess.run(
-            ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
+            [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
             check=False,
         ).returncode
         == 0
@@ -399,7 +401,7 @@ def summarize_run_commits(repo_root: Path, items: list) -> dict:
         branch = worktree_branch_for(it.id)
         if branch in existing_branches:
             cnt_res = subprocess.run(
-                ["git", "-C", str(repo_root), "rev-list", "--count", f"HEAD..{branch}"],
+                [git_exe(), "-C", str(repo_root), "rev-list", "--count", f"HEAD..{branch}"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True, encoding="utf-8", errors="replace",
@@ -412,7 +414,7 @@ def summarize_run_commits(repo_root: Path, items: list) -> dict:
                 by_id[it.id.upper()] = {"count": cnt, "unmerged": True, "branch": branch}
     for abr in sorted(b for b in existing_branches if b.startswith("audit/run-")):
         cnt_res = subprocess.run(
-            ["git", "-C", str(repo_root), "rev-list", "--count", f"HEAD..{abr}"],
+            [git_exe(), "-C", str(repo_root), "rev-list", "--count", f"HEAD..{abr}"],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True, encoding="utf-8", errors="replace",
@@ -433,7 +435,7 @@ def get_commit_diff(repo_root: Path, sha: str, file_path: str | None = None, *, 
         return {"ok": False, "error": "Invalid commit SHA"}
     if not is_git_repo(repo_root):
         return {"ok": False, "error": "Not a git repository"}
-    cmd = ["git", "-C", str(repo_root), "show", "--format=", "--unified=3", clean_sha]
+    cmd = [git_exe(), "-C", str(repo_root), "show", "--format=", "--unified=3", clean_sha]
     if file_path:
         clean_fp = file_path.strip()
         if clean_fp.startswith("-") or "\x00" in clean_fp:

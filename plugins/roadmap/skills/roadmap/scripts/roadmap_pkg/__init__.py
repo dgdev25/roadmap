@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
+
+if sys.platform == "win32":
+    os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 ROADMAP_SCRIPT = SCRIPTS_DIR / "roadmap.py"
