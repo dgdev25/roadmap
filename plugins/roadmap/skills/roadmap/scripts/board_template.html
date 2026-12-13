@@ -6326,7 +6326,7 @@ function renderChainBanner() {
           setTimeout(() => waitAndOpen(triesLeft - 1), 800);
           return;
         }
-        if (fromOpenId && activeId === fromOpenId) openModal(fromOpenId, modalTab);
+        if (fromOpenId && activeId === fromOpenId) openModal(fromOpenId);
       };
       setTimeout(() => waitAndOpen(4), 600);
     }
