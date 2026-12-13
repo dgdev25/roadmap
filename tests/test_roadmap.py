@@ -410,6 +410,31 @@ class ContentSecurityPolicyTests(unittest.TestCase):
         out = server_mod._with_csp_nonce('<style>a{}</style><script>x()</script><script src="/x.js"></script>', "N1")
         self.assertEqual(out, '<style nonce="N1">a{}</style><script nonce="N1">x()</script><script src="/x.js"></script>')
 
+    def test_worktree_symlink_cannot_delete_external_claude_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = base / "repo"
+            ext = base / "fake_home"
+            (ext / ".claude").mkdir(parents=True)
+            sentinel = ext / ".claude" / "keep.txt"
+            sentinel.write_text("safe", encoding="utf-8")
+            repo.mkdir()
+            init_git_repo(repo)
+            (repo / "README.md").write_text("# hi\n", encoding="utf-8")
+            commit_all(repo, "init")
+            wt_dir = repo / ".roadmap" / "worktrees"
+            wt_dir.mkdir(parents=True)
+            link = wt_dir / "RM-01"
+            try:
+                link.symlink_to(ext, target_is_directory=True)
+            except OSError:
+                self.skipTest("symlinks unavailable on this platform")
+            ok, msg = roadmap.merge_and_cleanup_worktree(repo, "RM-01", auto_commit=True)
+            self.assertFalse(ok)
+            self.assertIn("unsafe", msg.lower())
+            self.assertTrue(sentinel.exists())
+            self.assertIsNone(roadmap.ensure_ticket_worktree(repo, "RM-01"))
+
 
 class HttpServerIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:

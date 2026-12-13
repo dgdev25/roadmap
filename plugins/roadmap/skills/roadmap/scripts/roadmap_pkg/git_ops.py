@@ -34,6 +34,26 @@ def worktree_path_for(repo_root: Path, item_id: str) -> Path:
     return repo_root / ".roadmap" / "worktrees" / item_id
 
 
+def _is_safe_worktree_path(repo_root: Path, wt: Path) -> bool:
+    """Return True only if .roadmap, .roadmap/worktrees, and wt are non-symlinks strictly inside repo_root."""
+    try:
+        repo_real = repo_root.resolve()
+        dot_roadmap = repo_root / ".roadmap"
+        wt_root = dot_roadmap / "worktrees"
+        for part in (dot_roadmap, wt_root, wt):
+            if part.is_symlink():
+                return False
+        wt_real = wt.resolve()
+        wt_root_real = wt_root.resolve()
+        return (
+            wt_root_real.is_relative_to(repo_real)
+            and wt_real.is_relative_to(wt_root_real)
+            and wt_real != wt_root_real
+        )
+    except OSError:
+        return False
+
+
 def worktree_branch_for(item_id: str) -> str:
     slug = re.sub(r"[^a-z0-9._-]+", "-", item_id.lower()).strip("-") or "ticket"
     return f"roadmap/{slug}"
@@ -43,6 +63,8 @@ def ensure_ticket_worktree(repo_root: Path, item_id: str) -> tuple[Path, str] | 
     if not is_git_repo(repo_root):
         return None
     wt = worktree_path_for(repo_root, item_id)
+    if not _is_safe_worktree_path(repo_root, wt):
+        return None
     branch = worktree_branch_for(item_id)
     if (wt / ".git").exists():
         return wt, branch
@@ -67,6 +89,8 @@ def check_ticket_branch_merged(repo_root: Path, item_id: str) -> tuple[bool, str
         return True, ""
     wt = worktree_path_for(repo_root, item_id)
     branch = worktree_branch_for(item_id)
+    if not _is_safe_worktree_path(repo_root, wt):
+        return False, f"Refusing unsafe or symlinked worktree path for {item_id}: {wt}"
     if wt.exists() and (wt / ".git").exists():
         status_res = subprocess.run(
             ["git", "-C", str(wt), "status", "--porcelain"],
@@ -108,6 +132,8 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bo
     if not is_git_repo(repo_root):
         return True, ""
     wt = worktree_path_for(repo_root, item_id)
+    if not _is_safe_worktree_path(repo_root, wt):
+        return False, f"Refusing unsafe or symlinked worktree path for {item_id}: {wt}"
     branch = worktree_branch_for(item_id)
     branch_exists = subprocess.run(
         ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
