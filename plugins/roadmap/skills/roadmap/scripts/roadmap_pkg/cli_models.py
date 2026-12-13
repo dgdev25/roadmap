@@ -194,7 +194,7 @@ def _discover_agy_models() -> list[dict[str, str]]:
     if not exe:
         return []
     try:
-        res = subprocess.run([exe, "models"], capture_output=True, text=True, timeout=8,
+        res = subprocess.run([exe, "models"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8,
                              stdin=subprocess.DEVNULL, check=False)
     except Exception:
         return []
@@ -219,7 +219,7 @@ def _discover_grok_models() -> list[dict[str, str]]:
     if not exe:
         return []
     try:
-        res = subprocess.run([exe, "models"], capture_output=True, text=True, timeout=8,
+        res = subprocess.run([exe, "models"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8,
                              stdin=subprocess.DEVNULL, check=False)
     except Exception:
         return []
@@ -282,7 +282,7 @@ def _discover_codex_models() -> list[dict[str, str]]:
     if not exe:
         return []
     try:
-        res = subprocess.run([exe, "debug", "models"], capture_output=True, text=True, timeout=15,
+        res = subprocess.run([exe, "debug", "models"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
                              stdin=subprocess.DEVNULL, check=False)
         if res.returncode != 0:
             return []
@@ -297,7 +297,7 @@ def _discover_claude_efforts() -> list[str]:
     if not exe:
         return default_efforts
     try:
-        res = subprocess.run([exe, "--help"], capture_output=True, text=True, timeout=5,
+        res = subprocess.run([exe, "--help"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
                              stdin=subprocess.DEVNULL, check=False)
         txt = (res.stdout or "") + "\n" + (res.stderr or "")
         m = re.search(r"--effort\s+<[^>]+>.*?\(([a-z0-9_,\s-]+)\)", txt, re.IGNORECASE | re.DOTALL)

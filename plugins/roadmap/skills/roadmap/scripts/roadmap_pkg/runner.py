@@ -184,7 +184,7 @@ def prune_orphan_worktrees(roadmap_path: Path, *, force: bool = False) -> list[s
         if it is not None and it.status == "in_progress" and not force:
             continue
         if not force:
-            st = subprocess.run(["git", "-C", str(entry), "status", "--porcelain"], capture_output=True, text=True, check=False)
+            st = subprocess.run(["git", "-C", str(entry), "status", "--porcelain"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
             dirty = [ln for ln in (st.stdout or "").splitlines() if ln.strip() and not ln[3:].strip().startswith(".roadmap/")]
             if dirty:
                 continue
@@ -852,7 +852,7 @@ def _describe_active_child(root_pid: int) -> str:
             ["ps", "-eo", "pid=,ppid=,%cpu=,comm=,args="],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=2,
             check=False,
         )
@@ -1394,7 +1394,7 @@ def _run_ticket_pipeline(
                         ["git", "-C", str(check_dir), "status", "--porcelain"],
                         stdout=subprocess.PIPE,
                         stderr=subprocess.DEVNULL,
-                        text=True,
+                        text=True, encoding="utf-8", errors="replace",
                         check=False,
                     )
                     return sum(

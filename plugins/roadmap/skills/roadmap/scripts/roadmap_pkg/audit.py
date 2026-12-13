@@ -2209,7 +2209,7 @@ def merge_and_push_audit_branch(
                 ["git", "-C", str(repo_root), "commit", "-m", f"chore(audit): save audit artifacts from {target_branch}"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 check=False,
             )
             if c_res.returncode != 0:
@@ -2220,7 +2220,7 @@ def merge_and_push_audit_branch(
             ["git", "-C", str(repo_root), "checkout", default_branch],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             check=False,
         )
         if co_res.returncode != 0:
@@ -2231,7 +2231,7 @@ def merge_and_push_audit_branch(
             ["git", "-C", str(repo_root), "merge", "--no-ff", target_branch, "-m", f"merge(audit): integrate {target_branch}"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             check=False,
         )
         if m_res.returncode != 0:
@@ -2261,7 +2261,7 @@ def merge_and_push_audit_branch(
                 ["git", "-C", str(repo_root), "push", "origin", default_branch],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=30,
                 check=False,
             )

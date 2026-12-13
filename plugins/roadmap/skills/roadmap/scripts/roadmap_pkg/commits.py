@@ -48,7 +48,7 @@ def _parse_commit_files(repo_root: Path, full_sha: str) -> list[dict]:
         ["git", "-C", str(repo_root), "show", "--format=", "--name-status", full_sha],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=10,
         check=False,
     )
@@ -65,7 +65,7 @@ def _parse_commit_files(repo_root: Path, full_sha: str) -> list[dict]:
         ["git", "-C", str(repo_root), "show", "--format=", "--numstat", full_sha],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=10,
         check=False,
     )
@@ -91,7 +91,7 @@ def _git_log_commits(repo_root: Path, rev_range: str, *, max_count: int = 40) ->
         ["git", "-C", str(repo_root), "log", f"-n{max_count}", f"--format={fmt}", rev_range],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=10,
         check=False,
     )
@@ -141,7 +141,7 @@ def _git_current_branch(repo_root: Path) -> str:
         ["git", "-C", str(repo_root), "rev-parse", "--abbrev-ref", "HEAD"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=5,
         check=False,
     )
@@ -153,7 +153,7 @@ def _git_short_rev(repo_root: Path, rev: str) -> str:
         ["git", "-C", str(repo_root), "rev-parse", "--short", rev],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=5,
         check=False,
     )
@@ -291,7 +291,7 @@ def summarize_run_commits(repo_root: Path, items: list) -> dict:
         ["git", "-C", str(repo_root), "for-each-ref", "--format=%(refname:short)", "refs/heads/roadmap/"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=5,
         check=False,
     )
@@ -305,7 +305,7 @@ def summarize_run_commits(repo_root: Path, items: list) -> dict:
                 ["git", "-C", str(repo_root), "rev-list", "--count", f"HEAD..{branch}"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=5,
                 check=False,
             )
@@ -333,7 +333,7 @@ def get_commit_diff(repo_root: Path, sha: str, file_path: str | None = None, *, 
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=10,
         check=False,
     )

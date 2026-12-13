@@ -70,7 +70,7 @@ def _compute_hotspots(repo_root: Path, days: int | None) -> list[dict]:
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=8,
         check=False,
     )

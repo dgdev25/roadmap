@@ -22,7 +22,7 @@ def is_git_repo(repo_root: Path) -> bool:
         out = subprocess.check_output(
             ["git", "-C", str(repo_root), "rev-parse", "--is-inside-work-tree"],
             stderr=subprocess.DEVNULL,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=5,
         ).strip()
         return out == "true"
@@ -96,7 +96,7 @@ def check_ticket_branch_merged(repo_root: Path, item_id: str) -> tuple[bool, str
             ["git", "-C", str(wt), "status", "--porcelain"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             check=False,
         )
         dirty_lines = [
@@ -146,7 +146,7 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bo
             ["git", "-C", str(wt), "status", "--porcelain"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             check=False,
         )
         dirty_lines = [
@@ -168,7 +168,7 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bo
                 ["git", "-C", str(wt), "add", "-A"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 check=False,
             )
             if add_res.returncode != 0:
@@ -177,7 +177,7 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bo
                 ["git", "-C", str(wt), "commit", "-m", f"chore(roadmap): auto-commit worktree changes for {item_id}"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 check=False,
             )
             if c_res.returncode != 0:
@@ -187,7 +187,7 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bo
             ["git", "-C", str(repo_root), "merge", "--no-edit", branch],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             check=False,
         )
         if merge_res.returncode != 0:
@@ -236,7 +236,7 @@ def git_short_head(repo_root: Path) -> str | None:
         out = subprocess.check_output(
             ["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
             stderr=subprocess.DEVNULL,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=5,
         ).strip()
         return out or None
@@ -286,7 +286,7 @@ def auto_commit_and_push_roadmap(roadmap_path: Path, item_id: str) -> tuple[bool
             ["git", "-C", str(repo_root), "commit", "-m", f"chore(roadmap): mark {item_id} done", "--", rel_rm],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             check=False,
         )
         if c_res.returncode != 0:
@@ -306,7 +306,7 @@ def auto_commit_and_push_roadmap(roadmap_path: Path, item_id: str) -> tuple[bool
             ["git", "-C", str(repo_root), "push", "origin", "HEAD"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=30,
             check=False,
         )
