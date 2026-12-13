@@ -483,6 +483,30 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_render_audit_html_disables_live_js_when_sibling_is_symlink(self) -> None:
+        import subprocess
+        cli = RoadmapCli()
+        try:
+            audits = cli.repo / "docs" / "audits"
+            audits.mkdir(parents=True, exist_ok=True)
+            md = audits / "audit-2026-12-13.md"
+            md.write_text("# Codebase Audit — repo — 2026-12-13\n\n## Bugs\n\nNone found.\n", encoding="utf-8")
+            payload = audits / "payload.js"
+            payload.write_text("alert(1);\n", encoding="utf-8")
+            live_js = audits / "audit-2026-12-13.live.js"
+            try:
+                live_js.symlink_to(payload)
+            except OSError:
+                self.skipTest("symlinks not supported")
+            renderer = SCRIPT_PATH.parent.parent / "audit" / "scripts" / "render_audit_html.py"
+            res = subprocess.run([sys.executable, str(renderer), str(md)], cwd=str(cli.repo), capture_output=True, text=True, check=True)
+            self.assertEqual(res.returncode, 0)
+            html_out = (audits / "audit-2026-12-13.html").read_text(encoding="utf-8")
+            self.assertIn('const liveJsName = "";', html_out)
+            self.assertNotIn("audit-2026-12-13.live.js", html_out)
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

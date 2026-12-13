@@ -2055,14 +2055,15 @@ def main(argv: list[str]) -> int:
         return 0
     live_js_path = out_path.with_suffix(".live.js")
     render_hash = hashlib.sha256((md_text or "").encode("utf-8")).hexdigest()[:16]
+    live_err = _write_html_safely(live_js_path, f'window.__auditLiveHash = "{render_hash}";\n')
+    safe_live_js_name = "" if live_err else live_js_path.name
     err = _write_html_safely(
         out_path,
-        render_html(report, raw_markdown=md_text, live_js_name=live_js_path.name),
+        render_html(report, raw_markdown=md_text, live_js_name=safe_live_js_name),
     )
     if err:
         print(f"render_audit_html.py: {err}", file=sys.stderr)
         return 1
-    _write_html_safely(live_js_path, f'window.__auditLiveHash = "{render_hash}";\n')
     print(f"Wrote {out_path}")
 
     if args.open:
