@@ -985,6 +985,8 @@ def _build_stale_summary(signals: list[dict]) -> str:
 
 def check_stale_tickets(roadmap_path: Path) -> dict:
     """Fast deterministic scan of open tickets against git branches, commit history, and repo files."""
+    if roadmap_path.is_symlink():
+        return {"ok": False, "error": "Refusing to modify symlinked ROADMAP.md", "applied": [], "count": 0, "errors": []}
     resolved_rm = roadmap_path.resolve()
     repo_root = resolved_rm.parent
     items = parse_roadmap(resolved_rm)
@@ -1187,6 +1189,8 @@ def check_stale_tickets(roadmap_path: Path) -> dict:
 def check_stale_tickets_llm(roadmap_path: Path) -> dict:
     """Run deterministic stale check, then ask the Planner CLI to flag semantically shipped/obsolete tickets."""
     base = check_stale_tickets(roadmap_path)
+    if roadmap_path.is_symlink():
+        return {"ok": False, "error": "Refusing to modify symlinked ROADMAP.md", "applied": [], "count": 0, "errors": []}
     resolved_rm = roadmap_path.resolve()
     repo_root = resolved_rm.parent
     items = parse_roadmap(resolved_rm)
@@ -1320,6 +1324,8 @@ def _choose_enrichment_cli(roadmap_path: Path) -> tuple[str, str]:
 
 def find_thin_tickets(roadmap_path: Path) -> dict:
     """Deterministically detect open tickets that lack User Story, Technical Context, Files, or Verify."""
+    if roadmap_path.is_symlink():
+        return {"ok": False, "error": "Refusing to modify symlinked ROADMAP.md", "applied": [], "count": 0, "errors": []}
     resolved_rm = roadmap_path.resolve()
     items = parse_roadmap(resolved_rm)
     open_items = [it for it in items if it.status not in ("done", "archived")]
@@ -1391,6 +1397,8 @@ def _repo_context_snippet(repo_root: Path) -> str:
 
 def draft_ticket_enrichments(roadmap_path: Path, item_ids: list[str] | None = None) -> dict:
     """Use the configured Planner CLI to draft structured ticket fields for selected open tickets."""
+    if roadmap_path.is_symlink():
+        return {"ok": False, "error": "Refusing to modify symlinked ROADMAP.md", "applied": [], "count": 0, "errors": []}
     resolved_rm = roadmap_path.resolve()
     repo_root = resolved_rm.parent
     items = parse_roadmap(resolved_rm)
@@ -1573,6 +1581,8 @@ def apply_ticket_enrichments(roadmap_path: Path, drafts: list[dict]) -> dict:
     """Safely write approved enriched ticket sections into ROADMAP.md while preserving IDs, tags, and depends."""
     if not drafts:
         return {"ok": True, "applied": [], "count": 0, "errors": []}
+    if roadmap_path.is_symlink():
+        return {"ok": False, "error": "Refusing to modify symlinked ROADMAP.md", "applied": [], "count": 0, "errors": []}
     resolved_rm = roadmap_path.resolve()
     applied: list[str] = []
     errors: list[dict] = []
@@ -1772,6 +1782,8 @@ def sync_audit_loop_findings_to_roadmap(
     include_open: bool = False,
 ) -> dict:
     """Record audit-loop fixed bugs as Done (- [x]) and final unfixed survivors as To Do/Blocked in ROADMAP.md."""
+    if roadmap_path.is_symlink():
+        return {"ok": False, "error": "Refusing to modify symlinked ROADMAP.md", "applied": [], "count": 0, "errors": []}
     resolved_rm = roadmap_path.resolve()
     if not resolved_rm.exists():
         return {"fixed": [], "open": [], "committed": False}

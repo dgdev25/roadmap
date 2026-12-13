@@ -446,6 +446,9 @@ class _BoardHTTPServer(ThreadingHTTPServer):
 
 
 def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
+    if roadmap_path.is_symlink():
+        print(f"Refusing to serve symlinked ROADMAP.md: {roadmap_path}", file=sys.stderr)
+        return 1
     repo_root = roadmap_path.resolve().parent
     board_path = repo_root / ".roadmap" / "board.html"
     session_token = secrets.token_urlsafe(32)

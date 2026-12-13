@@ -372,6 +372,9 @@ def main() -> int:
         from roadmap_pkg.doctor import run_doctor
         return run_doctor(as_json=args.json, fix=args.fix, assume_yes=args.yes)
     roadmap_path = Path(getattr(args, "file", "ROADMAP.md"))
+    if roadmap_path.is_symlink():
+        print(f"Refusing to follow symlinked ROADMAP.md: {roadmap_path}", file=sys.stderr)
+        return 1
     if not roadmap_path.exists():
         print(f"ROADMAP.md not found at {roadmap_path.resolve()}", file=sys.stderr)
         return 1

@@ -230,6 +230,24 @@ class AuditRun3Tests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_symlinked_roadmap_md_is_rejected(self) -> None:
+        cli = RoadmapCli()
+        try:
+            outside = cli.base / "outside"
+            outside.mkdir(parents=True, exist_ok=True)
+            ext_rm = outside / "ROADMAP.md"
+            ext_rm.write_text("# External\n\n## Core\n- [ ] `EX-01` Secret\n", encoding="utf-8")
+            try:
+                cli.roadmap.symlink_to(ext_rm)
+            except OSError:
+                self.skipTest("symlinks not supported")
+            res = cli.run("status", str(cli.roadmap))
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("symlink", res.stderr.lower())
+            self.assertFalse((outside / ".roadmap").exists())
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
