@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from _support import FIXTURES, SCRIPT_PATH, RoadmapCli, git
@@ -522,7 +523,8 @@ class FakeAgentPipelineTests(unittest.TestCase):
         c.env["FAKE_AGENT_MODE"] = "question"
         c.run("set", "AA-01", "in_progress", "ROADMAP.md", check=True)
         c.run("_run-ticket", "AA-01", "ROADMAP.md", timeout=300)
-        statuses = roadmap.load_run_statuses(c.roadmap)
+        with unittest.mock.patch.dict(os.environ, {"ROADMAP_STATE_DIR": str(c.state)}):
+            statuses = roadmap.load_run_statuses(c.roadmap)
         st = statuses.get("AA-01", {})
         self.assertEqual(st.get("state"), "awaiting_approval", json.dumps(statuses, indent=2))
         self.assertIn("CSV or JSON", st.get("question", ""))
@@ -535,7 +537,8 @@ class FakeAgentPipelineTests(unittest.TestCase):
         res = c.run("_run-ticket", "AA-01", "ROADMAP.md", timeout=300)
         self.assertNotEqual(res.returncode, 0)
         self.assertNotIn("- [x] AA-01", c.roadmap.read_text(encoding="utf-8"))
-        st = roadmap.load_run_statuses(c.roadmap).get("AA-01", {})
+        with unittest.mock.patch.dict(os.environ, {"ROADMAP_STATE_DIR": str(c.state)}):
+            st = roadmap.load_run_statuses(c.roadmap).get("AA-01", {})
         self.assertIn(st.get("state"), {"failed", "needs_review"}, json.dumps(st))
 
 

@@ -39,8 +39,12 @@ def which_safe(cmd: str, path: str | None = None) -> str | None:
     if not found:
         return None
     try:
-        found_dir = Path(found).resolve().parent
         cwd_real = Path.cwd().resolve()
+    except OSError:
+        # CWD was deleted (e.g. a reaped git worktree): found binary cannot be inside it.
+        return found
+    try:
+        found_dir = Path(found).resolve().parent
         if found_dir == cwd_real:
             explicit_dirs = {Path(p).resolve() for p in parts if Path(p).is_absolute()}
             if cwd_real not in explicit_dirs:
