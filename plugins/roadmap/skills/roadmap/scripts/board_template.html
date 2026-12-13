@@ -5596,13 +5596,24 @@ function switchAuditTab(tab) {
   document.getElementById("aud-pane-findings").style.display = tab === "findings" ? "grid" : "none";
 }
 
-function isFindingInRoadmap(f) {
+function matchedRoadmapItemForFinding(f) {
   const cleanTitle = String(f.title || "").replace(/^\s*~~|~~\s*$/g, "").trim().toLowerCase();
-  return auditImported.has(f.num) || (cleanTitle && ITEMS.some((it) => it.title && it.title.toLowerCase().includes(cleanTitle)));
+  if (!cleanTitle) return null;
+  return ITEMS.find((it) => it.title && it.title.toLowerCase().includes(cleanTitle)) || null;
+}
+
+function isFindingComplete(f) {
+  if (f.done) return true;
+  const matched = matchedRoadmapItemForFinding(f);
+  return Boolean(matched && (matched.status === "done" || matched.status === "archived"));
+}
+
+function isFindingInRoadmap(f) {
+  return auditImported.has(f.num) || Boolean(matchedRoadmapItemForFinding(f));
 }
 
 function isFindingSelectable(f) {
-  return !f.done && !isFindingInRoadmap(f);
+  return !isFindingComplete(f) && !isFindingInRoadmap(f);
 }
 
 function updateAuditSelectionUI() {
@@ -5611,7 +5622,7 @@ function updateAuditSelectionUI() {
   }
   const n = auditSelected.size;
   const openCount = auditFindings.filter(isFindingSelectable).length;
-  const totalOpenCount = auditFindings.filter((f) => !f.done).length;
+  const totalOpenCount = auditFindings.filter((f) => !isFindingComplete(f)).length;
   const btn = document.getElementById("aud-import-btn");
   const addAllBtn = document.getElementById("aud-import-all-btn");
   const runSeqBtn = document.getElementById("aud-run-seq-btn");
@@ -5651,7 +5662,7 @@ function renderAuditKpis() {
   const kpis = document.getElementById("aud-kpis");
   if (!kpis) return;
   const cnt = (auditMeta && auditMeta.counts) || { P0: 0, P1: 0, P2: 0, P3: 0, total: 0 };
-  const openCount = auditFindings.filter((f) => !f.done).length;
+  const openCount = auditFindings.filter((f) => !isFindingComplete(f)).length;
   const defs = [
     { key: "all", label: "All Findings", count: cnt.total, color: "var(--ink)" },
     { key: "P0", label: "P0 Critical", count: cnt.P0, color: "#F87171" },
@@ -5693,7 +5704,7 @@ function renderAuditKpis() {
 function visibleAuditFindings() {
   const q = auditSearchQuery.trim().toLowerCase();
   return auditFindings.filter((f) => {
-    if (!auditShowDone && f.done) return false;
+    if (!auditShowDone && isFindingComplete(f)) return false;
     if (auditCatFilter !== "all" && f.section !== auditCatFilter) return false;
     if (auditSevFilter !== "all" && f.sev !== auditSevFilter) return false;
     if (q) {
@@ -5728,24 +5739,25 @@ function renderAuditFindings() {
     expBtn.textContent = allOpen ? "Collapse All" : "Expand All";
   }
   if (!rows.length) {
-    const hasDoneOnly = !auditShowDone && auditFindings.length > 0 && auditFindings.every((f) => f.done);
+    const hasDoneOnly = !auditShowDone && auditFindings.length > 0 && auditFindings.every((f) => isFindingComplete(f));
     wrap.innerHTML = `<div class="audit-empty">${hasDoneOnly ? 'All findings in this report are already completed. Click <strong>Show completed</strong> to inspect them.' : 'No findings match the current filter. Adjust filters or run an audit to generate results.'}</div>`;
     updateAuditSelectionUI();
     return;
   }
   wrap.innerHTML = rows.map((f) => {
+    const isDone = isFindingComplete(f);
     const inRoadmap = isFindingInRoadmap(f);
     const selectable = isFindingSelectable(f);
     if (!selectable) auditSelected.delete(f.num);
     const checked = selectable && auditSelected.has(f.num);
     const isOpen = auditExpanded.has(f.num);
-    const doneCls = f.done ? "is-done" : "";
+    const doneCls = isDone ? "is-done" : "";
     const impCls = !selectable ? "is-imported" : "";
     const selCls = checked ? "selected" : "";
     const openCls = isOpen ? "open" : "";
     const shortLoc = shortAuditLocation(f.location);
     const tldr = plainAuditTldr(f);
-    const disabledTitle = f.done ? "Already completed" : "Already added to Roadmap";
+    const disabledTitle = isDone ? "Already completed" : "Already added to Roadmap";
     return `
       <div class="audit-card sev-border-${esc(f.sev)} ${selCls} ${doneCls} ${impCls} ${openCls}" data-acard="${f.num}">
         <div class="audit-row-summary" role="button" tabindex="0" aria-expanded="${isOpen}" data-atoggle="${f.num}">
@@ -5753,7 +5765,7 @@ function renderAuditFindings() {
           <span class="sev-badge sev-${esc(f.sev)}">${esc(f.sev)}</span>
           <span class="audit-cat-pill cat-${esc(String(f.category || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "other")}">${esc(f.category)}</span>
           <div class="audit-row-txt">
-            <div class="audit-card-title">${esc(f.title)}${f.done ? `<span class="audit-done-pill">Done</span>` : (inRoadmap ? `<span class="audit-done-pill">In Roadmap</span>` : "")}</div>
+            <div class="audit-card-title">${esc(f.title)}${isDone ? `<span class="audit-done-pill">Done</span>` : (inRoadmap ? `<span class="audit-done-pill">In Roadmap</span>` : "")}</div>
             ${tldr ? `<div class="audit-card-tldr">${esc(tldr)}</div>` : ""}
           </div>
           ${shortLoc ? `<span class="audit-file-pill" title="${esc(f.location)}">${esc(shortLoc)}</span>` : `<span></span>`}
@@ -5889,8 +5901,11 @@ function applyAuditPayload(d, autoSwitch = false) {
   auditFindings = Array.isArray(auditMeta.findings) ? auditMeta.findings : [];
   const reports = Array.isArray(auditMeta.reports) ? auditMeta.reports : [];
   const cnt = auditMeta.counts || { P0: 0, P1: 0, P2: 0, P3: 0, total: 0 };
-  const openCount = auditFindings.filter((f) => !f.done).length;
-  document.getElementById("aud-tab-findings").textContent = `Audit Results (${openCount}/${cnt.total})`;
+  const openCount = auditFindings.filter((f) => !isFindingComplete(f)).length;
+  const tabLabel = (openCount === 0 && cnt.total > 0)
+    ? `Audit Results (0/${cnt.total} · complete)`
+    : `Audit Results (${openCount}/${cnt.total})`;
+  document.getElementById("aud-tab-findings").textContent = tabLabel;
   const sel = document.getElementById("aud-report-sel");
   const fileMeta = document.getElementById("aud-file-meta");
   const isRunning = Boolean(auditMeta.active);
@@ -5937,7 +5952,11 @@ function applyAuditPayload(d, autoSwitch = false) {
   renderAuditKpis();
   renderAuditFindings();
   if (autoSwitch && auditMeta.exists && !auditMeta.active) {
-    switchAuditTab("findings");
+    if (openCount > 0) {
+      switchAuditTab("findings");
+    } else {
+      switchAuditTab("console");
+    }
   }
 }
 
