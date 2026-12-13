@@ -622,7 +622,13 @@ function renderAll() {
   if (cpBtn) cpBtn.onclick = () => copyText(run.branch, `Copied ${run.branch}`);
   const mBtn = document.getElementById("merge-run-btn");
   if (mBtn) {
+    if (mergingRunId === run.id) {
+      mBtn.disabled = true;
+      mBtn.textContent = "Merging...";
+    }
     mBtn.onclick = async () => {
+      if (mergingRunId) return;
+      mergingRunId = run.id;
       mBtn.disabled = true;
       mBtn.textContent = "Merging...";
       try {
@@ -634,13 +640,17 @@ function renderAll() {
         const data = await resp.json();
         if (!resp.ok || !data.ok) {
           toast(data.error || "Merge failed");
+          mergingRunId = null;
           mBtn.disabled = false;
           mBtn.textContent = "Merge to Main";
           return;
         }
+        mergingRunId = null;
+        lastCommitsSig = "";
         toast(`Merged ${run.id} into main`);
-        await fetchCommits();
+        await fetchCommits(true);
       } catch (_) {
+        mergingRunId = null;
         toast("Network error while merging");
         mBtn.disabled = false;
         mBtn.textContent = "Merge to Main";
@@ -717,12 +727,19 @@ function renderContent(run) {
   bindFileToggles(area);
 }
 
-async function fetchCommits() {
+let lastCommitsSig = "";
+let mergingRunId = null;
+async function fetchCommits(force = false) {
+  if (!force && mergingRunId) return;
   try {
     const r = await fetch("/api/commits", { cache: "no-store" });
     if (!r.ok) return;
     const data = await r.json();
-    RUNS = Array.isArray(data.runs) ? data.runs : [];
+    const nextRuns = Array.isArray(data.runs) ? data.runs : [];
+    const sig = JSON.stringify({ is_git: data.is_git, base_branch: data.base_branch, head_sha: data.head_sha, runs: nextRuns });
+    if (!force && sig === lastCommitsSig) return;
+    lastCommitsSig = sig;
+    RUNS = nextRuns;
     const baseTxt = data.is_git
       ? `${data.base_branch || "main"}${data.head_sha ? `@${data.head_sha}` : ""}`
       : "No Git Repo";
