@@ -2351,7 +2351,8 @@ function renderEnrichModalBody() {
         } else {
           btn.disabled = false;
           btn.textContent = "Mark Done";
-          showToast((resp && resp.error) || `Could not mark ${d.id} done.`, "danger");
+          const firstErr = Array.isArray(resp && resp.errors) && resp.errors.length ? resp.errors[0].error : "";
+          showToast(firstErr || (resp && resp.error) || `Could not mark ${d.id} done.`, "danger");
         }
       } catch (_) {
         btn.disabled = false;
@@ -5225,8 +5226,12 @@ document.getElementById("ag-save").onclick = () => {
     headers: apiHeaders(),
     body: JSON.stringify(nextPayload),
   })
-    .then((r) => r.json())
-    .then((d) => {
+    .then(async (r) => {
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        showToast((d && d.error) || `Could not save settings (HTTP ${r.status}).`, "danger");
+        return;
+      }
       if (d && d.roles) currentRoles = d.roles;
       if (d && d.models) currentModels = Object.assign({ planner: "", builder: "", tester: "" }, d.models);
       if (d && d.audit) currentAuditCfg = Object.assign({}, currentAuditCfg, d.audit);
@@ -5242,7 +5247,7 @@ document.getElementById("ag-save").onclick = () => {
       closeAgentsModal();
       showToast("Saved Agent & Pipeline settings.");
     })
-    .catch(() => showToast("Could not save settings to local board server."));
+    .catch(() => showToast("Could not save settings to local board server.", "danger"));
 };
 
 /* Standalone Codebase Audit Modal & SSE Stream */
