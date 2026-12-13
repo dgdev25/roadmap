@@ -176,6 +176,7 @@ from roadmap_pkg.audit import (  # noqa: E402,F401
     delete_audit_report,
     draft_ticket_enrichments,
     find_thin_tickets,
+    get_audit_branch_status,
     import_audit_findings_to_roadmap,
     latest_audit_md_path,
     list_audit_reports,
@@ -312,6 +313,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_enrich.add_argument("--id", action="append", default=[], help="Specific ticket ID to enrich (repeatable; default scans all basic open tickets)")
     p_enrich.add_argument("--apply", action="store_true", help="Run the Planner LLM and write enriched sections into ROADMAP.md (without --apply, lists basic tickets needing enrichment)")
     p_enrich.add_argument("--json", action="store_true", help="Print output as JSON")
+
+    p_audit = sub.add_parser("audit", help="Run a codebase audit (readonly, bug-loop, or sweep loop) headlessly")
+    p_audit.add_argument("file", nargs="?", default="ROADMAP.md")
+    p_audit.add_argument("--cli", default=None, help="Agent CLI to run the audit with (default: configured audit CLI)")
+    p_audit.add_argument("--model", default=None, help="Optional model override for the audit CLI")
+    p_audit.add_argument("--scope", default="bugs,refactor", help="Comma-separated scopes: bugs,refactor,features (default: bugs,refactor)")
+    p_audit.add_argument("--depth", choices=["quick", "standard", "deep"], default="quick", help="Audit depth (default: quick)")
+    p_audit.add_argument("--mode", choices=["readonly", "bug-loop", "loop"], default="readonly", help="Audit mode (default: readonly)")
+    p_audit.add_argument("--max-passes", dest="max_passes", type=int, default=None, help="Maximum passes for bug-loop or loop mode")
+    p_audit.add_argument("--merge-push", "--auto-merge-push", dest="auto_merge_push", action="store_true", default=False, help="Auto-merge and push audit branch when loop converges")
+    p_audit.add_argument("--auto-import", dest="auto_import", action="store_true", default=False, help="Auto-import audit findings into ROADMAP.md")
+    p_audit.add_argument("--auto-sequence", dest="auto_sequence", action="store_true", default=False, help="Auto-sequence imported audit findings")
+    p_audit.add_argument("--focus", default="", help="Optional focus area or subdirectory for the audit")
+    p_audit.add_argument("--json", action="store_true", help="Print a JSON summary after the audit completes")
 
     p_doctor = sub.add_parser("doctor", help="Check prerequisites (Python, git, agent CLIs) and recommend OS-specific installs")
     p_doctor.add_argument("--json", action="store_true", help="Print the report as JSON")
@@ -465,9 +480,9 @@ def main() -> int:
             skip_planner=bool(getattr(args, "skip_planner", False)),
             start_stage=getattr(args, "start_stage", None),
         )
-    elif cmd == "_run-audit":
+    elif cmd in ("_run-audit", "audit"):
         sc = [s.strip().lower() for s in str(getattr(args, "scope", "bugs,refactor")).split(",") if s.strip()]
-        return run_audit_task(
+        rc = run_audit_task(
             roadmap_path,
             cli=getattr(args, "cli", None),
             model=getattr(args, "model", None),
@@ -480,6 +495,26 @@ def main() -> int:
             auto_import=bool(getattr(args, "auto_import", False)),
             auto_sequence=bool(getattr(args, "auto_sequence", False)),
         )
+        if cmd == "audit":
+            latest_md = latest_audit_md_path(roadmap_path)
+            findings = parse_audit_markdown_file(latest_md) if latest_md else []
+            br = get_audit_branch_status(roadmap_path)
+            summary = {
+                "ok": rc == 0,
+                "returncode": rc,
+                "mode": getattr(args, "mode", "readonly"),
+                "scope": sc,
+                "depth": getattr(args, "depth", "quick"),
+                "report": str(latest_md) if latest_md else None,
+                "findings_count": len(findings),
+                "branch": br.get("branch") if br.get("exists") else None,
+            }
+            if getattr(args, "json", False):
+                print(json.dumps(summary, indent=2))
+            else:
+                rep_s = f" · report: {latest_md.name}" if latest_md else ""
+                print(f"Audit finished (exit {rc}, {len(findings)} finding(s){rep_s}).")
+        return rc
     elif cmd == "_chain-delay":
         return run_chain_delay_worker(
             roadmap_path,
