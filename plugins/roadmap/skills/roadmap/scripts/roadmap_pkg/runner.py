@@ -1612,7 +1612,8 @@ def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -
     if not item:
         return None
     if item.status != "in_progress":
-        set_item_status(roadmap_path, item.id, "in_progress", None, None)
+        with roadmap_lock(roadmap_path):
+            set_item_status(roadmap_path, item.id, "in_progress", None, None)
     rdir = runs_dir_for(roadmap_path)
     rdir.mkdir(parents=True, exist_ok=True)
     ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

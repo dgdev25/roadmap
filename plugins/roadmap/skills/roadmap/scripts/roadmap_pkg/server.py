@@ -1396,7 +1396,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     start_stage = last_stopped_stage(roadmap_path, item.id)
                 skip_planner = (not fresh and was_blocked and not start_stage) or bool(incoming.get("skip_planner", False))
                 if item.status != "in_progress":
-                    set_item_status(roadmap_path, item.id, "in_progress", None, None)
+                    with roadmap_lock(roadmap_path):
+                        set_item_status(roadmap_path, item.id, "in_progress", None, None)
                 if was_blocked:
                     try:
                         blk_parts = []

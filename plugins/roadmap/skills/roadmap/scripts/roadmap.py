@@ -159,6 +159,7 @@ from roadmap_pkg.runner import (  # noqa: E402,F401
     run_ticket_pipeline,
     server_state_path,
     spawn_agent_for_ticket,
+    start_next_in_chain,
     start_next_ready,
     stop_server,
 )
@@ -351,24 +352,31 @@ def main() -> int:
 
     if cmd == "set":
         try:
-            updated = set_item_status(
-                roadmap_path,
-                args.id,
-                args.status,
-                args.sha,
-                getattr(args, "summary", None),
-                getattr(args, "detail", []),
-                blocked_reason=getattr(args, "reason", None),
-                blocked_resolve=getattr(args, "resolve", None),
-            )
+            with roadmap_lock(roadmap_path):
+                updated = set_item_status(
+                    roadmap_path,
+                    args.id,
+                    args.status,
+                    args.sha,
+                    getattr(args, "summary", None),
+                    getattr(args, "detail", []),
+                    blocked_reason=getattr(args, "reason", None),
+                    blocked_resolve=getattr(args, "resolve", None),
+                )
         except RuntimeError as exc:
             print(f"Cannot update ticket: {exc}", file=sys.stderr)
             return 1
         if not updated:
             print(f"Item '{args.id}' not found in {roadmap_path}", file=sys.stderr)
             return 2
-        if args.status == "done" and load_config(roadmap_path).get("auto_start"):
-            start_next_ready(roadmap_path, spawn=True)
+        if args.status == "done":
+            cfg = load_config(roadmap_path)
+            if cfg.get("auto_push"):
+                auto_commit_and_push_roadmap(roadmap_path, args.id)
+            if cfg.get("auto_start_chain"):
+                start_next_in_chain(roadmap_path, args.id, spawn=True)
+            elif cfg.get("auto_start"):
+                start_next_ready(roadmap_path, spawn=True)
     elif cmd == "next":
         started, run_info = start_next_ready(roadmap_path, spawn=load_config(roadmap_path).get("auto_start", False))
         if not started:

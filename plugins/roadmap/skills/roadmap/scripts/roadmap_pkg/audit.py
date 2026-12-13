@@ -1914,67 +1914,68 @@ def import_audit_findings_to_roadmap(
     if not latest.get("exists"):
         return []
     wanted = {int(n) for n in finding_nums}
-    items = parse_roadmap(roadmap_path)
-    existing_titles = [_norm_audit_title(it.title) for it in items if it.title]
-    selected = []
-    for f in latest["findings"]:
-        if int(f["num"]) not in wanted or f.get("done"):
-            continue
-        clean_f = _norm_audit_title(f.get("title") or "")
-        if not clean_f or any(clean_f in et for et in existing_titles):
-            continue
-        selected.append(f)
-    if not selected:
-        return []
-    prefix, max_num, pad = _next_audit_ticket_prefix_and_num(items, roadmap_path.resolve().parent)
-    new_ids: list[str] = []
-    m_date = re.search(r"audit-(\d{4}-\d{2}-\d{2}(?:-\d+)?)\.md$", str(latest.get("file", "")), re.IGNORECASE)
-    audit_date_tag = f" [Audit {m_date.group(1)}]" if m_date else f" [Audit {datetime.date.today().isoformat()}]"
+    with roadmap_lock(roadmap_path):
+        items = parse_roadmap(roadmap_path)
+        existing_titles = [_norm_audit_title(it.title) for it in items if it.title]
+        selected = []
+        for f in latest["findings"]:
+            if int(f["num"]) not in wanted or f.get("done"):
+                continue
+            clean_f = _norm_audit_title(f.get("title") or "")
+            if not clean_f or any(clean_f in et for et in existing_titles):
+                continue
+            selected.append(f)
+        if not selected:
+            return []
+        prefix, max_num, pad = _next_audit_ticket_prefix_and_num(items, roadmap_path.resolve().parent)
+        new_ids: list[str] = []
+        m_date = re.search(r"audit-(\d{4}-\d{2}-\d{2}(?:-\d+)?)\.md$", str(latest.get("file", "")), re.IGNORECASE)
+        audit_date_tag = f" [Audit {m_date.group(1)}]" if m_date else f" [Audit {datetime.date.today().isoformat()}]"
 
-    content = roadmap_path.read_text(encoding="utf-8")
-    lines = content.splitlines()
-    has_next_section = any(re.match(r"^##\s+Next\b", ln.strip(), re.IGNORECASE) for ln in lines)
+        content = roadmap_path.read_text(encoding="utf-8")
+        lines = content.splitlines()
+        has_next_section = any(re.match(r"^##\s+Next\b", ln.strip(), re.IGNORECASE) for ln in lines)
 
-    now_selected = [f for f in selected if f.get("sev") in ("P0", "P1") or not has_next_section]
-    next_selected = [f for f in selected if f not in now_selected]
+        now_selected = [f for f in selected if f.get("sev") in ("P0", "P1") or not has_next_section]
+        next_selected = [f for f in selected if f not in now_selected]
 
-    def format_findings(group: list[dict], heading: str) -> list[str]:
-        nonlocal max_num
-        out: list[str] = [f"\n### [Epic] {heading} ({latest['file']})"]
-        for f in group:
-            max_num += 1
-            nid = f"{prefix}-{max_num:0{pad}d}"
-            new_ids.append(nid)
-            clean_title, title_locs = _clean_display_title(f["title"])
-            out.append(f"- [ ] `{nid}` [{f['sev']} {f['category']}]{audit_date_tag} {clean_title}")
-            if f.get("story"):
-                out.append(f"  - **Story:** {f['story']}")
-            if f.get("what"):
-                out.append(f"  - **Technical Context:** {f['what']}")
-            if f.get("why"):
-                out.append(f"  - Impact: {f['why']}")
-            all_locs: list[str] = []
-            seen_locs: set[str] = set()
-            for loc_tok in _split_file_loc_list(f.get("location") or "") + title_locs:
-                if loc_tok.lower() not in seen_locs:
-                    all_locs.append(loc_tok)
-                    seen_locs.add(loc_tok.lower())
-            if all_locs:
-                out.append("  - **Files:** " + ", ".join(f"`{loc_tok}`" for loc_tok in all_locs))
-            if f.get("verify"):
-                out.append(f"  - **Verify:** {f['verify']}")
-            if f.get("guardrails"):
-                out.append(f"  - **Guardrails:** {f['guardrails']}")
-        return out
+        def format_findings(group: list[dict], heading: str) -> list[str]:
+            nonlocal max_num
+            out: list[str] = [f"\n### [Epic] {heading} ({latest['file']})"]
+            for f in group:
+                max_num += 1
+                nid = f"{prefix}-{max_num:0{pad}d}"
+                new_ids.append(nid)
+                clean_title, title_locs = _clean_display_title(f["title"])
+                out.append(f"- [ ] `{nid}` [{f['sev']} {f['category']}]{audit_date_tag} {clean_title}")
+                if f.get("story"):
+                    out.append(f"  - **Story:** {f['story']}")
+                if f.get("what"):
+                    out.append(f"  - **Technical Context:** {f['what']}")
+                if f.get("why"):
+                    out.append(f"  - Impact: {f['why']}")
+                all_locs: list[str] = []
+                seen_locs: set[str] = set()
+                for loc_tok in _split_file_loc_list(f.get("location") or "") + title_locs:
+                    if loc_tok.lower() not in seen_locs:
+                        all_locs.append(loc_tok)
+                        seen_locs.add(loc_tok.lower())
+                if all_locs:
+                    out.append("  - **Files:** " + ", ".join(f"`{loc_tok}`" for loc_tok in all_locs))
+                if f.get("verify"):
+                    out.append(f"  - **Verify:** {f['verify']}")
+                if f.get("guardrails"):
+                    out.append(f"  - **Guardrails:** {f['guardrails']}")
+            return out
 
-    if now_selected:
-        now_block = format_findings(now_selected, "Codebase Audit Remediation")
-        _insert_block_before_heading(lines, now_block, r"^##\s+(Next|Later)\b")
-    if next_selected:
-        next_block = format_findings(next_selected, "Codebase Audit Remediation — P2/P3")
-        _insert_block_before_heading(lines, next_block, r"^##\s+(Later|Shipped)\b")
+        if now_selected:
+            now_block = format_findings(now_selected, "Codebase Audit Remediation")
+            _insert_block_before_heading(lines, now_block, r"^##\s+(Next|Later)\b")
+        if next_selected:
+            next_block = format_findings(next_selected, "Codebase Audit Remediation — P2/P3")
+            _insert_block_before_heading(lines, next_block, r"^##\s+(Later|Shipped)\b")
 
-    write_text_atomic(roadmap_path, "\n".join(lines) + "\n")
+        write_text_atomic(roadmap_path, "\n".join(lines) + "\n")
     # Auto-wire safe file/module dependency edges so imported tickets respect build order
     if auto_resequence:
         resequence_backlog_dependencies(roadmap_path)
@@ -2065,11 +2066,13 @@ def run_audit_sequence(
     elif has_agent and len(running) < max_p:
         prev_status = first_ready.status
         if prev_status != "in_progress":
-            set_item_status(roadmap_path, first_ready.id, "in_progress", None, None)
+            with roadmap_lock(roadmap_path):
+                set_item_status(roadmap_path, first_ready.id, "in_progress", None, None)
         _spawn_fn = resolve_override("spawn_agent_for_ticket", spawn_agent_for_ticket)
         run_info = _spawn_fn(roadmap_path, first_ready)
         if not run_info and prev_status != "in_progress":
-            set_item_status(roadmap_path, first_ready.id, prev_status, None, None)
+            with roadmap_lock(roadmap_path):
+                set_item_status(roadmap_path, first_ready.id, prev_status, None, None)
 
     chained_ids = [it.id for it in seq_items]
     added_note = f"Added {len(added)} new ticket(s), c" if added else "C"
