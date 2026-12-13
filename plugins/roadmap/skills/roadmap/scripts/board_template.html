@@ -2011,7 +2011,7 @@ function renderStaleModalBody() {
     sub.textContent = `${modeLbl} · ${entries.length} flagged out of ${openCount} open ticket${openCount === 1 ? "" : "s"}.`;
   }
   if (!entries.length) {
-    body.innerHTML = `<div class="audit-empty">All open tickets look current — no merged branches, commit references, or missing files detected.<br /><span style="font-size:11.5px;">Click <strong>Run LLM Review</strong> below to check for semantically shipped or obsolete tickets.</span></div>`;
+    body.innerHTML = `<div class="audit-empty" style="color:var(--orange);">All open tickets look current — no merged branches, commit references, or missing files detected.<br /><span style="font-size:11.5px;">Click <strong>Run LLM Review</strong> below to check for semantically shipped or obsolete tickets.</span></div>`;
     syncStaleApplyBtn();
     return;
   }
