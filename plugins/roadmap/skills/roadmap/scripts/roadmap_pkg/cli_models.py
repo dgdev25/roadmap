@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import datetime
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -16,8 +18,39 @@ from pathlib import Path
 SUPPORTED_CLIS = ("claude", "codex", "agy", "grok")
 
 
+def which_safe(cmd: str, path: str | None = None) -> str | None:
+    """Resolve an executable on PATH without searching the current working directory.
+
+    On Windows, shutil.which() prepends os.curdir ahead of PATH unless
+    NoDefaultCurrentDirectoryInExePath is set, which lets an untrusted cloned
+    repository hijack binary resolution via a repo-local executable.
+    """
+    raw_path = os.environ.get("PATH", "") if path is None else path
+    if not raw_path:
+        return None
+    parts = [p for p in raw_path.split(os.pathsep) if p and p.strip() not in (".", "./", ".\\")]
+    if not parts:
+        return None
+    clean_path = os.pathsep.join(parts)
+    if sys.platform == "win32":
+        os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
+    found = shutil.which(cmd, path=clean_path)
+    if not found:
+        return None
+    try:
+        found_dir = Path(found).resolve().parent
+        cwd_real = Path.cwd().resolve()
+        if found_dir == cwd_real:
+            explicit_dirs = {Path(p).resolve() for p in parts if Path(p).is_absolute()}
+            if cwd_real not in explicit_dirs:
+                return None
+    except OSError:
+        return None
+    return found
+
+
 def detect_installed_clis() -> list[str]:
-    return [name for name in SUPPORTED_CLIS if shutil.which(name)]
+    return [name for name in SUPPORTED_CLIS if which_safe(name)]
 
 
 def default_roles(installed: list[str]) -> dict[str, str]:
@@ -158,11 +191,11 @@ def effective_audit_config(cfg: dict, installed: list[str] | None = None) -> dic
 
 
 def _discover_agy_models() -> list[dict[str, str]]:
-    exe = shutil.which("agy")
+    exe = which_safe("agy")
     if not exe:
         return []
     try:
-        res = subprocess.run([exe, "models"], capture_output=True, text=True, timeout=8,
+        res = subprocess.run([exe, "models"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8,
                              stdin=subprocess.DEVNULL, check=False)
     except Exception:
         return []
@@ -183,11 +216,11 @@ def _discover_agy_models() -> list[dict[str, str]]:
 
 
 def _discover_grok_models() -> list[dict[str, str]]:
-    exe = shutil.which("grok")
+    exe = which_safe("grok")
     if not exe:
         return []
     try:
-        res = subprocess.run([exe, "models"], capture_output=True, text=True, timeout=8,
+        res = subprocess.run([exe, "models"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8,
                              stdin=subprocess.DEVNULL, check=False)
     except Exception:
         return []
@@ -246,11 +279,11 @@ def _discover_codex_models() -> list[dict[str, str]]:
         if out:
             return out
     # Before that (a fresh install), `codex debug models` prints the same catalog, signed in or not.
-    exe = shutil.which("codex")
+    exe = which_safe("codex")
     if not exe:
         return []
     try:
-        res = subprocess.run([exe, "debug", "models"], capture_output=True, text=True, timeout=15,
+        res = subprocess.run([exe, "debug", "models"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
                              stdin=subprocess.DEVNULL, check=False)
         if res.returncode != 0:
             return []
@@ -261,11 +294,11 @@ def _discover_codex_models() -> list[dict[str, str]]:
 
 def _discover_claude_efforts() -> list[str]:
     default_efforts = ["low", "medium", "high", "xhigh", "max"]
-    exe = shutil.which("claude")
+    exe = which_safe("claude")
     if not exe:
         return default_efforts
     try:
-        res = subprocess.run([exe, "--help"], capture_output=True, text=True, timeout=5,
+        res = subprocess.run([exe, "--help"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
                              stdin=subprocess.DEVNULL, check=False)
         txt = (res.stdout or "") + "\n" + (res.stderr or "")
         m = re.search(r"--effort\s+<[^>]+>.*?\(([a-z0-9_,\s-]+)\)", txt, re.IGNORECASE | re.DOTALL)
@@ -349,7 +382,20 @@ def discover_models_for_cli(cli: str, *, force_refresh: bool = False) -> list[di
 
 def discover_all_models(installed_clis: list[str] | None = None, *, force_refresh: bool = False) -> dict:
     clis = installed_clis if installed_clis is not None else detect_installed_clis()
-    models_by_cli = {c: discover_models_for_cli(c, force_refresh=force_refresh) for c in clis}
+    models_by_cli: dict[str, list[dict[str, str]]] = {}
+    if len(clis) <= 1:
+        for c in clis:
+            models_by_cli[c] = discover_models_for_cli(c, force_refresh=force_refresh)
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(clis)) as pool:
+            futs = {pool.submit(discover_models_for_cli, c, force_refresh=force_refresh): c for c in clis}
+            for c in clis:
+                models_by_cli[c] = []
+            for fut, c in futs.items():
+                try:
+                    models_by_cli[c] = fut.result()
+                except Exception:
+                    models_by_cli[c] = []
     return {
         "models": models_by_cli,
         "fetched_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -363,6 +409,7 @@ def command_for_cli(
     *,
     disable_skills: bool = False,
     extra_dirs: list[Path] | tuple[Path, ...] | None = None,
+    readonly: bool = False,
 ) -> tuple[str, list[str]] | None:
     custom = os.environ.get("ROADMAP_AGENT_CMD", "").strip()
     if custom:
@@ -370,7 +417,7 @@ def command_for_cli(
     name = cli.strip().lower()
     if name not in SUPPORTED_CLIS:
         return None
-    exe = shutil.which(name)
+    exe = which_safe(name)
     if not exe:
         return None
     m = _sanitize_model_id(model)
@@ -385,7 +432,10 @@ def command_for_cli(
             cmd.append("--disable-slash-commands")
         for d in (extra_dirs or ()):
             cmd.extend(["--add-dir", str(d)])
-        cmd.extend(["--permission-mode", "auto", "--output-format", "stream-json", "--verbose"])
+        if readonly:
+            cmd.extend(["--permission-mode", "plan", "--allowedTools", "Read,Glob,Grep", "--output-format", "stream-json", "--verbose"])
+        else:
+            cmd.extend(["--permission-mode", "auto", "--output-format", "stream-json", "--verbose"])
         return "claude", cmd
     if name == "codex":
         cmd = [exe, "exec"]
@@ -393,7 +443,10 @@ def command_for_cli(
             cmd.extend(["-m", base_m])
         if effort:
             cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
-        cmd.extend(["--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", prompt])
+        if readonly:
+            cmd.extend(["--sandbox", "read-only", "--skip-git-repo-check", prompt])
+        else:
+            cmd.extend(["--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", prompt])
         return "codex", cmd
     if name == "agy":
         cmd = [exe, "-p", prompt]
@@ -401,7 +454,10 @@ def command_for_cli(
             cmd.extend(["--model", m])
         if disable_skills:
             cmd.append("--disable-slash-commands")
-        cmd.extend(["--dangerously-skip-permissions", "--output-format", "stream-json"])
+        if readonly:
+            cmd.extend(["--output-format", "stream-json"])
+        else:
+            cmd.extend(["--dangerously-skip-permissions", "--output-format", "stream-json"])
         return "agy", cmd
     if name == "grok":
         cmd = [exe, "-p", prompt]

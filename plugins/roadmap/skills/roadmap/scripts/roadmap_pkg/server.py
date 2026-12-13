@@ -16,6 +16,7 @@ import shutil
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -37,7 +38,6 @@ from .audit import (
     find_thin_tickets,
     get_audit_branch_status,
     import_audit_findings_to_roadmap,
-    latest_audit_md_path,
     merge_and_push_audit_branch,
     parse_latest_audit,
     resequence_backlog_dependencies,
@@ -74,6 +74,7 @@ from .parser import (
     _extract_completed_sha,
     _extract_story,
     _extract_structured_sections,
+    add_roadmap_ticket,
     analyze_dependencies,
     parse_roadmap,
     set_item_status,
@@ -81,7 +82,6 @@ from .parser import (
 from .runner import (
     CHAIN_DELAY_SECONDS,
     _detached_popen_kwargs,
-    _server_alive,
     active_run_info,
     active_runs_info,
     add_ticket_comment,
@@ -164,7 +164,7 @@ def _hashed_inline_csp(html_str: str) -> str:
     script_src = " ".join(hashes["script"]) or "'none'"
     style_src = " ".join(hashes["style"]) or "'none'"
     return (
-        f"default-src 'none'; script-src {script_src}; style-src {style_src}; style-src-elem {style_src}; "
+        f"sandbox allow-scripts; default-src 'none'; script-src {script_src}; style-src {style_src}; style-src-elem {style_src}; "
         f"style-src-attr 'unsafe-inline'; {_CSP_COMMON}"
     )
 
@@ -251,6 +251,7 @@ def build_board_state(
         "check_stale_on_startup": bool(cfg.get("check_stale_on_startup", False)),
         "startup_stale": startup_stale,
         "max_parallel": clamp_max_parallel(cfg.get("max_parallel", 1)),
+        "stage_timeout_sec": max(0, int(cfg.get("stage_timeout_sec", 1800) or 0)),
         "active_run": run_info,
         "active_runs": active_runs,
         "installed_clis": installed,
@@ -276,6 +277,14 @@ def build_board_state(
             "startup_stale_count": int((startup_stale or {}).get("stale_count", 0)),
             "startup_stale_checked_at": (startup_stale or {}).get("checked_at"),
             "active_run": meta["active_run"],
+            "active_runs": meta["active_runs"],
+            "audit_running": meta["audit_running"],
+            "mockup_first": meta["mockup_first"],
+            "auto_push": meta["auto_push"],
+            "max_parallel": meta["max_parallel"],
+            "stage_timeout_sec": meta["stage_timeout_sec"],
+            "models": meta["models"],
+            "audit": meta["audit"],
             "roles": meta["roles"],
             "installed_clis": meta["installed_clis"],
             "commit_summary": meta["commit_summary"],
@@ -294,14 +303,21 @@ def render_board_html(
     roadmap_path: Path,
     api_token: str | None = None,
     startup_stale: dict | None = None,
+    *,
+    precomputed_state: tuple[list[dict], dict, str] | None = None,
 ) -> str:
-    enriched, meta, now_str = build_board_state(
-        items,
-        project_name,
-        roadmap_path,
-        api_token=api_token,
-        startup_stale=startup_stale,
-    )
+    if precomputed_state is not None:
+        enriched, base_meta, now_str = precomputed_state
+        meta = dict(base_meta)
+        meta["api_token"] = api_token
+    else:
+        enriched, meta, now_str = build_board_state(
+            items,
+            project_name,
+            roadmap_path,
+            api_token=api_token,
+            startup_stale=startup_stale,
+        )
     items_json = _safe_json_for_html(enriched)
     meta_json = _safe_json_for_html(meta)
 
@@ -455,6 +471,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             startup_stale=startup_stale_ref[0],
         )
         fp = meta.get("fingerprint")
+        state = (enriched, meta, now_str)
         if force_write or fp != last_written_fp[0] or not board_path.exists():
             static_html = render_board_html(
                 items,
@@ -462,6 +479,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 roadmap_path,
                 api_token=None,
                 startup_stale=startup_stale_ref[0],
+                precomputed_state=state,
             )
             write_board_atomic(board_path, static_html)
             last_written_fp[0] = fp
@@ -474,6 +492,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 roadmap_path,
                 api_token=session_token,
                 startup_stale=startup_stale_ref[0],
+                precomputed_state=state,
             )
         return board_path.read_text(encoding="utf-8")
 
@@ -594,10 +613,81 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 return False
             return True
 
+        def _stream_sse_log(self, lp: Path, status_fn) -> None:
+            if not _is_safe_contained_path(lp, repo_root):
+                self.send_response(403)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+
+            def send_sse(event: str, data: object) -> bool:
+                msg = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=True)}\n\n".encode("utf-8")
+                try:
+                    self.wfile.write(msg)
+                    self.wfile.flush()
+                    return True
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    return False
+
+            offset = 0
+            mid_file_seek = False
+            if lp.exists():
+                size = lp.stat().st_size
+                if size > 65536:
+                    offset = size - 65536
+                    mid_file_seek = True
+            last_status_key = None
+            idle_ticks = 0
+            while not stop_event.is_set():
+                running_here, status_key, status_payload = status_fn(lp)
+                if status_key != last_status_key:
+                    if not send_sse("status", status_payload):
+                        break
+                    last_status_key = status_key
+                if lp.exists():
+                    size = lp.stat().st_size
+                    if size < offset:
+                        offset = 0
+                        mid_file_seek = False
+                    if size > offset:
+                        with open(lp, "rb") as fh:
+                            fh.seek(offset)
+                            chunk = fh.read(size - offset)
+                        if mid_file_seek and b"\n" in chunk:
+                            chunk = chunk.split(b"\n", 1)[1]
+                        mid_file_seek = False
+                        offset = size
+                        batch = chunk.decode("utf-8", errors="replace").splitlines()
+                        if len(batch) > 600:
+                            batch = [f"... ({len(batch) - 600} earlier lines omitted) ..."] + batch[-600:]
+                        if batch:
+                            if not send_sse("batch", {"lines": batch, "last_activity_at": int(lp.stat().st_mtime)}):
+                                return
+                        idle_ticks = 0
+                        continue
+                if not running_here and idle_ticks >= 4:
+                    send_sse("done", {"running": False})
+                    break
+                idle_ticks += 1
+                if idle_ticks % 20 == 0:
+                    if not send_sse("ping", {"t": int(time.time())}):
+                        break
+                stop_event.wait(0.25)
+
         def do_GET(self) -> None:
             if not self._validate_host():
                 return
             path = self.path.split("?")[0]
+            if path.startswith("/api/"):
+                sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+                if sfs and sfs not in ("same-origin", "none"):
+                    self._send_json(403, {"ok": False, "code": "cross_site", "error": f"Forbidden cross-site API request ({sfs})"})
+                    return
             if path == "/health":
                 self._send_json(200, {"ok": True, "roadmap": str(roadmap_path.resolve()), "pid": os.getpid()})
             elif path == "/api/state":
@@ -628,25 +718,27 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 download = qs.get("download", ["0"])[0] in ("1", "true", "yes")
                 rel_file = (qs.get("file") or [""])[0].strip() or None
                 latest_md = resolve_audit_md_path(roadmap_path, rel_file)
-                audits_dir = repo_root / "docs" / "audits"
                 if latest_md:
                     hp = latest_md.with_suffix(".html")
-                    if not hp.exists() and not hp.is_symlink() and _is_safe_contained_path(hp, audits_dir):
-                        renderer = _audit_renderer_path()
-                        if renderer.exists():
-                            try:
-                                subprocess.run(
-                                    [sys.executable, str(renderer), str(latest_md)],
+                    body: bytes | None = None
+                    renderer = _audit_renderer_path()
+                    if renderer.exists() and _is_safe_contained_path(latest_md, repo_root):
+                        try:
+                            with tempfile.TemporaryDirectory(prefix="roadmap-audit-html-") as td:
+                                out_html = Path(td).resolve() / (re.sub(r"[^A-Za-z0-9._-]+", "-", hp.name) or "audit-report.html")
+                                res = subprocess.run(
+                                    [sys.executable, str(renderer), str(latest_md), "--out", str(out_html)],
                                     cwd=str(repo_root),
                                     stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL,
                                     timeout=20,
                                     check=False,
                                 )
-                            except Exception:
-                                pass
-                    if hp.exists() and not hp.is_symlink() and _is_safe_contained_path(hp, audits_dir):
-                        body = hp.read_bytes()
+                                if res.returncode == 0 and out_html.exists() and not out_html.is_symlink():
+                                    body = out_html.read_bytes()
+                        except Exception:
+                            body = None
+                    if body is not None:
                         self.send_response(200)
                         self.send_header("Content-Type", "text/html; charset=utf-8")
                         self.send_header("Content-Length", str(len(body)))
@@ -662,75 +754,19 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self.send_response(404)
                 self.end_headers()
             elif path == "/api/audit/stream":
-                rdir = runs_dir_for(roadmap_path)
-                lp = audit_log_path_for(roadmap_path)
-                if not _is_safe_contained_path(lp, rdir):
-                    self.send_response(403)
-                    self.end_headers()
-                    return
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Connection", "close")
-                self.end_headers()
-                self.close_connection = True
-
-                def send_audit_sse(event: str, data: object) -> bool:
-                    msg = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=True)}\n\n".encode("utf-8")
-                    try:
-                        self.wfile.write(msg)
-                        self.wfile.flush()
-                        return True
-                    except (BrokenPipeError, ConnectionResetError, OSError):
-                        return False
-
-                offset = 0
-                mid_file_seek = False
-                if lp.exists():
-                    size = lp.stat().st_size
-                    if size > 65536:
-                        offset = size - 65536
-                        mid_file_seek = True
-                last_key = None
-                idle_ticks = 0
-                while not stop_event.is_set():
+                def _audit_status(lp: Path) -> tuple[bool, object, dict]:
                     act = active_audit_info(roadmap_path)
                     running_here = bool(act)
-                    key = (running_here, act.get("pid") if act else None)
-                    if key != last_key:
-                        if not send_audit_sse("status", {
+                    return (
+                        running_here,
+                        (running_here, act.get("pid") if act else None),
+                        {
                             "running": running_here,
                             "active": act,
                             "last_activity_at": int(lp.stat().st_mtime) if lp.exists() else None,
-                        }):
-                            break
-                        last_key = key
-                    if lp.exists():
-                        size = lp.stat().st_size
-                        if size < offset:
-                            offset = 0
-                            mid_file_seek = False
-                        if size > offset:
-                            with open(lp, "rb") as fh:
-                                fh.seek(offset)
-                                chunk = fh.read(size - offset)
-                            if mid_file_seek and b"\n" in chunk:
-                                chunk = chunk.split(b"\n", 1)[1]
-                            mid_file_seek = False
-                            offset = size
-                            batch = chunk.decode("utf-8", errors="replace").splitlines()
-                            if len(batch) > 600:
-                                batch = [f"... ({len(batch) - 600} earlier lines omitted) ..."] + batch[-600:]
-                            if batch:
-                                if not send_audit_sse("batch", {"lines": batch, "last_activity_at": int(lp.stat().st_mtime)}):
-                                    return
-                            idle_ticks = 0
-                            continue
-                    if not running_here and idle_ticks >= 4:
-                        send_audit_sse("done", {"running": False})
-                        break
-                    idle_ticks += 1
-                    time.sleep(0.25)
+                        },
+                    )
+                self._stream_sse_log(audit_log_path_for(roadmap_path), _audit_status)
                 return
             elif path.startswith("/api/ticket/") and path.endswith("/comments"):
                 tid = Path(urllib.parse.unquote(path[len("/api/ticket/"):-len("/comments")].strip("/"))).name
@@ -757,8 +793,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     wt = worktree_path_for(repo_root, tid)
                     if wt.exists() and not wt.is_symlink():
                         source = f"worktree:{worktree_branch_for(tid)}"
-                        st = subprocess.run(["git", "-C", str(wt), "diff", "--stat", "HEAD"], capture_output=True, text=True, check=False)
-                        log_diff = subprocess.run(["git", "-C", str(repo_root), "diff", "--stat", f"HEAD...{worktree_branch_for(tid)}"], capture_output=True, text=True, check=False)
+                        st = subprocess.run(["git", "-C", str(wt), "diff", "--stat", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+                        log_diff = subprocess.run(["git", "-C", str(repo_root), "diff", "--stat", f"HEAD...{worktree_branch_for(tid)}"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
                         parts = [p.strip() for p in (log_diff.stdout, st.stdout) if p and p.strip()]
                         diff_txt = "\n\n".join(parts)[:32768]
                     else:
@@ -769,7 +805,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                             sha = _extract_completed_sha(comp_sum)
                             if sha and re.fullmatch(r"[0-9a-fA-F]{6,40}", sha):
                                 source = f"commit:{sha}"
-                                sh = subprocess.run(["git", "-C", str(repo_root), "show", "--stat", "--oneline", sha], capture_output=True, text=True, check=False)
+                                sh = subprocess.run(["git", "-C", str(repo_root), "show", "--stat", "--oneline", sha], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
                                 diff_txt = (sh.stdout or "").strip()[:32768]
                 self._send_json(200, {"ok": True, "id": tid, "source": source, "diff": diff_txt})
             elif path.startswith("/api/mockup/"):
@@ -797,81 +833,20 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             elif path.startswith("/api/run-stream/"):
                 tid = Path(urllib.parse.unquote(path.split("/api/run-stream/", 1)[1].strip())).name
                 rdir = runs_dir_for(roadmap_path)
-                lp = rdir / f"{tid}.log"
-                if not _is_safe_contained_path(lp, rdir):
-                    self.send_response(403)
-                    self.end_headers()
-                    return
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Connection", "close")
-                self.end_headers()
-                self.close_connection = True
-
-                def send_sse(event: str, data: object) -> bool:
-                    msg = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=True)}\n\n".encode("utf-8")
-                    try:
-                        self.wfile.write(msg)
-                        self.wfile.flush()
-                        return True
-                    except (BrokenPipeError, ConnectionResetError, OSError):
-                        return False
-
-                offset = 0
-                mid_file_seek = False
-                if lp.exists():
-                    size = lp.stat().st_size
-                    # Tail last 64KB on initial connect so huge logs open instantly
-                    if size > 65536:
-                        offset = size - 65536
-                        mid_file_seek = True
-                last_status_key = None
-                idle_ticks = 0
-                while not stop_event.is_set():
+                def _run_status(lp: Path) -> tuple[bool, object, dict]:
                     act = active_run_info(roadmap_path, item_id=tid)
                     running_here = bool(act and act.get("id", "").upper() == tid.upper())
-                    status_key = (running_here, act.get("stage") if running_here else None, act.get("agent") if running_here else None, act.get("pid") if running_here else None)
-                    if status_key != last_status_key:
-                        if not send_sse("status", {
+                    return (
+                        running_here,
+                        (running_here, act.get("stage") if running_here else None, act.get("agent") if running_here else None, act.get("pid") if running_here else None),
+                        {
                             "running": running_here,
                             "active": act if running_here else None,
                             "mockups": find_ticket_mockups(repo_root, tid),
                             "last_activity_at": int(lp.stat().st_mtime) if lp.exists() else None,
-                        }):
-                            break
-                        last_status_key = status_key
-
-                    if lp.exists():
-                        size = lp.stat().st_size
-                        if size < offset:
-                            offset = 0
-                            mid_file_seek = False
-                        if size > offset:
-                            with open(lp, "rb") as fh:
-                                fh.seek(offset)
-                                chunk = fh.read(size - offset)
-                            if mid_file_seek and b"\n" in chunk:
-                                chunk = chunk.split(b"\n", 1)[1]
-                            mid_file_seek = False
-                            offset = size
-                            batch = chunk.decode("utf-8", errors="replace").splitlines()
-                            if len(batch) > 600:
-                                batch = [f"... ({len(batch) - 600} earlier lines omitted) ..."] + batch[-600:]
-                            if batch:
-                                if not send_sse("batch", {"lines": batch, "last_activity_at": int(lp.stat().st_mtime)}):
-                                    return
-                            idle_ticks = 0
-                            continue
-
-                    if not running_here and idle_ticks >= 4:
-                        send_sse("done", {"running": False})
-                        break
-                    idle_ticks += 1
-                    if idle_ticks % 20 == 0:
-                        if not send_sse("ping", {"t": int(time.time())}):
-                            break
-                    stop_event.wait(0.25)
+                        },
+                    )
+                self._stream_sse_log(rdir / f"{tid}.log", _run_status)
             elif path in ("/", "/board.html"):
                 self._send_page(regenerate(include_token=True))
             elif path in ("/commits", "/commits.html"):
@@ -995,6 +970,12 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         cancel_pending_chain(roadmap_path)
                 if "max_parallel" in incoming:
                     updates["max_parallel"] = clamp_max_parallel(incoming.get("max_parallel"))
+                if "stage_timeout_sec" in incoming:
+                    try:
+                        t_val = int(incoming.get("stage_timeout_sec"))
+                    except (TypeError, ValueError):
+                        t_val = 1800
+                    updates["stage_timeout_sec"] = max(0, min(86400, t_val))
                 if isinstance(incoming.get("audit"), dict):
                     ac = effective_audit_config(cfg, installed)
                     ain = incoming["audit"]
@@ -1019,6 +1000,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "audit": effective_audit_config(saved, installed),
                     "worktrees": bool(saved.get("worktrees", True)),
                     "max_parallel": clamp_max_parallel(saved.get("max_parallel", 1)),
+                    "stage_timeout_sec": max(0, int(saved.get("stage_timeout_sec", 1800) or 0)),
                     "plan_approval": bool(saved.get("plan_approval", False)),
                     "mockup_first": bool(saved.get("mockup_first", True)),
                     "auto_push": bool(saved.get("auto_push", False)),
@@ -1027,6 +1009,24 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     "auto_start_chain": bool(saved.get("auto_start_chain", False)),
                     "installed_clis": installed,
                 })
+            elif path == "/api/tickets/add":
+                incoming, ok = self._read_json_body(16384)
+                if not ok:
+                    return
+                res = add_roadmap_ticket(
+                    roadmap_path,
+                    str(incoming.get("title") or ""),
+                    epic=str(incoming.get("epic") or "").strip() or None,
+                    depends=incoming.get("depends") if isinstance(incoming.get("depends"), list) else ([str(incoming.get("depends"))] if incoming.get("depends") else []),
+                    tags=incoming.get("tags") if isinstance(incoming.get("tags"), list) else ([str(incoming.get("tags"))] if incoming.get("tags") else []),
+                    parked=bool(incoming.get("parked", False)),
+                    notes=str(incoming.get("notes") or "").strip() or None,
+                )
+                if not res.get("ok"):
+                    self._send_json(400, res)
+                    return
+                regenerate()
+                self._send_json(200, {**res, "state": build_board_state(roadmap_path)})
             elif path == "/api/resequence":
                 incoming, _ = self._read_json_body(4096, allow_empty=True)
                 incoming = incoming or {}
@@ -1394,14 +1394,18 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     start_stage = last_stopped_stage(roadmap_path, item.id)
                 skip_planner = (not fresh and was_blocked and not start_stage) or bool(incoming.get("skip_planner", False))
                 if item.status != "in_progress":
-                    set_item_status(roadmap_path, item.id, "in_progress", None, None)
+                    with roadmap_lock(roadmap_path):
+                        set_item_status(roadmap_path, item.id, "in_progress", None, None)
                 if was_blocked:
                     try:
+                        blk_reason, blk_resolve = _extract_blocked_block(item.details)
+                        blk_reason = blk_reason or item.blocked_reason
+                        blk_resolve = blk_resolve or item.blocked_resolve
                         blk_parts = []
-                        if item.blocked_reason:
-                            blk_parts.append(f"Why: {item.blocked_reason}")
-                        if item.blocked_resolve:
-                            blk_parts.append(f"To resolve: {item.blocked_resolve}")
+                        if blk_reason:
+                            blk_parts.append(f"Why: {blk_reason}")
+                        if blk_resolve:
+                            blk_parts.append(f"To resolve: {blk_resolve}")
                         if blk_parts:
                             add_ticket_comment(
                                 roadmap_path,

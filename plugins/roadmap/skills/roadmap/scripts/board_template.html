@@ -15,8 +15,10 @@
     --ink-2:        #3D4F5C;
     --ink-muted:    #6B7C8D;
     --ink-border:   #E0E4E8;
+    --border:       #E0E4E8;
     --ink-bg:       #F5F6F7;
     --surface:      #FFFFFF;
+    --surface-2:    #F8FAFC;
     --radius-sm:    6px;
     --radius:       10px;
     --radius-lg:    14px;
@@ -41,8 +43,10 @@
     --ink-2:        #CBD5E1;
     --ink-muted:    #94A3B8;
     --ink-border:   #243242;
+    --border:       #243242;
     --ink-bg:       #0C131C;
     --surface:      #131D2A;
+    --surface-2:    #0F1722;
     --shadow:       0 1px 4px rgba(0,0,0,.35);
     --shadow-md:    0 12px 32px rgba(0,0,0,.55);
     --green: #86EFAC; --green-bg: rgba(21,128,61,0.22);
@@ -574,12 +578,6 @@
     user-select: none;
   }
   .canvas-frame.grabbing { cursor: grabbing; }
-  .canvas-hud {
-    position: absolute; top: 12px; right: 12px; z-index: 20;
-    display: flex; align-items: center; gap: 6px;
-    background: var(--surface); border: 1px solid var(--ink-border);
-    border-radius: var(--radius); padding: 5px 8px; box-shadow: var(--shadow);
-  }
   .canvas-legend {
     position: absolute; bottom: 12px; left: 12px; z-index: 20;
     display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
@@ -642,7 +640,6 @@
   }
   .modal-body { padding: 18px 20px; overflow-y: auto; display: grid; gap: 14px; }
   .modal-title { font-size: 17px; font-weight: 700; color: var(--ink); line-height: 1.3; }
-  .modal-meta { font-size: 12px; color: var(--ink-muted); display: flex; gap: 14px; flex-wrap: wrap; }
   .modal-box {
     background: var(--ink-bg); border: 1px solid var(--ink-border);
     border-radius: var(--radius); padding: 13px 15px; display: grid; gap: 8px; font-size: 13.5px;
@@ -653,6 +650,11 @@
     border-radius: 999px; padding: 2px 9px; font-family: var(--mono); font-size: 11px; font-weight: 700; cursor: pointer;
   }
   .dep-chip:hover { background: var(--brand); color: #fff; }
+  .dep-chip.dep-done {
+    border-color: var(--green); background: var(--green-bg); color: var(--green);
+  }
+  .dep-chip.dep-done:hover { background: var(--green); color: #fff; }
+  [data-theme="dark"] .dep-chip.dep-done:hover { color: #0C131C; }
   .modal-blocked {
     background: rgba(239, 68, 68, 0.09);
     border: 1px solid rgba(239, 68, 68, 0.35);
@@ -663,6 +665,27 @@
     font-size: 13px;
   }
   .modal-blocked-hdr { color: #FCA5A5; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+  .modal-approval {
+    background: var(--amber-bg);
+    border: 1px solid rgba(252, 211, 77, 0.42);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    display: grid;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .search-input {
+    width: 100%;
+    padding: 7px 12px;
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13px;
+  }
+  .ticket-id, .id { font-family: var(--mono); font-weight: 700; color: var(--brand); }
+  .clog-line { white-space: pre-wrap; word-break: break-word; padding: 1px 0; }
   .block-form {
     background: var(--ink-bg);
     border: 1px solid rgba(239, 68, 68, 0.4);
@@ -1051,6 +1074,7 @@
   <span class="v-sep" aria-hidden="true"></span>
   <div class="seg" id="quick-seg" role="tablist" aria-label="Ticket filters"></div>
   <div class="toolbar-right">
+    <button type="button" class="btn btn-primary" id="add-ticket-btn" title="Quick-add a new ticket to ROADMAP.md">+ Add</button>
     <button type="button" class="btn btn-audit-entry" id="audit-btn" title="Run a standalone read-only codebase audit and import findings into ROADMAP.md">
       <span id="audit-btn-lbl">Audit Repo</span>
     </button>
@@ -1251,6 +1275,15 @@
               <button type="button" class="preset-btn" data-maxp="4" style="min-width:34px;text-align:center;">4</button>
             </div>
           </div>
+          <div class="setting-row" style="margin-top:8px;" id="ag-stage-timeout-row">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:var(--ink);">Stage Timeout (seconds)</div>
+              <div style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
+                Maximum time per Planner/Builder/Tester/Audit stage before terminating (default: 1800s; set <code>0</code> to disable).
+              </div>
+            </div>
+            <input type="number" id="ag-stage-timeout" min="0" max="86400" step="60" value="1800" aria-label="Stage Timeout in seconds" style="width:96px;flex-shrink:0;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:6px 8px;font-size:12.5px;font-family:var(--mono);text-align:right;" />
+          </div>
           <div class="setting-row" style="margin-top:8px;">
             <div>
               <div style="font-size:13px;font-weight:700;color:var(--ink);">Auto-Commit &amp; Push on Finish</div>
@@ -1405,6 +1438,56 @@
         <button class="btn btn-primary" id="stale-apply" type="button" disabled>Mark Selected Done (0)</button>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- Quick-Add Ticket Modal -->
+<div class="modal-backdrop" id="add-ticket-backdrop" role="dialog" aria-modal="true" aria-labelledby="add-ticket-title">
+  <div class="modal" style="width:min(540px,94vw);">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title" id="add-ticket-title">+ Add Ticket</div>
+        <div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">Append a new ticket to ROADMAP.md with automatic ID prefixing.</div>
+      </div>
+      <button class="btn" id="add-ticket-close" type="button">Close</button>
+    </div>
+    <form id="add-ticket-form">
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink-2);">
+          <span>Title *</span>
+          <input id="add-t-title" type="text" required placeholder="e.g. Add webhook retry backoff" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:8px 10px;font-size:13px;" />
+        </label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink-2);">
+            <span>Epic / Section</span>
+            <input id="add-t-epic" type="text" list="add-t-epic-list" placeholder="Default: last section" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:7px 9px;font-size:12.5px;" />
+            <datalist id="add-t-epic-list"></datalist>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink-2);">
+            <span>Depends on (IDs)</span>
+            <input id="add-t-depends" type="text" placeholder="e.g. PR-001, PR-002" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:7px 9px;font-size:12.5px;" />
+          </label>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end;">
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink-2);">
+            <span>Tags (comma-separated)</span>
+            <input id="add-t-tags" type="text" placeholder="e.g. P1, backend" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:7px 9px;font-size:12.5px;" />
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2);padding-bottom:7px;cursor:pointer;">
+            <input id="add-t-parked" type="checkbox" />
+            <span>Parked [P]</span>
+          </label>
+        </div>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink-2);">
+          <span>Notes (optional)</span>
+          <input id="add-t-notes" type="text" placeholder="Short context or acceptance note" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:7px 9px;font-size:12.5px;" />
+        </label>
+      </div>
+      <div class="modal-footer" style="justify-content:flex-end;gap:8px;">
+        <button class="btn" id="add-ticket-cancel" type="button">Cancel</button>
+        <button class="btn btn-primary" id="add-ticket-submit" type="submit">Create Ticket</button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -1634,29 +1717,34 @@ const STATUS_BADGE = {
   done:        ["Done", "badge-green"],
   archived:    ["Archived", "badge-gray"],
 };
+function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
+function ssGet(k) { try { return sessionStorage.getItem(k); } catch (_) { return null; } }
+function ssSet(k, v) { try { sessionStorage.setItem(k, v); } catch (_) {} }
+function ssRemove(k) { try { sessionStorage.removeItem(k); } catch (_) {} }
 function isColCollapsed(col) {
   if (!col.collapsible) return false;
-  const saved = localStorage.getItem(`roadmap_col_collapsed_${col.key}`);
+  const saved = lsGet(`roadmap_col_collapsed_${col.key}`);
   if (saved === "1") return true;
   if (saved === "0") return false;
   return Boolean(col.defaultCollapsed);
 }
 function setColCollapsed(colKey, val) {
-  try { localStorage.setItem(`roadmap_col_collapsed_${colKey}`, val ? "1" : "0"); } catch (_) {}
+  lsSet(`roadmap_col_collapsed_${colKey}`, val ? "1" : "0");
 }
 
-const savedTheme = localStorage.getItem("roadmap_theme") || "dark";
+const savedTheme = lsGet("roadmap_theme") || "dark";
 document.documentElement.setAttribute("data-theme", savedTheme);
 
-let activeEpic = sessionStorage.getItem("roadmap_epic") || "all";
+let activeEpic = ssGet("roadmap_epic") || "all";
 if (!EPICS.some((e) => e.id === activeEpic)) activeEpic = "all";
-let activeQuick = sessionStorage.getItem("roadmap_quick") || "all";
+let activeQuick = ssGet("roadmap_quick") || "all";
 let autoStart = Boolean(ROADMAP_META && ROADMAP_META.auto_start);
 const urlView = new URLSearchParams(location.search).get("view");
-let viewMode = urlView || sessionStorage.getItem("roadmap_view") || "board";
+let viewMode = urlView || ssGet("roadmap_view") || "board";
 if (!["board", "lanes", "map"].includes(viewMode)) viewMode = "board";
-let searchQ = sessionStorage.getItem("roadmap_filter") || "";
-let paused = sessionStorage.getItem("roadmap_paused") === "1";
+let searchQ = ssGet("roadmap_filter") || "";
+let paused = ssGet("roadmap_paused") === "1";
 let activeId = null;
 
 document.getElementById("search").value = searchQ;
@@ -1677,7 +1765,7 @@ function formatInline(s) {
 
 document.getElementById("epic-select").onchange = (e) => {
   activeEpic = e.target.value;
-  sessionStorage.setItem("roadmap_epic", activeEpic);
+  ssSet("roadmap_epic", activeEpic);
   render();
 };
 function showToast(msg, variant = "") {
@@ -1706,6 +1794,22 @@ function apiHeaders() {
   }
   return h;
 }
+const BoardApi = Object.freeze({
+  headers: apiHeaders,
+  async postJson(url, payload = {}) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: apiHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, status: res.status, data };
+    } catch (_) {
+      return { ok: false, status: 0, data: { error: "Network error reaching local server." } };
+    }
+  },
+});
 
 let autoStartBusy = false;
 document.getElementById("auto-start-btn").onclick = async () => {
@@ -1745,16 +1849,16 @@ document.getElementById("auto-start-btn").onclick = async () => {
 
 document.getElementById("clear-filters").onclick = () => {
   activeEpic = "all"; activeQuick = "all"; searchQ = "";
-  sessionStorage.setItem("roadmap_epic", "all");
-  sessionStorage.setItem("roadmap_quick", "all");
-  sessionStorage.setItem("roadmap_filter", "");
+  ssSet("roadmap_epic", "all");
+  ssSet("roadmap_quick", "all");
+  ssSet("roadmap_filter", "");
   document.getElementById("search").value = "";
   render();
 };
 document.getElementById("theme-btn").onclick = () => {
   const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", next);
-  localStorage.setItem("roadmap_theme", next);
+  lsSet("roadmap_theme", next);
 };
 function syncLiveUI() {
   document.getElementById("pulse").className = paused ? "pulse paused" : "pulse";
@@ -1763,7 +1867,7 @@ function syncLiveUI() {
 syncLiveUI();
 document.getElementById("live-btn").onclick = () => {
   paused = !paused;
-  sessionStorage.setItem("roadmap_paused", paused ? "1" : "0");
+  ssSet("roadmap_paused", paused ? "1" : "0");
   syncLiveUI();
 };
 (function initResequenceBtn() {
@@ -1812,13 +1916,13 @@ const staleStorageKey = `roadmap_stale_dismissed:${(ROADMAP_META && ROADMAP_META
 const staleBannerKey = `roadmap_stale_banner_dismissed:${(ROADMAP_META && ROADMAP_META.roadmap_path) || "default"}`;
 let staleDismissed = new Set();
 try {
-  const savedDis = JSON.parse(sessionStorage.getItem(staleStorageKey) || "[]");
+  const savedDis = JSON.parse(ssGet(staleStorageKey) || "[]");
   if (Array.isArray(savedDis)) staleDismissed = new Set(savedDis.map((x) => String(x).toUpperCase()));
 } catch (_) {}
 
 function saveStaleDismissed() {
   try {
-    sessionStorage.setItem(staleStorageKey, JSON.stringify([...staleDismissed]));
+    ssSet(staleStorageKey, JSON.stringify([...staleDismissed]));
   } catch (_) {}
 }
 
@@ -1835,7 +1939,7 @@ function renderStaleBanner() {
   const banner = document.getElementById("stale-banner");
   const txt = document.getElementById("stale-banner-text");
   if (!banner || !txt) return;
-  const dismissedAt = sessionStorage.getItem(staleBannerKey) || "";
+  const dismissedAt = ssGet(staleBannerKey) || "";
   const checkedAt = (staleReport && staleReport.checked_at) || "";
   const entries = visibleStaleEntries(staleReport);
   if (!entries.length || (dismissedAt && checkedAt && dismissedAt === checkedAt)) {
@@ -1989,7 +2093,7 @@ async function runStaleCheck(mode = "deterministic") {
   staleDismissed.clear();
   saveStaleDismissed();
   try {
-    sessionStorage.removeItem(staleBannerKey);
+    ssRemove(staleBannerKey);
   } catch (_) {}
   openStaleModal(null);
   try {
@@ -2055,21 +2159,22 @@ async function applySelectedStale(action = "done") {
       }
       staleSelected.clear();
       renderStaleBanner();
+      const isArchive = action === "archive";
       if (markedIds.length && !errList.length) {
         closeStaleModal();
-        showToast(`Marked ${markedIds.length} stale ticket${markedIds.length === 1 ? "" : "s"} done: ${markedIds.join(", ")}.`);
+        showToast(`${isArchive ? "Archived" : "Marked"} ${markedIds.length} stale ticket${markedIds.length === 1 ? "" : "s"}${isArchive ? "" : " done"}: ${markedIds.join(", ")}.`);
       } else if (errList.length) {
         renderStaleModalBody();
-        showToast(`Marked ${markedIds.length} done; ${errList.length} error(s): ${errList[0].error || "failed"}`, "danger");
+        showToast(`${isArchive ? "Archived" : "Marked"} ${markedIds.length}${isArchive ? "" : " done"}; ${errList.length} error(s): ${errList[0].error || "failed"}`, "danger");
       } else {
         closeStaleModal();
       }
     } else {
-      showToast((d && d.error) || "Could not mark selected tickets done.", "danger");
+      showToast((d && d.error) || `Could not ${action === "archive" ? "archive" : "mark"} selected tickets${action === "archive" ? "" : " done"}.`, "danger");
       syncStaleApplyBtn();
     }
   } catch (_) {
-    showToast("Network error while marking tickets done.", "danger");
+    showToast(`Network error while ${action === "archive" ? "archiving" : "marking"} tickets${action === "archive" ? "" : " done"}.`, "danger");
     syncStaleApplyBtn();
   }
 }
@@ -2085,7 +2190,7 @@ async function applySelectedStale(action = "done") {
   if (disBtn) {
     disBtn.onclick = () => {
       try {
-        sessionStorage.setItem(staleBannerKey, (staleReport && staleReport.checked_at) || "1");
+        ssSet(staleBannerKey, (staleReport && staleReport.checked_at) || "1");
       } catch (_) {}
       const banner = document.getElementById("stale-banner");
       if (banner) banner.hidden = true;
@@ -2181,8 +2286,9 @@ function syncEnrichFooter() {
       runNowBtn.textContent = enrichBusy ? "Starting..." : (enrichAccept.size > 1 ? "Run Now (First)" : "Run Now");
     }
     if (selAllBtn) {
-      selAllBtn.hidden = enrichBusy || enrichDrafts.length === 0;
-      selAllBtn.textContent = enrichAccept.size === enrichDrafts.length && enrichDrafts.length > 0 ? "Select None" : "Select All";
+      const selectable = enrichDrafts.filter((d) => d.status_check !== "already_shipped" && d.status_check !== "obsolete");
+      selAllBtn.hidden = enrichBusy || selectable.length === 0;
+      selAllBtn.textContent = enrichAccept.size === selectable.length && selectable.length > 0 ? "Select None" : "Select All";
     }
   }
 }
@@ -2346,7 +2452,8 @@ function renderEnrichModalBody() {
         } else {
           btn.disabled = false;
           btn.textContent = "Mark Done";
-          showToast((resp && resp.error) || `Could not mark ${d.id} done.`, "danger");
+          const firstErr = Array.isArray(resp && resp.errors) && resp.errors.length ? resp.errors[0].error : "";
+          showToast(firstErr || (resp && resp.error) || `Could not mark ${d.id} done.`, "danger");
         }
       } catch (_) {
         btn.disabled = false;
@@ -2507,8 +2614,9 @@ async function applyEnrichDrafts({ runNow = false } = {}) {
         if (enrichSelected.size === enrichThinList.length) enrichSelected.clear();
         else enrichSelected = new Set(enrichThinList.map((t) => t.id.toUpperCase()));
       } else {
-        if (enrichAccept.size === enrichDrafts.length) enrichAccept.clear();
-        else enrichAccept = new Set(enrichDrafts.map((d) => d.id.toUpperCase()));
+        const selectable = enrichDrafts.filter((d) => d.status_check !== "already_shipped" && d.status_check !== "obsolete");
+        if (enrichAccept.size === selectable.length) enrichAccept.clear();
+        else enrichAccept = new Set(selectable.map((d) => d.id.toUpperCase()));
       }
       renderEnrichModalBody();
     };
@@ -2610,7 +2718,7 @@ async function applyEnrichDrafts({ runNow = false } = {}) {
 })();
 document.getElementById("search").oninput = (e) => {
   searchQ = e.target.value.trim().toLowerCase();
-  sessionStorage.setItem("roadmap_filter", searchQ);
+  ssSet("roadmap_filter", searchQ);
   render();
 };
 function syncViewBtns() {
@@ -2620,7 +2728,7 @@ function syncViewBtns() {
 }
 function setViewMode(nextMode) {
   viewMode = nextMode;
-  sessionStorage.setItem("roadmap_view", viewMode);
+  ssSet("roadmap_view", viewMode);
   try {
     const u = new URL(location.href);
     if (u.searchParams.has("view") || location.protocol === "http:" || location.protocol === "https:") {
@@ -2689,7 +2797,7 @@ function renderToolbar(shownCount) {
       btn.textContent = f.label;
       btn.onclick = () => {
         activeQuick = f.id;
-        sessionStorage.setItem("roadmap_quick", activeQuick);
+        ssSet("roadmap_quick", activeQuick);
         render();
       };
       seg.appendChild(btn);
@@ -2901,7 +3009,7 @@ let canvasDragging = false;
 
 function loadMapView() {
   try {
-    const raw = sessionStorage.getItem("roadmap_map_view");
+    const raw = ssGet("roadmap_map_view");
     if (!raw) return null;
     const v = JSON.parse(raw);
     if (v && Number.isFinite(v.scale) && Number.isFinite(v.tx) && Number.isFinite(v.ty)) {
@@ -2913,7 +3021,7 @@ function loadMapView() {
 
 function saveMapView(scale, tx, ty) {
   try {
-    sessionStorage.setItem("roadmap_map_view", JSON.stringify({ scale, tx, ty }));
+    ssSet("roadmap_map_view", JSON.stringify({ scale, tx, ty }));
   } catch (_) {}
 }
 
@@ -3391,6 +3499,7 @@ function renderDependencyCanvas(mount, list) {
         ed.classList.remove("hl", "edge-up", "edge-down", "dim");
         ed.setAttribute("marker-end", ed.dataset.baseMarker || "url(#arr-brand)");
       });
+      if (critActive) applyCriticalHighlight();
     };
     stage.appendChild(el);
     nodeEls.push(el);
@@ -3424,7 +3533,7 @@ function renderDependencyCanvas(mount, list) {
   const dragSig = { signal: mapDragController.signal };
 
   frame.onmousedown = (e) => {
-    if (e.target.closest(".node") || e.target.closest(".canvas-hud")) return;
+    if (e.target.closest(".node")) return;
     hideDepPopover();
     canvasDragging = true; sx = e.clientX - tx; sy = e.clientY - ty;
     frame.classList.add("grabbing");
@@ -3455,22 +3564,25 @@ function renderDependencyCanvas(mount, list) {
     warnEl.style.display = "inline-flex";
   }
   let critActive = false;
+  function applyCriticalHighlight() {
+    nodeEls.forEach((n) => {
+      const hit = critSet.has(n.dataset.id);
+      n.classList.toggle("up-hl", critActive && hit);
+      n.classList.toggle("dim", critActive && !hit);
+    });
+    edges.forEach((ed) => {
+      const hit = critSet.has(ed.dataset.from) && critSet.has(ed.dataset.to);
+      ed.classList.toggle("edge-up", critActive && hit);
+      ed.classList.toggle("dim", critActive && !hit);
+    });
+  }
   const critBtn = shell.querySelector("#z-crit");
   if (critBtn) {
     critBtn.onclick = () => {
       critActive = !critActive;
       critBtn.setAttribute("aria-pressed", String(critActive));
       critBtn.classList.toggle("active", critActive);
-      nodeEls.forEach((n) => {
-        const hit = critSet.has(n.dataset.id);
-        n.classList.toggle("up-hl", critActive && hit);
-        n.classList.toggle("dim", critActive && !hit);
-      });
-      edges.forEach((ed) => {
-        const hit = critSet.has(ed.dataset.from) && critSet.has(ed.dataset.to);
-        ed.classList.toggle("edge-up", critActive && hit);
-        ed.classList.toggle("dim", critActive && !hit);
-      });
+      applyCriticalHighlight();
     };
   }
 
@@ -4056,8 +4168,16 @@ function openModal(id, preferredTab) {
 
   function renderModalBody() {
     stopConsoleStream();
+    const depChipHtml = (d) => {
+      const target = ITEMS.find((x) => x.id.toUpperCase() === String(d).toUpperCase());
+      const isDone = Boolean(target && (target.status === "done" || target.status === "archived"));
+      const cls = isDone ? "dep-chip dep-done" : "dep-chip";
+      const stLbl = target ? (STATUS_BADGE[target.status] ? STATUS_BADGE[target.status][0] : target.status) : "";
+      const title = stLbl ? `${target.id} (${stLbl})` : d;
+      return `<button type="button" class="${cls}" data-jump="${esc(d)}" title="${esc(title)}">${esc(d)}</button>`;
+    };
     const deps = it.depends_on.length
-      ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><strong style="font-size:12px;color:var(--ink-muted);">Depends on:</strong>${it.depends_on.map((d) => `<button type="button" class="dep-chip" data-jump="${esc(d)}">${esc(d)}</button>`).join("")}</div>`
+      ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><strong style="font-size:12px;color:var(--ink-muted);">Depends on:</strong>${it.depends_on.map(depChipHtml).join("")}</div>`
       : `<div class="badge badge-green" style="width:fit-content;">No unmet dependencies — ready in dev order</div>`;
 
     const detailsBullets = (it.details || []).length
@@ -4293,7 +4413,7 @@ function openModal(id, preferredTab) {
       return `<div class="jira-stage"><span>○ ${stageLabels[r]}</span><span style="font-family:var(--mono);font-size:10.5px;">${esc(cli)} · queued</span></div>`;
     }).join("");
     const sideDepsHtml = it.depends_on.length
-      ? it.depends_on.map((d) => `<button type="button" class="dep-chip" data-jump="${esc(d)}">${esc(d)}</button>`).join(" ")
+      ? it.depends_on.map(depChipHtml).join(" ")
       : `<span style="color:var(--green);">None</span>`;
     const isHttp = location.protocol === "http:" || location.protocol === "https:";
     const sideCommitLinkText = mCommitInfo && mCommitInfo.count > 0
@@ -4442,45 +4562,60 @@ function openModal(id, preferredTab) {
       }
       const ovApprove = bodyEl.querySelector("#ov-approve-btn");
       const ovRevise = bodyEl.querySelector("#ov-revise-btn");
-      const runOvResume = async (action) => {
+      const runOvResume = async (action, btn) => {
         const msg = (inputEl && inputEl.value || "").trim();
         if (action === "feedback" && !msg) {
           showToast("Type your answer or requested changes in the comment box first.");
           if (inputEl) inputEl.focus();
           return;
         }
-        const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/resume`, {
-          method: "POST", headers: apiHeaders(), body: JSON.stringify({ action, message: msg }),
-        });
-        const d = await res.json().catch(() => ({}));
-        if (res.ok && d && d.ok) {
-          showToast(`${action === "approve" ? "Approved" : "Feedback sent"} — resumed ${it.id}`);
-          await pollBoardState(true);
-          if (activeId === it.id) openModal(it.id, "agent");
-        } else {
-          showToast((d && d.error) || "Could not resume ticket.");
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/resume`, {
+            method: "POST", headers: apiHeaders(), body: JSON.stringify({ action, message: msg }),
+          });
+          const d = await res.json().catch(() => ({}));
+          if (res.ok && d && d.ok) {
+            showToast(`${action === "approve" ? "Approved" : "Feedback sent"} — resumed ${it.id}`);
+            await pollBoardState(true);
+            if (activeId === it.id) openModal(it.id, "agent");
+          } else {
+            showToast((d && d.error) || "Could not resume ticket.", "danger");
+          }
+        } catch (_) {
+          showToast("Network error while resuming ticket.", "danger");
+        } finally {
+          if (btn) btn.disabled = false;
         }
       };
-      if (ovApprove) ovApprove.onclick = () => runOvResume("approve");
-      if (ovRevise) ovRevise.onclick = () => runOvResume("feedback");
+      if (ovApprove) ovApprove.onclick = () => runOvResume("approve", ovApprove);
+      if (ovRevise) ovRevise.onclick = () => runOvResume("feedback", ovRevise);
       const ovResumeStage = bodyEl.querySelector("#ov-resume-stage-btn");
       const ovRestartFresh = bodyEl.querySelector("#ov-restart-fresh-btn");
-      const triggerTicketStart = async (payload) => {
+      const triggerTicketStart = async (payload, btn) => {
         showModalErr("");
-        const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/start`, {
-          method: "POST", headers: apiHeaders(), body: JSON.stringify(payload || {}),
-        });
-        const d = await res.json().catch(() => ({}));
-        const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
-        const okMsg = d.started
-          ? (d.resumed_from ? `Resumed ${it.id} from ${d.resumed_from} (${d.agent})` : `Started ${it.id} (${d.stage}: ${d.agent})`)
-          : `Marked ${it.id} In Progress`;
-        showToast(res.ok ? okMsg : errMsg);
-        if (!res.ok) showModalErr(errMsg);
-        if (res.ok) { await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined); }
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/start`, {
+            method: "POST", headers: apiHeaders(), body: JSON.stringify(payload || {}),
+          });
+          const d = await res.json().catch(() => ({}));
+          const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
+          const okMsg = d.started
+            ? (d.resumed_from ? `Resumed ${it.id} from ${d.resumed_from} (${d.agent})` : `Started ${it.id} (${d.stage}: ${d.agent})`)
+            : `Marked ${it.id} In Progress`;
+          showToast(res.ok ? okMsg : errMsg);
+          if (!res.ok) showModalErr(errMsg);
+          if (res.ok) { await pollBoardState(true); openModal(it.id, d.started ? "agent" : undefined); }
+        } catch (_) {
+          showToast("Network error while starting ticket.", "danger");
+          showModalErr("Network error while starting ticket.");
+        } finally {
+          if (btn) btn.disabled = false;
+        }
       };
-      if (ovResumeStage) ovResumeStage.onclick = () => triggerTicketStart({});
-      if (ovRestartFresh) ovRestartFresh.onclick = () => triggerTicketStart({ fresh: true });
+      if (ovResumeStage) ovResumeStage.onclick = () => triggerTicketStart({}, ovResumeStage);
+      if (ovRestartFresh) ovRestartFresh.onclick = () => triggerTicketStart({ fresh: true }, ovRestartFresh);
     }
     if (modalTab === "agent") {
       attachLiveConsole(bodyEl);
@@ -4507,22 +4642,28 @@ function openModal(id, preferredTab) {
 
   const setStatus = async (st, label, extra = {}) => {
     showModalErr("");
-    const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/status`, {
-      method: "POST", headers: apiHeaders(), body: JSON.stringify(Object.assign({ status: st }, extra)),
-    });
-    const d = await res.json().catch(() => ({}));
-    const okMsg = d.merged_branch
-      ? `Merged ${d.merged_branch} & marked ${it.id} Done${d.push_message ? " · " + d.push_message : ""}`
-      : `${it.id} -> ${label}${d.push_message ? " · " + d.push_message : ""}`;
-    const errMsg = d.error || `Could not update status (HTTP ${res.status}).`;
-    showToast(res.ok ? okMsg : errMsg);
-    if (!res.ok) showModalErr(errMsg);
-    if (res.ok) {
-      await pollBoardState(true);
-      if (st === "archived") closeModal();
-      else openModal(it.id, st === "done" ? "done" : undefined);
+    try {
+      const res = await fetch(`/api/ticket/${encodeURIComponent(it.id)}/status`, {
+        method: "POST", headers: apiHeaders(), body: JSON.stringify(Object.assign({ status: st }, extra)),
+      });
+      const d = await res.json().catch(() => ({}));
+      const okMsg = d.merged_branch
+        ? `Merged ${d.merged_branch} & marked ${it.id} Done${d.push_message ? " · " + d.push_message : ""}`
+        : `${it.id} -> ${label}${d.push_message ? " · " + d.push_message : ""}`;
+      const errMsg = d.error || `Could not update status (HTTP ${res.status}).`;
+      showToast(res.ok ? okMsg : errMsg);
+      if (!res.ok) showModalErr(errMsg);
+      if (res.ok) {
+        await pollBoardState(true);
+        if (st === "archived") closeModal();
+        else openModal(it.id, st === "done" ? "done" : undefined);
+      }
+      return res.ok;
+    } catch (_) {
+      showToast("Network error while updating status.", "danger");
+      showModalErr("Network error while updating status.");
+      return false;
     }
-    return res.ok;
   };
   const showBlockForm = () => {
     const bodyEl = document.getElementById("m-body");
@@ -4811,6 +4952,7 @@ let currentWorktrees = (ROADMAP_META && typeof ROADMAP_META.worktrees === "boole
 let draftWorktrees = currentWorktrees;
 let currentMaxParallel = Math.min(4, Math.max(1, Number((ROADMAP_META && ROADMAP_META.max_parallel) || 1) || 1));
 let draftMaxParallel = currentMaxParallel;
+let currentStageTimeoutSec = Math.max(0, Number((ROADMAP_META && ROADMAP_META.stage_timeout_sec != null) ? ROADMAP_META.stage_timeout_sec : 1800) || 0);
 let currentPlanApproval = (ROADMAP_META && typeof ROADMAP_META.plan_approval === "boolean") ? ROADMAP_META.plan_approval : false;
 let draftPlanApproval = currentPlanApproval;
 let currentMockupFirst = (ROADMAP_META && typeof ROADMAP_META.mockup_first === "boolean") ? ROADMAP_META.mockup_first : true;
@@ -4954,54 +5096,19 @@ function syncMaxParallelUI() {
   }
 }
 
-function syncWorktreesSwitch() {
-  const btn = document.getElementById("ag-worktrees-btn");
-  const lbl = document.getElementById("ag-worktrees-lbl");
-  if (btn) btn.setAttribute("aria-checked", draftWorktrees ? "true" : "false");
-  if (lbl) lbl.textContent = draftWorktrees ? "ON" : "OFF";
-  syncMaxParallelUI();
+function syncToggleSwitch(btnId, lblId, val) {
+  const btn = document.getElementById(btnId);
+  const lbl = document.getElementById(lblId);
+  if (btn) btn.setAttribute("aria-checked", val ? "true" : "false");
+  if (lbl) lbl.textContent = val ? "ON" : "OFF";
 }
-
-function syncPlanApprovalSwitch() {
-  const btn = document.getElementById("ag-plan-approval-btn");
-  const lbl = document.getElementById("ag-plan-approval-lbl");
-  if (btn) btn.setAttribute("aria-checked", draftPlanApproval ? "true" : "false");
-  if (lbl) lbl.textContent = draftPlanApproval ? "ON" : "OFF";
-}
-
-function syncMockupFirstSwitch() {
-  const btn = document.getElementById("ag-mockup-first-btn");
-  const lbl = document.getElementById("ag-mockup-first-lbl");
-  if (btn) btn.setAttribute("aria-checked", draftMockupFirst ? "true" : "false");
-  if (lbl) lbl.textContent = draftMockupFirst ? "ON" : "OFF";
-}
-
-function syncAutoPushSwitch() {
-  const btn = document.getElementById("ag-auto-push-btn");
-  const lbl = document.getElementById("ag-auto-push-lbl");
-  if (btn) btn.setAttribute("aria-checked", draftAutoPush ? "true" : "false");
-  if (lbl) lbl.textContent = draftAutoPush ? "ON" : "OFF";
-}
-
-function syncAutoFailoverSwitch() {
-  const btn = document.getElementById("ag-auto-failover-btn");
-  const lbl = document.getElementById("ag-auto-failover-lbl");
-  if (btn) btn.setAttribute("aria-checked", draftAutoFailover ? "true" : "false");
-  if (lbl) lbl.textContent = draftAutoFailover ? "ON" : "OFF";
-}
-
-function syncCheckStaleStartupSwitch() {
-  const btn = document.getElementById("ag-check-stale-startup-btn");
-  const lbl = document.getElementById("ag-check-stale-startup-lbl");
-  if (btn) btn.setAttribute("aria-checked", draftCheckStaleOnStartup ? "true" : "false");
-  if (lbl) lbl.textContent = draftCheckStaleOnStartup ? "ON" : "OFF";
-}
-function syncAutoChainSwitch() {
-  const btn = document.getElementById("ag-auto-chain-btn");
-  const lbl = document.getElementById("ag-auto-chain-lbl");
-  if (btn) btn.setAttribute("aria-checked", draftAutoStartChain ? "true" : "false");
-  if (lbl) lbl.textContent = draftAutoStartChain ? "ON" : "OFF";
-}
+function syncWorktreesSwitch() { syncToggleSwitch("ag-worktrees-btn", "ag-worktrees-lbl", draftWorktrees); syncMaxParallelUI(); }
+function syncPlanApprovalSwitch() { syncToggleSwitch("ag-plan-approval-btn", "ag-plan-approval-lbl", draftPlanApproval); }
+function syncMockupFirstSwitch() { syncToggleSwitch("ag-mockup-first-btn", "ag-mockup-first-lbl", draftMockupFirst); }
+function syncAutoPushSwitch() { syncToggleSwitch("ag-auto-push-btn", "ag-auto-push-lbl", draftAutoPush); }
+function syncAutoFailoverSwitch() { syncToggleSwitch("ag-auto-failover-btn", "ag-auto-failover-lbl", draftAutoFailover); }
+function syncCheckStaleStartupSwitch() { syncToggleSwitch("ag-check-stale-startup-btn", "ag-check-stale-startup-lbl", draftCheckStaleOnStartup); }
+function syncAutoChainSwitch() { syncToggleSwitch("ag-auto-chain-btn", "ag-auto-chain-lbl", draftAutoStartChain); }
 
 function openAgentsModal() {
   agentsOpen = true;
@@ -5056,6 +5163,8 @@ function openAgentsModal() {
   document.querySelectorAll("[data-adepth]").forEach((b) => b.classList.toggle("active", b.dataset.adepth === draftAuditDepth));
   draftWorktrees = currentWorktrees;
   draftMaxParallel = currentMaxParallel;
+  const timeoutInp = document.getElementById("ag-stage-timeout");
+  if (timeoutInp) timeoutInp.value = String(currentStageTimeoutSec);
   syncWorktreesSwitch();
   draftPlanApproval = currentPlanApproval;
   syncPlanApprovalSwitch();
@@ -5196,6 +5305,7 @@ document.getElementById("ag-save").onclick = () => {
     },
     worktrees: draftWorktrees,
     max_parallel: draftMaxParallel,
+    stage_timeout_sec: Math.max(0, Math.min(86400, Number(document.getElementById("ag-stage-timeout")?.value ?? currentStageTimeoutSec) || 0)),
     plan_approval: draftPlanApproval,
     mockup_first: draftMockupFirst,
     auto_push: draftAutoPush,
@@ -5212,13 +5322,18 @@ document.getElementById("ag-save").onclick = () => {
     headers: apiHeaders(),
     body: JSON.stringify(nextPayload),
   })
-    .then((r) => r.json())
-    .then((d) => {
+    .then(async (r) => {
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        showToast((d && d.error) || `Could not save settings (HTTP ${r.status}).`, "danger");
+        return;
+      }
       if (d && d.roles) currentRoles = d.roles;
       if (d && d.models) currentModels = Object.assign({ planner: "", builder: "", tester: "" }, d.models);
       if (d && d.audit) currentAuditCfg = Object.assign({}, currentAuditCfg, d.audit);
       if (d && typeof d.worktrees === "boolean") currentWorktrees = d.worktrees;
       if (d && Number.isFinite(Number(d.max_parallel))) currentMaxParallel = Math.min(4, Math.max(1, Number(d.max_parallel)));
+      if (d && Number.isFinite(Number(d.stage_timeout_sec))) currentStageTimeoutSec = Math.max(0, Number(d.stage_timeout_sec));
       if (d && typeof d.plan_approval === "boolean") currentPlanApproval = d.plan_approval;
       if (d && typeof d.mockup_first === "boolean") currentMockupFirst = d.mockup_first;
       if (d && typeof d.auto_push === "boolean") currentAutoPush = d.auto_push;
@@ -5229,7 +5344,7 @@ document.getElementById("ag-save").onclick = () => {
       closeAgentsModal();
       showToast("Saved Agent & Pipeline settings.");
     })
-    .catch(() => showToast("Could not save settings to local board server."));
+    .catch(() => showToast("Could not save settings to local board server.", "danger"));
 };
 
 /* Standalone Codebase Audit Modal & SSE Stream */
@@ -5307,13 +5422,52 @@ function renderAuditStepper() {
   }).join("");
 }
 
-function drawAuditLog() {
+let auditDrawRaf = null;
+let auditRenderedCount = 0;
+let auditRenderedFilter = "";
+function drawAuditLog(forceFull = false) {
   const box = document.getElementById("aud-log-body");
   if (!box) return;
   const q = (document.getElementById("aud-filter").value || "").toLowerCase();
+  if (!forceFull && q === auditRenderedFilter && auditLines.length >= auditRenderedCount && auditRenderedCount > 0) {
+    const added = auditLines.slice(auditRenderedCount);
+    if (added.length) {
+      const frag = document.createDocumentFragment();
+      for (const l of added) {
+        if (q && !l.txt.toLowerCase().includes(q)) continue;
+        const div = document.createElement("div");
+        div.className = `clog-line ${l.cls}`;
+        div.textContent = l.txt;
+        frag.appendChild(div);
+      }
+      box.appendChild(frag);
+      while (box.childElementCount > 2000) box.firstElementChild.remove();
+    }
+    auditRenderedCount = auditLines.length;
+    if (auditAutoScroll) box.scrollTop = box.scrollHeight;
+    return;
+  }
   const filtered = q ? auditLines.filter((l) => l.txt.toLowerCase().includes(q)) : auditLines;
-  box.innerHTML = filtered.map((l) => `<div class="clog-line ${l.cls}">${esc(l.txt)}</div>`).join("");
+  const frag = document.createDocumentFragment();
+  for (const l of filtered) {
+    const div = document.createElement("div");
+    div.className = `clog-line ${l.cls}`;
+    div.textContent = l.txt;
+    frag.appendChild(div);
+  }
+  box.textContent = "";
+  box.appendChild(frag);
+  auditRenderedCount = auditLines.length;
+  auditRenderedFilter = q;
   if (auditAutoScroll) box.scrollTop = box.scrollHeight;
+}
+function scheduleAuditLogDraw() {
+  if (auditDrawRaf) return;
+  auditDrawRaf = requestAnimationFrame(() => {
+    auditDrawRaf = null;
+    renderAuditStepper();
+    drawAuditLog(false);
+  });
 }
 
 function switchAuditTab(tab) {
@@ -5742,9 +5896,11 @@ function connectAuditStream() {
           else if (/Phase\s*4|Remediation|Fix & Loop/i.test(txt)) auditPhase = Math.max(auditPhase, 4);
           auditLines.push({ txt, cls: classifyLogLine(txt) });
         }
-        if (auditLines.length > 2000) auditLines = auditLines.slice(-2000);
-        renderAuditStepper();
-        drawAuditLog();
+        if (auditLines.length > 2000) {
+          auditLines = auditLines.slice(-2000);
+          auditRenderedCount = 0;
+        }
+        scheduleAuditLogDraw();
       }
     } catch (_) {}
   });
@@ -5761,7 +5917,17 @@ function connectAuditStream() {
     pollBoardState(true);
     loadLatestAudit(true);
   });
-  es.onerror = () => { stopAuditStream(); };
+  es.onerror = () => {
+    audLiveNow = false;
+    updateFreshnessPill(freshEl, false, 0);
+    stopAuditStream();
+    pill.className = "live-pill idle";
+    pill.textContent = "STREAM DISCONNECTED";
+    runBtn.disabled = false;
+    cancelBtn.style.display = "none";
+    loadLatestAudit(true);
+    showToast("Audit live stream disconnected.", "danger");
+  };
 }
 
 function populateAuditModalModels() {
@@ -5900,37 +6066,54 @@ document.getElementById("aud-run-btn").onclick = async () => {
     showToast("Start the local board server (roadmap.py serve) to run a live audit.");
     return;
   }
+  const runBtn = document.getElementById("aud-run-btn");
+  if (runBtn.disabled) return;
+  runBtn.disabled = true;
   auditPhase = 0;
   switchAuditTab("console");
-  const res = await fetch("/api/audit/run", {
-    method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify({
-      cli: document.getElementById("aud-cli").value,
-      model: document.getElementById("aud-model").value,
-      scope: [...auditRunScope],
-      depth: auditRunDepth,
-      mode: auditRunMode,
-      max_passes: auditRunMaxPasses,
-      auto_merge_push: Boolean(document.getElementById("aud-auto-merge") && document.getElementById("aud-auto-merge").checked),
-      auto_import: Boolean(document.getElementById("aud-auto-import") && document.getElementById("aud-auto-import").checked),
-      auto_sequence: Boolean(document.getElementById("aud-auto-seq") && document.getElementById("aud-auto-seq").checked),
-      focus: document.getElementById("aud-focus").value.trim(),
-    }),
-  });
-  const d = await res.json().catch(() => ({}));
-  if (res.ok && d.ok) {
-    const modeTag = d.active.mode && d.active.mode !== "readonly" ? ` · ${d.active.mode} (max ${d.active.max_passes || auditRunMaxPasses})` : "";
-    showToast(`Started audit (${d.active.cli} · ${d.active.depth}${modeTag}).`);
-    connectAuditStream();
-  } else {
-    showToast((d && d.error) || "Could not start audit.", "danger");
+  try {
+    const res = await fetch("/api/audit/run", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({
+        cli: document.getElementById("aud-cli").value,
+        model: document.getElementById("aud-model").value,
+        scope: [...auditRunScope],
+        depth: auditRunDepth,
+        mode: auditRunMode,
+        max_passes: auditRunMaxPasses,
+        auto_merge_push: Boolean(document.getElementById("aud-auto-merge") && document.getElementById("aud-auto-merge").checked),
+        auto_import: Boolean(document.getElementById("aud-auto-import") && document.getElementById("aud-auto-import").checked),
+        auto_sequence: Boolean(document.getElementById("aud-auto-seq") && document.getElementById("aud-auto-seq").checked),
+        focus: document.getElementById("aud-focus").value.trim(),
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok) {
+      const modeTag = d.active.mode && d.active.mode !== "readonly" ? ` · ${d.active.mode} (max ${d.active.max_passes || auditRunMaxPasses})` : "";
+      showToast(`Started audit (${d.active.cli} · ${d.active.depth}${modeTag}).`);
+      connectAuditStream();
+    } else {
+      runBtn.disabled = false;
+      showToast((d && d.error) || "Could not start audit.", "danger");
+    }
+  } catch (_) {
+    runBtn.disabled = false;
+    showToast("Network error while starting audit.", "danger");
   }
 };
 document.getElementById("aud-cancel-btn").onclick = async () => {
-  const res = await fetch("/api/audit/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
-  const d = await res.json().catch(() => ({}));
-  showToast(d.message || "Cancelled audit.");
+  const btn = document.getElementById("aud-cancel-btn");
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/audit/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
+    const d = await res.json().catch(() => ({}));
+    showToast(d.message || "Cancelled audit.");
+  } catch (_) {
+    showToast("Network error while cancelling audit.", "danger");
+  } finally {
+    btn.disabled = false;
+  }
 };
 async function runAuditMergePush(push) {
   const mpBtn = document.getElementById("aud-merge-push-btn");
@@ -6091,17 +6274,99 @@ if (audRunSeqBtn) {
   };
 }
 
+let addTicketOpen = false;
+let _addTicketFocusBefore = null;
+function openAddTicketModal() {
+  _addTicketFocusBefore = document.activeElement;
+  addTicketOpen = true;
+  const dl = document.getElementById("add-t-epic-list");
+  if (dl) {
+    const secs = [...new Set(ITEMS.map((i) => i.section).filter(Boolean))];
+    dl.innerHTML = secs.map((s) => `<option value="${esc(s)}"></option>`).join("");
+  }
+  const titleEl = document.getElementById("add-t-title");
+  if (titleEl) titleEl.value = "";
+  const epicEl = document.getElementById("add-t-epic");
+  if (epicEl) epicEl.value = "";
+  const depsEl = document.getElementById("add-t-depends");
+  if (depsEl) depsEl.value = "";
+  const tagsEl = document.getElementById("add-t-tags");
+  if (tagsEl) tagsEl.value = "";
+  const notesEl = document.getElementById("add-t-notes");
+  if (notesEl) notesEl.value = "";
+  const parkedEl = document.getElementById("add-t-parked");
+  if (parkedEl) parkedEl.checked = false;
+  document.getElementById("add-ticket-backdrop").classList.add("open");
+  if (titleEl) titleEl.focus();
+}
+function closeAddTicketModal() {
+  addTicketOpen = false;
+  document.getElementById("add-ticket-backdrop").classList.remove("open");
+  if (_addTicketFocusBefore && typeof _addTicketFocusBefore.focus === "function") _addTicketFocusBefore.focus();
+  _addTicketFocusBefore = null;
+}
+(function wireAddTicketModal() {
+  const btn = document.getElementById("add-ticket-btn");
+  if (btn) btn.addEventListener("click", openAddTicketModal);
+  const closeBtn = document.getElementById("add-ticket-close");
+  if (closeBtn) closeBtn.addEventListener("click", closeAddTicketModal);
+  const cancelBtn = document.getElementById("add-ticket-cancel");
+  if (cancelBtn) cancelBtn.addEventListener("click", closeAddTicketModal);
+  const bd = document.getElementById("add-ticket-backdrop");
+  if (bd) bd.addEventListener("click", (e) => { if (e.target.id === "add-ticket-backdrop") closeAddTicketModal(); });
+  const form = document.getElementById("add-ticket-form");
+  if (form) {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const submitBtn = document.getElementById("add-ticket-submit");
+      const title = (document.getElementById("add-t-title")?.value || "").trim();
+      if (!title) return;
+      const epic = (document.getElementById("add-t-epic")?.value || "").trim();
+      const depsRaw = (document.getElementById("add-t-depends")?.value || "").trim();
+      const tagsRaw = (document.getElementById("add-t-tags")?.value || "").trim();
+      const notes = (document.getElementById("add-t-notes")?.value || "").trim();
+      const parked = Boolean(document.getElementById("add-t-parked")?.checked);
+      const depends = depsRaw ? depsRaw.split(/[\s,]+/).filter(Boolean) : [];
+      const tags = tagsRaw ? tagsRaw.split(",").map((t) => t.trim()).filter(Boolean) : [];
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const res = await BoardApi.postJson("/api/tickets/add", { title, epic, depends, tags, parked, notes });
+        if (!res.ok) {
+          showToast(res.error || "Could not create ticket.");
+          return;
+        }
+        if (res.state) applyState(res.state);
+        closeAddTicketModal();
+        showToast(`Created ${res.id}: ${res.title}`);
+      } catch (err) {
+        showToast("Network error while creating ticket.");
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  }
+})();
+
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    if (enrichOpen) closeEnrichModal();
+    if (addTicketOpen) closeAddTicketModal();
+    else if (archivedOpen) closeArchivedModal();
+    else if (enrichOpen) closeEnrichModal();
     else if (staleOpen) closeStaleModal();
     else if (auditOpen) closeAuditModal();
     else if (agentsOpen) closeAgentsModal();
     else if (activeId) closeModal();
     return;
   }
-  if (e.key === "Tab" && (agentsOpen || activeId)) {
-    const dlg = document.getElementById(agentsOpen ? "agents-backdrop" : "modal-backdrop");
+  if (e.key === "Tab" && (addTicketOpen || archivedOpen || enrichOpen || staleOpen || auditOpen || agentsOpen || activeId)) {
+    const dlgId = addTicketOpen ? "add-ticket-backdrop"
+      : archivedOpen ? "archived-backdrop"
+      : enrichOpen ? "enrich-backdrop"
+      : staleOpen ? "stale-backdrop"
+      : auditOpen ? "audit-backdrop"
+      : agentsOpen ? "agents-backdrop"
+      : "modal-backdrop";
+    const dlg = document.getElementById(dlgId);
     if (!dlg) return;
     const focusables = [...dlg.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
       .filter((el) => el.offsetParent !== null);
@@ -6125,18 +6390,18 @@ if (initialHash && ITEMS.some((i) => i.id.toLowerCase() === initialHash.toLowerC
   const match = ITEMS.find((i) => i.id.toLowerCase() === initialHash.toLowerCase());
   openModal(match.id);
 }
-const savedY = Number(sessionStorage.getItem("roadmap_y") || "0");
+const savedY = Number(ssGet("roadmap_y") || "0");
 if (savedY) window.scrollTo(0, savedY);
 let scrollSaveTimer = null;
 window.addEventListener("scroll", () => {
   if (scrollSaveTimer) return;
   scrollSaveTimer = setTimeout(() => {
     scrollSaveTimer = null;
-    sessionStorage.setItem("roadmap_y", String(window.scrollY));
+    ssSet("roadmap_y", String(window.scrollY));
   }, 150);
 }, { passive: true });
 async function pollBoardState(force = false) {
-  if (!force && (paused || activeId || agentsOpen || auditOpen || canvasDragging)) return;
+  if (!force && (paused || activeId || agentsOpen || auditOpen || archivedOpen || addTicketOpen || canvasDragging)) return;
   if (!force && (staleOpen || enrichOpen)) return;
   const focused = document.activeElement;
   if (!force && focused && (focused.id === "search" || focused.id === "epic-select")) return;
@@ -6162,6 +6427,7 @@ async function pollBoardState(force = false) {
     if (ROADMAP_META.audit) currentAuditCfg = Object.assign({}, currentAuditCfg, ROADMAP_META.audit);
     if (typeof ROADMAP_META.worktrees === "boolean") currentWorktrees = ROADMAP_META.worktrees;
     if (Number.isFinite(Number(ROADMAP_META.max_parallel))) currentMaxParallel = Math.min(4, Math.max(1, Number(ROADMAP_META.max_parallel)));
+    if (ROADMAP_META.stage_timeout_sec != null && Number.isFinite(Number(ROADMAP_META.stage_timeout_sec))) currentStageTimeoutSec = Math.max(0, Number(ROADMAP_META.stage_timeout_sec));
     if (typeof ROADMAP_META.plan_approval === "boolean") currentPlanApproval = ROADMAP_META.plan_approval;
     if (typeof ROADMAP_META.mockup_first === "boolean") currentMockupFirst = ROADMAP_META.mockup_first;
     if (typeof ROADMAP_META.auto_push === "boolean") currentAutoPush = ROADMAP_META.auto_push;
@@ -6242,19 +6508,33 @@ function renderArchivedModal() {
     };
   });
 }
+let archivedOpen = false;
+let archivedPrevFocus = null;
+function closeArchivedModal() {
+  archivedOpen = false;
+  const bd = document.getElementById("archived-backdrop");
+  if (bd) bd.classList.remove("open");
+  if (archivedPrevFocus && typeof archivedPrevFocus.focus === "function") {
+    try { archivedPrevFocus.focus(); } catch (_) {}
+  }
+  archivedPrevFocus = null;
+}
 const archBtnEl = document.getElementById("archived-btn");
 if (archBtnEl) {
   archBtnEl.onclick = () => {
+    archivedPrevFocus = document.activeElement;
+    archivedOpen = true;
     const inp = document.getElementById("arch-search");
     if (inp) inp.value = "";
     renderArchivedModal();
     document.getElementById("archived-backdrop").classList.add("open");
+    if (inp) inp.focus();
   };
 }
 const archCloseEl = document.getElementById("arch-close");
-if (archCloseEl) archCloseEl.onclick = () => document.getElementById("archived-backdrop").classList.remove("open");
+if (archCloseEl) archCloseEl.onclick = closeArchivedModal;
 const archBackdropEl = document.getElementById("archived-backdrop");
-if (archBackdropEl) archBackdropEl.onclick = (e) => { if (e.target.id === "archived-backdrop") archBackdropEl.classList.remove("open"); };
+if (archBackdropEl) archBackdropEl.onclick = (e) => { if (e.target.id === "archived-backdrop") closeArchivedModal(); };
 const archSearchEl = document.getElementById("arch-search");
 if (archSearchEl) archSearchEl.oninput = renderArchivedModal;
 
@@ -6313,7 +6593,7 @@ function renderChainBanner() {
           setTimeout(() => waitAndOpen(triesLeft - 1), 800);
           return;
         }
-        if (fromOpenId && activeId === fromOpenId) openModal(fromOpenId, modalTab);
+        if (fromOpenId && activeId === fromOpenId) openModal(fromOpenId);
       };
       setTimeout(() => waitAndOpen(4), 600);
     }
@@ -6339,10 +6619,17 @@ function renderChainBanner() {
   }
   if (cancelBtn) {
     cancelBtn.onclick = async () => {
-      await fetch("/api/chain/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
-      if (ROADMAP_META) ROADMAP_META.pending_chain = null;
-      renderChainBanner();
-      showToast(`Cancelled auto-start for ${pc.next_id}`);
+      cancelBtn.disabled = true;
+      try {
+        await fetch("/api/chain/cancel", { method: "POST", headers: apiHeaders(), body: JSON.stringify({}) });
+        if (ROADMAP_META) ROADMAP_META.pending_chain = null;
+        renderChainBanner();
+        showToast(`Cancelled auto-start for ${pc.next_id}`);
+      } catch (_) {
+        showToast("Network error while cancelling auto-start.", "danger");
+      } finally {
+        cancelBtn.disabled = false;
+      }
     };
   }
 }

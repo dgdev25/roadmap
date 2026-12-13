@@ -213,11 +213,6 @@
   }
   .tab.active { background: var(--brand-light); color: var(--brand); }
   .tab-cnt { font-family: var(--mono); font-size: 10.5px; opacity: 0.85; }
-  .search {
-    background: var(--surface); border: 1px solid var(--ink-border); color: var(--ink);
-    font: inherit; font-size: 12px; padding: 5px 10px; border-radius: var(--radius-sm); width: 220px;
-  }
-  .search:focus { outline: none; border-color: var(--brand); }
 
   /* Vertical Git Timeline */
   .timeline { position: relative; display: grid; gap: 6px; }
@@ -395,7 +390,7 @@
     </main>
   </div>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const META = __META_JSON__;
@@ -477,7 +472,7 @@ function aggregateFiles(run) {
 function renderFileRow(f, sha) {
   return `
     <div class="file-item" data-file="${esc(f.path)}" data-fsha="${esc(sha)}">
-      <div class="file-row">
+      <div class="file-row" role="button" tabindex="0" aria-expanded="false">
         <div class="file-left">
           <span class="f-badge f-${esc(f.status)}">${esc(f.status)}</span>
           <span class="f-path" title="${esc(f.path)}">${esc(f.path)}</span>
@@ -492,25 +487,35 @@ function renderFileRow(f, sha) {
   `;
 }
 
-async function loadFileDiff(sha, filePath, boxEl) {
-  const key = `${sha}::${filePath}`;
+async function loadFileDiff(shaSpec, filePath, boxEl) {
+  const shas = String(shaSpec || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const key = `${shas.join(",")}::${filePath}`;
   if (diffCache.has(key)) {
     boxEl.innerHTML = diffCache.get(key);
     return;
   }
   boxEl.innerHTML = `<div class="dl dl-meta">Loading diff...</div>`;
   try {
-    const u = `/api/commits/diff?sha=${encodeURIComponent(sha)}&file=${encodeURIComponent(filePath)}`;
-    const r = await fetch(u, { cache: "no-store" });
-    const d = await r.json();
-    if (!r.ok || !d.ok) {
-      boxEl.innerHTML = `<div class="dl dl-del">${esc(d.error || "Could not load diff")}</div>`;
-      return;
+    const chunks = [];
+    for (const sha of shas) {
+      const u = `/api/commits/diff?sha=${encodeURIComponent(sha)}&file=${encodeURIComponent(filePath)}`;
+      const r = await fetch(u, { cache: "no-store" });
+      const d = await r.json();
+      if (!r.ok || !d.ok) {
+        chunks.push(`<div class="dl dl-del">${esc(d.error || `Could not load diff for ${sha.slice(0, 7)}`)}</div>`);
+        continue;
+      }
+      if (shas.length > 1) {
+        chunks.push(`<div class="dl dl-meta">=== Commit ${esc(sha.slice(0, 7))} ===</div>`);
+      }
+      chunks.push(
+        (d.lines || []).length
+          ? d.lines.map((l) => `<div class="dl dl-${esc(l.t)}">${esc(l.s)}</div>`).join("") +
+            (d.truncated ? `<div class="dl dl-meta">... diff truncated at 60 KB ...</div>` : "")
+          : `<div class="dl dl-meta">(Binary file or empty diff)</div>`,
+      );
     }
-    const html = (d.lines || []).length
-      ? d.lines.map((l) => `<div class="dl dl-${esc(l.t)}">${esc(l.s)}</div>`).join("") +
-        (d.truncated ? `<div class="dl dl-meta">... diff truncated at 60 KB ...</div>` : "")
-      : `<div class="dl dl-meta">(Binary file or empty diff)</div>`;
+    const html = chunks.join("") || `<div class="dl dl-meta">(No diff available)</div>`;
     diffCache.set(key, html);
     boxEl.innerHTML = html;
   } catch (_) {
@@ -520,11 +525,19 @@ async function loadFileDiff(sha, filePath, boxEl) {
 
 function bindFileToggles(root) {
   root.querySelectorAll(".file-row").forEach((fr) => {
-    fr.onclick = () => {
+    const toggle = () => {
       const fi = fr.closest(".file-item");
-      fi.classList.toggle("show-diff");
-      if (fi.classList.contains("show-diff")) {
+      const open = fi.classList.toggle("show-diff");
+      fr.setAttribute("aria-expanded", String(open));
+      if (open) {
         loadFileDiff(fi.dataset.fsha, fi.dataset.file, fi.querySelector(".diff-box"));
+      }
+    };
+    fr.onclick = toggle;
+    fr.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggle();
       }
     };
   });
@@ -542,7 +555,7 @@ function renderAll() {
     }
   }
 
-  const visibleRuns = RUNS.filter((r) => railFilter === "all" || r.unmerged);
+  const visibleRuns = getVisibleRuns();
   const run = visibleRuns.find((x) => x.id.toUpperCase() === activeRunId.toUpperCase()) || visibleRuns[0] || null;
   if (run) activeRunId = run.id;
 
@@ -622,7 +635,13 @@ function renderAll() {
   if (cpBtn) cpBtn.onclick = () => copyText(run.branch, `Copied ${run.branch}`);
   const mBtn = document.getElementById("merge-run-btn");
   if (mBtn) {
+    if (mergingRunId === run.id) {
+      mBtn.disabled = true;
+      mBtn.textContent = "Merging...";
+    }
     mBtn.onclick = async () => {
+      if (mergingRunId) return;
+      mergingRunId = run.id;
       mBtn.disabled = true;
       mBtn.textContent = "Merging...";
       try {
@@ -634,13 +653,17 @@ function renderAll() {
         const data = await resp.json();
         if (!resp.ok || !data.ok) {
           toast(data.error || "Merge failed");
+          mergingRunId = null;
           mBtn.disabled = false;
           mBtn.textContent = "Merge to Main";
           return;
         }
+        mergingRunId = null;
+        lastCommitsSig = "";
         toast(`Merged ${run.id} into main`);
-        await fetchCommits();
+        await fetchCommits(true);
       } catch (_) {
+        mergingRunId = null;
         toast("Network error while merging");
         mBtn.disabled = false;
         mBtn.textContent = "Merge to Main";
@@ -660,7 +683,7 @@ function renderContent(run) {
   if (activeTab === "files") {
     const files = aggregateFiles(run).filter((f) => !q || f.path.toLowerCase().includes(q));
     area.innerHTML = files.length
-      ? `<div class="file-list">${files.map((f) => renderFileRow(f, f.shas[0])).join("")}</div>`
+      ? `<div class="file-list">${files.map((f) => renderFileRow(f, f.shas.join(","))).join("")}</div>`
       : `<div class="empty-box">${run.file_count ? "No files match this filter." : "No changed files recorded yet."}</div>`;
     bindFileToggles(area);
     return;
@@ -682,7 +705,7 @@ function renderContent(run) {
       <div class="commit-card stage-${esc(c.stage || "builder")} ${isOpen ? "open" : ""}" data-sha="${esc(c.full_sha)}">
         <span class="tl-node"></span>
         <div class="commit-box">
-          <div class="commit-row">
+          <div class="commit-row" role="button" tabindex="0" aria-expanded="${isOpen ? "true" : "false"}">
             <button type="button" class="sha-btn" data-copy-sha="${esc(c.sha)}" title="Copy commit SHA">${esc(c.sha)}</button>
             <div class="c-msg" title="${esc(c.msg)}">${esc(c.msg)}</div>
             ${stageBadge(c.stage)}
@@ -707,28 +730,47 @@ function renderContent(run) {
     };
   });
   area.querySelectorAll(".commit-row").forEach((r) => {
-    r.onclick = () => {
+    const toggleCommit = () => {
       const sha = r.closest(".commit-card").dataset.sha;
       if (openCommits.has(sha)) openCommits.delete(sha);
       else openCommits.add(sha);
       renderContent(run);
     };
+    r.onclick = toggleCommit;
+    r.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggleCommit();
+      }
+    };
   });
   bindFileToggles(area);
 }
 
-async function fetchCommits() {
+let lastCommitsSig = "";
+let mergingRunId = null;
+async function fetchCommits(force = false) {
+  if (!force && mergingRunId) return;
   try {
     const r = await fetch("/api/commits", { cache: "no-store" });
     if (!r.ok) return;
     const data = await r.json();
-    RUNS = Array.isArray(data.runs) ? data.runs : [];
+    const nextRuns = Array.isArray(data.runs) ? data.runs : [];
+    const sig = JSON.stringify({ is_git: data.is_git, base_branch: data.base_branch, head_sha: data.head_sha, runs: nextRuns });
+    if (!force && sig === lastCommitsSig) return;
+    lastCommitsSig = sig;
+    RUNS = nextRuns;
     const baseTxt = data.is_git
       ? `${data.base_branch || "main"}${data.head_sha ? `@${data.head_sha}` : ""}`
       : "No Git Repo";
     document.getElementById("base-pill").textContent = baseTxt;
     renderAll();
-  } catch (_) {}
+  } catch (_) {
+    if (!lastCommitsSig) {
+      document.getElementById("base-pill").textContent = "Server unreachable";
+      document.getElementById("run-header").innerHTML = `<div class="empty-box">Could not load commits from local server.</div>`;
+    }
+  }
 }
 
 document.querySelectorAll("#rail-filter button").forEach((b) => {
@@ -738,17 +780,23 @@ document.querySelectorAll("#rail-filter button").forEach((b) => {
     renderAll();
   };
 });
+function getVisibleRuns() {
+  return RUNS.filter((r) => railFilter === "all" || r.unmerged);
+}
+
 document.querySelectorAll("#view-tabs .tab").forEach((t) => {
   t.onclick = () => {
     activeTab = t.dataset.tab;
     document.querySelectorAll("#view-tabs .tab").forEach((x) => x.classList.toggle("active", x === t));
-    const run = RUNS.find((x) => x.id === activeRunId) || RUNS[0];
+    const vis = getVisibleRuns();
+    const run = vis.find((x) => x.id === activeRunId) || vis[0];
     if (run) renderContent(run);
   };
 });
 document.getElementById("search-input").addEventListener("input", (e) => {
   searchQ = e.target.value;
-  const run = RUNS.find((x) => x.id === activeRunId) || RUNS[0];
+  const vis = getVisibleRuns();
+  const run = vis.find((x) => x.id === activeRunId) || vis[0];
   if (run) renderContent(run);
 });
 let liveEnabled = true;

@@ -7,7 +7,7 @@ extend-exclude = ["tests/ui/node_modules"]
 
 [tool.ruff.lint]
 # Correctness-focused rule set: syntax errors, undefined names, unused variables, bad comparisons.
-select = ["E9", "F63", "F7", "F82", "F811", "F841", "B006", "B008", "PLE"]
+select = ["E9", "F401", "F63", "F7", "F82", "F811", "F841", "B006", "B008", "PLE"]
 
 [tool.coverage.run]
 branch = true

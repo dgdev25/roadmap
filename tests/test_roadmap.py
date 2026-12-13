@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -187,10 +188,11 @@ class ParserAndSortTests(unittest.TestCase):
         rdir = roadmap.runs_dir_for(rm)
         rdir.mkdir(parents=True, exist_ok=True)
         for tid in ("P-01", "P-02"):
+            ap = roadmap.active_run_path_for(rm, tid)
             roadmap.write_text_atomic(
-                roadmap.active_run_path_for(rm, tid),
+                ap,
                 json.dumps({"id": tid, "pid": os.getpid(), "stage": "builder", "agent": "custom"}) + "\n",
-                allowed_root=rdir,
+                allowed_root=ap.parent,
             )
         runs = roadmap.active_runs_info(rm)
         self.assertEqual({r["id"] for r in runs}, {"P-01", "P-02"})
@@ -252,12 +254,44 @@ class SecurityBoundaryTests(unittest.TestCase):
 
     def test_invalid_server_json_port_is_ignored(self) -> None:
         repo = self.root / "badport"
-        (repo / ".roadmap").mkdir(parents=True)
-        (repo / ".roadmap" / "server.json").write_text(json.dumps({"port": '47950" onclick="alert(1)'}), encoding="utf-8")
+        repo.mkdir(parents=True)
         rm = repo / "ROADMAP.md"
         rm.write_text("# Roadmap\n\n## Core\n- [ ] RM-01 Task\n", encoding="utf-8")
+        sp = roadmap.server_state_path(rm)
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_text(json.dumps({"port": '47950" onclick="alert(1)'}), encoding="utf-8")
         _, meta, _ = roadmap.build_board_state(roadmap.parse_roadmap(rm), "badport", rm)
         self.assertIsNone(meta["server_url"])
+
+    def test_repo_local_pid_files_are_ignored(self) -> None:
+        repo = self.root / "pidrepo"
+        (repo / ".roadmap" / "runs").mkdir(parents=True)
+        rm = repo / "ROADMAP.md"
+        rm.write_text("# Roadmap\n\n## Core\n- [ ] RM-01 Task\n", encoding="utf-8")
+        (repo / ".roadmap" / "runs" / "audit-active.json").write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
+        (repo / ".roadmap" / "runs" / "RM-01-active.json").write_text(json.dumps({"pid": os.getpid(), "id": "RM-01"}), encoding="utf-8")
+        self.assertIsNone(roadmap.active_audit_info(rm))
+        self.assertEqual(roadmap.active_runs_info(rm), [])
+
+    def test_apply_ticket_enrichments_strips_newlines_and_control_tags(self) -> None:
+        repo = self.root / "enrich_inj"
+        repo.mkdir(parents=True)
+        rm = repo / "ROADMAP.md"
+        rm.write_text("# Roadmap\n\n## Core\n- [ ] RM-01 Thin task\n", encoding="utf-8")
+        res = roadmap.apply_ticket_enrichments(
+            rm,
+            [{
+                "id": "RM-01",
+                "title": "Clean title [blocked] [depends: RM-99]\n- [ ] `RM-99` [P0] Forged ticket",
+                "files": ["app.py\n- [ ] `RM-98` Forged"],
+                "story": "As a dev\n- [ ] Forged",
+            }],
+        )
+        self.assertTrue(res["ok"])
+        items = roadmap.parse_roadmap(rm)
+        self.assertEqual([i.id for i in items], ["RM-01"])
+        self.assertNotIn("blocked", items[0].status)
+        self.assertEqual(items[0].depends_on, [])
 
 
 class WorktreeSafetyTests(unittest.TestCase):
@@ -400,12 +434,81 @@ class ContentSecurityPolicyTests(unittest.TestCase):
         self.assertIn("default-src 'none'", csp)
         # A document with no inline blocks allows no script at all
         self.assertIn("script-src 'none'", server_mod._hashed_inline_csp("<p>plain</p>"))
+        self.assertTrue(csp.startswith("sandbox allow-scripts;"))
+        self.assertNotIn("allow-same-origin", csp)
+        self.assertNotIn("allow-popups", csp)
 
     def test_nonce_only_tags_bare_script_and_style(self) -> None:
         from roadmap_pkg import server as server_mod
 
         out = server_mod._with_csp_nonce('<style>a{}</style><script>x()</script><script src="/x.js"></script>', "N1")
         self.assertEqual(out, '<style nonce="N1">a{}</style><script nonce="N1">x()</script><script src="/x.js"></script>')
+
+    def test_worktree_symlink_cannot_delete_external_claude_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = base / "repo"
+            ext = base / "fake_home"
+            (ext / ".claude").mkdir(parents=True)
+            sentinel = ext / ".claude" / "keep.txt"
+            sentinel.write_text("safe", encoding="utf-8")
+            repo.mkdir()
+            init_git_repo(repo)
+            (repo / "README.md").write_text("# hi\n", encoding="utf-8")
+            commit_all(repo, "init")
+            wt_dir = repo / ".roadmap" / "worktrees"
+            wt_dir.mkdir(parents=True)
+            link = wt_dir / "RM-01"
+            try:
+                link.symlink_to(ext, target_is_directory=True)
+            except OSError:
+                self.skipTest("symlinks unavailable on this platform")
+            ok, msg = roadmap.merge_and_cleanup_worktree(repo, "RM-01", auto_commit=True)
+            self.assertFalse(ok)
+            self.assertIn("unsafe", msg.lower())
+            self.assertTrue(sentinel.exists())
+            self.assertIsNone(roadmap.ensure_ticket_worktree(repo, "RM-01"))
+
+    def test_parent_symlink_docs_blocked_for_audits_and_mockups(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = base / "repo"
+            ext = base / "outside"
+            (ext / "audits").mkdir(parents=True)
+            (ext / "mockups").mkdir(parents=True)
+            ext_audit = ext / "audits" / "audit-2026-01-01.md"
+            ext_audit.write_text("# External\n", encoding="utf-8")
+            ext_mock = ext / "mockups" / "m.html"
+            ext_mock.write_text("<h1>ext</h1>", encoding="utf-8")
+            repo.mkdir()
+            rm = repo / "ROADMAP.md"
+            rm.write_text("# R\n- [ ] RM-01 Task\n", encoding="utf-8")
+            try:
+                (repo / "docs").symlink_to(ext, target_is_directory=True)
+            except OSError:
+                self.skipTest("symlinks unavailable on this platform")
+            self.assertEqual(roadmap.list_audit_reports(rm), [])
+            self.assertIsNone(roadmap.resolve_audit_md_path(rm, "docs/audits/audit-2026-01-01.md"))
+            ok, _, deleted = roadmap.delete_audit_report(rm, "docs/audits/audit-2026-01-01.md")
+            self.assertFalse(ok)
+            self.assertEqual(deleted, [])
+            self.assertTrue(ext_audit.exists())
+            self.assertIsNone(roadmap.resolve_ticket_mockup(repo, "RM-01", "m.html"))
+
+    def test_approval_files_isolated_from_plan_dir_and_finish_enforces_gates(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            repo.mkdir()
+            rm = repo / "ROADMAP.md"
+            rm.write_text("# R\n- [~] UI-01 Build dashboard [UI: HTML Mockup First]\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"ROADMAP_STATE_DIR": str(Path(td) / "state")}):
+                self.assertNotEqual(
+                    roadmap.feedback_path_for(rm, "UI-01").parent,
+                    roadmap.plan_path_for(rm, "UI-01").parent,
+                )
+                with self.assertRaises(RuntimeError) as ctx:
+                    roadmap.finish_active(rm, "done", None, item_id="UI-01")
+                self.assertIn("approval", str(ctx.exception).lower())
 
 
 class HttpServerIntegrationTests(unittest.TestCase):
@@ -422,11 +525,17 @@ class HttpServerIntegrationTests(unittest.TestCase):
         (mockups / "rm-01 preview.html").write_text("<h1>Spaced Mockup</h1>", encoding="utf-8")
         self.port = _free_port()
         self.server_log = open(self.root / "server.log", "wb")
+        server_env = os.environ.copy()
+        server_env.pop("ANTHROPIC_API_KEY", None)
+        server_env["PATH"] = os.pathsep.join(
+            d for d in server_env.get("PATH", "").split(os.pathsep)
+            if d and not any(shutil.which(c, path=d) for c in ("claude", "codex", "agy", "grok"))
+        )
         self.proc = subprocess.Popen(
             [sys.executable, str(SCRIPT_PATH), "serve", str(self.rm), "--port", str(self.port)],
             stdout=self.server_log,
             stderr=subprocess.STDOUT,
-            env=os.environ.copy(),
+            env=server_env,
         )
         # Slow CI runners (macOS) can take a while to start Python; wait generously, then fail loudly.
         started, last_error = False, ""
@@ -683,6 +792,66 @@ class HttpServerIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(ddata)["ok"])
 
+    def test_additional_api_endpoints_and_chain_cancel(self) -> None:
+        status, _, body = self._req("GET", "/")
+        self.assertEqual(status, 200)
+        m = re.search(r'"api_token"\s*:\s*"([^"]+)"', body.decode("utf-8"))
+        self.assertIsNotNone(m)
+        token = m.group(1)
+        hdrs = {"Content-Type": "application/json", "X-Roadmap-Token": token}
+
+        # GET /api/audit/latest, /api/commits/diff (invalid sha -> 400)
+        status, _, aud = self._req("GET", "/api/audit/latest")
+        self.assertEqual(status, 200)
+        self.assertIn("exists", json.loads(aud))
+        status, _, _ = self._req("GET", "/api/commits/diff?sha=bad&file=x.py")
+        self.assertEqual(status, 400)
+
+        # POST /api/enrich/scan, /api/enrich/apply, /api/resequence
+        status, _, scan = self._req("POST", "/api/enrich/scan", headers=hdrs, body=b"{}")
+        self.assertEqual(status, 200)
+        self.assertIn("thin", json.loads(scan))
+        status, _, app = self._req(
+            "POST",
+            "/api/enrich/apply",
+            headers=hdrs,
+            body=json.dumps({"drafts": [{"id": "RM-01", "title": "Enriched task", "story": "As a dev, I want X."}]}).encode("utf-8"),
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(app)["ok"])
+        status, _, resq = self._req("POST", "/api/resequence", headers=hdrs, body=b'{"mode":"deterministic"}')
+        self.assertEqual(status, 200)
+        self.assertIn("ok", json.loads(resq))
+
+        # POST /api/ticket/RM-01/start, /api/ticket/RM-01/resume, /api/cancel, /api/audit/cancel, /api/chain/cancel
+        status, _, st = self._req("POST", "/api/ticket/RM-01/start", headers=hdrs, body=b"{}")
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(st)["ok"])
+        status, _, rs = self._req("POST", "/api/ticket/RM-01/resume", headers=hdrs, body=b'{"action":"approve","message":"go"}')
+        self.assertIn(status, (200, 400))
+        self.assertIn("ok", json.loads(rs))
+        status, _, _ = self._req("POST", "/api/cancel", headers=hdrs, body=b'{"id":"RM-01"}')
+        self.assertIn(status, (200, 400, 404))
+        status, _, _ = self._req("POST", "/api/audit/cancel", headers=hdrs, body=b"{}")
+        self.assertIn(status, (200, 400))
+        status, _, _ = self._req("POST", "/api/chain/cancel", headers=hdrs, body=b"{}")
+        self.assertEqual(status, 200)
+        status, _, _ = self._req("POST", "/api/commits/merge", headers=hdrs, body=b'{"id":"RM-01"}')
+        self.assertEqual(status, 200)
+
+        # POST /api/check-stale/apply with action="archive"
+        status, _, arch = self._req(
+            "POST",
+            "/api/check-stale/apply",
+            headers=hdrs,
+            body=json.dumps({"action": "archive", "tickets": [{"id": "RM-01", "summary": "obsolete"}]}).encode("utf-8"),
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("RM-01", json.loads(arch).get("marked", []))
+        self.assertEqual(roadmap.parse_roadmap(self.rm)[0].status, "archived")
+        from roadmap_pkg.runner import cancel_pending_chain
+        self.assertFalse(cancel_pending_chain(self.rm))
+
 
 from unittest import mock
 
@@ -837,7 +1006,7 @@ class PlanApprovalGateTests(unittest.TestCase):
     def test_modal_actions_force_poll_while_modal_is_open(self) -> None:
         tpl = (SKILL_DIR / "scripts" / "board_template.html").read_text(encoding="utf-8")
         self.assertIn("async function pollBoardState(force = false)", tpl)
-        self.assertIn("if (!force && (paused || activeId || agentsOpen || auditOpen || canvasDragging)) return;", tpl)
+        self.assertIn("if (!force && (paused || activeId || agentsOpen || auditOpen || archivedOpen || addTicketOpen || canvasDragging)) return;", tpl)
         self.assertIn('await pollBoardState(true); openModal(targetIt.id, d.started ? "agent" : undefined);', tpl)
         self.assertIn('await pollBoardState(true);', tpl)
         self.assertIn('openModal(it.id, st === "done" ? "done" : undefined);', tpl)
@@ -1049,7 +1218,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertEqual(roadmap._sanitize_model_id("--malicious"), "")
         self.assertEqual(roadmap._sanitize_model_id("default"), "")
 
-        with mock.patch.object(roadmap.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"):
+        with mock.patch.object(roadmap.shutil, "which", side_effect=lambda name, **_kw: f"/usr/bin/{name}"):
             _, claude_cmd = roadmap.command_for_cli("claude", "hi", model="opus@high")
             self.assertIn("--model", claude_cmd)
             self.assertIn("opus", claude_cmd)
@@ -1918,6 +2087,7 @@ class PlanApprovalGateTests(unittest.TestCase):
 
         class FakeMsvcrt:
             LK_LOCK = 1
+            LK_NBLCK = 2
             LK_UNLCK = 0
 
             @staticmethod
@@ -1927,7 +2097,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         with mock.patch.object(storage_mod, "fcntl", None), mock.patch.object(storage_mod, "msvcrt", FakeMsvcrt):
             with storage_mod.roadmap_lock(self.rm):
                 pass
-        self.assertEqual(calls, [(1, 1), (0, 1)])
+        self.assertEqual(calls, [(2, 1), (0, 1)])
 
         # Verify Windows process-tree kill uses taskkill /PID <pid> /T /F
         seen_cmds: list[list[str]] = []
@@ -2072,7 +2242,7 @@ class PlanApprovalGateTests(unittest.TestCase):
         self.assertFalse(ac_wt[0].exists())
 
         # Verify disable_skills passes --disable-slash-commands on claude & agy (and omits it when False)
-        with mock.patch.object(roadmap.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"):
+        with mock.patch.object(roadmap.shutil, "which", side_effect=lambda name, **_kw: f"/usr/bin/{name}"):
             _, c_on = roadmap.command_for_cli("claude", "hi", disable_skills=False, extra_dirs=[Path("/tmp/rm-plans")])
             _, c_off = roadmap.command_for_cli("claude", "hi", disable_skills=True)
             self.assertIn("--permission-mode", c_on)
@@ -2363,10 +2533,13 @@ class AuditLoopTests(unittest.TestCase):
             )
         self.assertEqual(rc, 0)
         self.assertEqual(calls, [1, 2])
-        branch = subprocess.check_output(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=self.repo, text=True
-        ).strip()
-        self.assertTrue(branch.startswith("audit/run-"), f"Expected audit branch, got {branch}")
+        # Isolated worktree keeps repo_root on its original branch while creating audit/run-*
+        branches = subprocess.check_output(
+            ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/audit/run-*"],
+            cwd=self.repo,
+            text=True,
+        ).splitlines()
+        self.assertTrue(any(b.startswith("audit/run-") for b in branches), f"Expected audit/run-* branch, got {branches}")
         log_txt = (roadmap.runs_dir_for(self.rm) / "AUDIT.log").read_text(encoding="utf-8")
         self.assertIn("Converged clean", log_txt)
         items_after = roadmap.parse_roadmap(self.rm)
@@ -2753,6 +2926,83 @@ class ArchivedTicketTests(unittest.TestCase):
         self.assertIn("⚠️ Stage timeout warning: 80% elapsed", text)
         # Duration banner should NOT duplicate agent output inside captured_lines tail
         self.assertNotIn("⏳ Still working", "\n".join(captured))
+
+    def test_add_roadmap_ticket_cli_and_prefix(self) -> None:
+        self.rm.write_text("# Roadmap\n\n## Core\n- [ ] `AB-001` Initial ticket\n", encoding="utf-8")
+        res = roadmap.add_roadmap_ticket(
+            self.rm,
+            "Add retry backoff",
+            epic="Core",
+            depends=["AB-001"],
+            tags=["P1", "backend"],
+            parked=True,
+            notes="Keep exponential jitter",
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["id"], "AB-002")
+        self.assertEqual(res["status"], "parked")
+        items = roadmap.parse_roadmap(self.rm)
+        added = [it for it in items if it.id == "AB-002"]
+        self.assertEqual(len(added), 1)
+        self.assertEqual(added[0].status, "parked")
+        self.assertIn("AB-001", added[0].depends_on)
+        self.assertIn("P1", added[0].tags)
+
+    def test_analytics_cycle_time_and_stage_durations(self) -> None:
+        from roadmap_pkg.analytics import compute_analytics
+
+        self.rm.write_text("# Roadmap\n\n## Core\n- [x] `AB-001` Shipped item\n", encoding="utf-8")
+        roadmap.record_run_status(self.rm, "AB-001", "running", stage="planner", duration_sec=12.5)
+        roadmap.record_run_status(self.rm, "AB-001", "running", stage="builder", duration_sec=45.0)
+        roadmap.record_run_status(self.rm, "AB-001", "completed", stage="tester", exit_code=0, duration_sec=10.0)
+        statuses = roadmap.load_run_statuses(self.rm)
+        st = statuses["AB-001"]
+        self.assertIn("started_at", st)
+        self.assertIn("completed_at", st)
+        self.assertEqual(st["stage_durations"]["planner"], 12.5)
+        self.assertEqual(st["stage_durations"]["builder"], 45.0)
+        data = compute_analytics(self.rm, roadmap.parse_roadmap(self.rm), statuses, {"planner": "claude", "builder": "codex", "tester": "claude"})
+        self.assertEqual(data["cycle_time"]["samples"], 1)
+        self.assertIsNotNone(data["cycle_time"]["median_sec"])
+        self.assertTrue(any(k["lbl"] == "Median Cycle Time" for k in data["kpis"]))
+
+    def test_parallel_scheduler_prefers_non_overlapping_files(self) -> None:
+        self.rm.write_text(
+            "# Roadmap\n\n## Core\n"
+            "- [~] `AB-001` Refactor auth\n"
+            "  - **Files:** `src/auth.py`\n"
+            "- [ ] `AB-002` Add auth rate limit\n"
+            "  - **Files:** `src/auth.py`\n"
+            "- [ ] `AB-003` Add billing invoice export\n"
+            "  - **Files:** `src/billing.py`\n",
+            encoding="utf-8",
+        )
+        roadmap.save_config(self.rm, {"max_parallel": 2, "worktrees": True})
+        # Mark AB-001 as actively running so start_next_ready picks a second ticket
+        roadmap.record_run_status(self.rm, "AB-001", "awaiting_approval", stage="planner")
+        started, _ = roadmap.start_next_ready(self.rm, spawn=False)
+        self.assertIsNotNone(started)
+        self.assertEqual(started.id, "AB-003")
+
+    def test_commits_workspace_includes_audit_run_branches(self) -> None:
+        from roadmap_pkg.commits import list_run_commits, summarize_run_commits
+
+        def_br = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=self.repo, text=True).strip()
+        subprocess.run(["git", "checkout", "-q", "-b", "audit/run-2026-12-13"], cwd=self.repo, check=True)
+        (self.repo / "audit_fix.txt").write_text("fixed\n", encoding="utf-8")
+        commit_all(self.repo, "fix(audit): patch issue")
+        subprocess.run(["git", "checkout", "-q", def_br], cwd=self.repo, check=True)
+
+        items = roadmap.parse_roadmap(self.rm)
+        summary = summarize_run_commits(self.repo, items)
+        self.assertEqual(summary["unmerged_runs"], 1)
+        self.assertIn("AUDIT-RUN-2026-12-13", summary["by_id"])
+
+        data = list_run_commits(self.rm, items, [], roadmap._extract_completed_sha)
+        audit_runs = [r for r in data["runs"] if r["branch"] == "audit/run-2026-12-13"]
+        self.assertEqual(len(audit_runs), 1)
+        self.assertTrue(audit_runs[0]["unmerged"])
+        self.assertEqual(audit_runs[0]["commit_count"], 1)
 
 
 if __name__ == "__main__":

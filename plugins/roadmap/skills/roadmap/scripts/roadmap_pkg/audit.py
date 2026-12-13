@@ -6,10 +6,9 @@ import datetime
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
-import time
+import threading
 from pathlib import Path
 
 from . import ROADMAP_SCRIPT, SKILL_ROOT, resolve_override
@@ -20,6 +19,7 @@ from .cli_models import (
     effective_audit_config,
     effective_models,
     effective_roles,
+    failover_candidates,
 )
 from .git_ops import is_git_repo, worktree_branch_for, worktree_path_for
 from .parser import (
@@ -37,8 +37,8 @@ from .parser import (
 )
 from .runner import (
     _detached_popen_kwargs,
-    _format_stream_line,
     _pid_is_alive,
+    _start_timeout_timer,
     _stream_process_output,
     _terminate_pid,
     active_runs_info,
@@ -53,6 +53,7 @@ from .storage import (
     roadmap_lock,
     runs_dir_for,
     save_config,
+    user_state_dir_for,
     write_text_atomic,
 )
 
@@ -61,7 +62,7 @@ def audit_log_path_for(roadmap_path: Path) -> Path:
 
 
 def audit_active_path_for(roadmap_path: Path) -> Path:
-    return runs_dir_for(roadmap_path) / "audit-active.json"
+    return user_state_dir_for(roadmap_path) / "runs" / "audit-active.json"
 
 
 def active_audit_info(roadmap_path: Path) -> dict | None:
@@ -106,7 +107,8 @@ def _clamp_audit_max_passes(val: object, mode: str) -> int:
     return max(1, min(20, n))
 
 
-def _ensure_audit_loop_branch(repo_root: Path) -> str | None:
+def _ensure_audit_loop_worktree(repo_root: Path) -> tuple[Path, str] | None:
+    """Create an isolated git worktree on a fresh audit/run-YYYY-MM-DD branch."""
     if not is_git_repo(repo_root):
         return None
     today = datetime.date.today().isoformat()
@@ -119,13 +121,25 @@ def _ensure_audit_loop_branch(repo_root: Path) -> str | None:
     ).returncode == 0:
         candidate = f"{base}-{suffix}"
         suffix += 1
+    wt_name = candidate.replace("/", "-")
+    wt = repo_root / ".roadmap" / "worktrees" / wt_name
+    if not _is_safe_contained_path(wt, repo_root):
+        return None
+    wt.parent.mkdir(parents=True, exist_ok=True)
     res = subprocess.run(
-        ["git", "-C", str(repo_root), "checkout", "-b", candidate],
+        ["git", "-C", str(repo_root), "worktree", "add", "-b", candidate, str(wt), "HEAD"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
     )
-    return candidate if res.returncode == 0 else None
+    if res.returncode != 0:
+        return None
+    return wt, candidate
+
+
+def _ensure_audit_loop_branch(repo_root: Path) -> str | None:
+    wt_info = _ensure_audit_loop_worktree(repo_root)
+    return wt_info[1] if wt_info else None
 
 
 def _audit_finding_signature(findings: list[dict], *, only_open: bool = False) -> tuple[tuple[str, str, str], ...]:
@@ -334,7 +348,7 @@ def _audits_dir_for(roadmap_path: Path) -> Path:
 def list_audit_reports(roadmap_path: Path) -> list[dict]:
     repo_root = roadmap_path.resolve().parent
     audits_dir = _audits_dir_for(roadmap_path)
-    if not audits_dir.exists() or audits_dir.is_symlink():
+    if not audits_dir.exists() or not _is_safe_contained_path(audits_dir, repo_root):
         return []
     files = [
         p for p in audits_dir.glob("*.md")
@@ -364,7 +378,7 @@ def resolve_audit_md_path(roadmap_path: Path, rel_file: str | None = None) -> Pa
         return latest_audit_md_path(roadmap_path)
     repo_root = roadmap_path.resolve().parent
     audits_dir = _audits_dir_for(roadmap_path)
-    if not audits_dir.exists() or audits_dir.is_symlink():
+    if not audits_dir.exists() or not _is_safe_contained_path(audits_dir, repo_root):
         return None
     cand = (repo_root / rel_file.strip()).resolve()
     if (
@@ -372,6 +386,7 @@ def resolve_audit_md_path(roadmap_path: Path, rel_file: str | None = None) -> Pa
         and cand.is_file()
         and not cand.is_symlink()
         and _is_safe_contained_path(cand, audits_dir)
+        and _is_safe_contained_path(cand, repo_root)
     ):
         return cand
     return None
@@ -429,7 +444,7 @@ def delete_audit_report(roadmap_path: Path, rel_file: str) -> tuple[bool, str, l
         return False, "Cannot delete audit reports while an audit is running.", []
     repo_root = roadmap_path.resolve().parent
     audits_dir = _audits_dir_for(roadmap_path)
-    if not audits_dir.exists() or audits_dir.is_symlink():
+    if not audits_dir.exists() or not _is_safe_contained_path(audits_dir, repo_root):
         return False, "No docs/audits directory found.", []
     raw = (rel_file or "").strip()
     if not raw:
@@ -451,9 +466,8 @@ def delete_audit_report(roadmap_path: Path, rel_file: str) -> tuple[bool, str, l
         return False, "Audit report not found.", []
     # Clear AUDIT.log when no audit reports remain so the console starts clean
     if not latest_audit_md_path(roadmap_path):
-        rdir = runs_dir_for(roadmap_path)
         lp = audit_log_path_for(roadmap_path)
-        if lp.exists() and lp.is_file() and not lp.is_symlink() and _is_safe_contained_path(lp, rdir):
+        if lp.exists() and lp.is_file() and not lp.is_symlink() and _is_safe_contained_path(lp, repo_root):
             try:
                 lp.unlink()
                 deleted.append(lp.relative_to(repo_root).as_posix())
@@ -468,7 +482,7 @@ def delete_all_audit_reports(roadmap_path: Path) -> tuple[bool, str, list[str]]:
     repo_root = roadmap_path.resolve().parent
     audits_dir = _audits_dir_for(roadmap_path)
     deleted: list[str] = []
-    if audits_dir.exists() and not audits_dir.is_symlink():
+    if audits_dir.exists() and _is_safe_contained_path(audits_dir, repo_root):
         for cand in sorted(audits_dir.iterdir()):
             if (
                 cand.is_file()
@@ -481,9 +495,8 @@ def delete_all_audit_reports(roadmap_path: Path) -> tuple[bool, str, list[str]]:
                     deleted.append(cand.relative_to(repo_root).as_posix())
                 except OSError:
                     pass
-    rdir = runs_dir_for(roadmap_path)
     lp = audit_log_path_for(roadmap_path)
-    if lp.exists() and lp.is_file() and not lp.is_symlink() and _is_safe_contained_path(lp, rdir):
+    if lp.exists() and lp.is_file() and not lp.is_symlink() and _is_safe_contained_path(lp, repo_root):
         try:
             lp.unlink()
             deleted.append(lp.relative_to(repo_root).as_posix())
@@ -495,7 +508,7 @@ def delete_all_audit_reports(roadmap_path: Path) -> tuple[bool, str, list[str]]:
 
 
 _FILE_PATH_RE = re.compile(
-    r"(?:`|\b)([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})(?::\d+)?(?:`|\b)"
+    r"(?<![A-Za-z0-9_./-])`?([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})(?::\d+)?(?:`|\b)"
 )
 
 
@@ -725,6 +738,74 @@ def resequence_backlog_dependencies(roadmap_path: Path) -> dict:
     }
 
 
+def _extract_json_with_key(raw_out: str, expected_key: str, *, require_list: bool = False) -> dict | None:
+    """Extract the last JSON object containing `expected_key` from plain or stream-json CLI output."""
+    candidates = [raw_out]
+    for line in raw_out.splitlines():
+        s = line.strip()
+        if s.startswith("{") and s.endswith("}"):
+            try:
+                ev = json.loads(s)
+                if isinstance(ev, dict):
+                    if expected_key in ev and (not require_list or isinstance(ev[expected_key], list)):
+                        return ev
+                    txt = ev.get("result") or ev.get("text") or ""
+                    if isinstance(txt, str) and "{" in txt:
+                        candidates.append(txt)
+            except Exception:
+                pass
+    decoder = json.JSONDecoder()
+    needle = f'"{expected_key}"'
+    for cand in reversed(candidates):
+        if needle not in cand:
+            continue
+        pos = cand.find("{")
+        while pos != -1:
+            try:
+                obj, _end = decoder.raw_decode(cand, pos)
+                if isinstance(obj, dict) and expected_key in obj and (not require_list or isinstance(obj[expected_key], list)):
+                    return obj
+            except Exception:
+                pass
+            pos = cand.find("{", pos + 1)
+    return None
+
+
+def _run_planner_llm_json(
+    repo_root: Path,
+    cli: str,
+    model: str,
+    prompt: str,
+    expected_key: str,
+    *,
+    timeout: int = 90,
+    require_list: bool = False,
+) -> tuple[dict | None, str | None]:
+    """Run a read-only Planner CLI call and extract structured JSON containing `expected_key`."""
+    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
+    if _cmd_fn is command_for_cli:
+        resolved = _cmd_fn(cli, prompt, model=model, readonly=True) if model else _cmd_fn(cli, prompt, readonly=True)
+    else:
+        resolved = _cmd_fn(cli, prompt, model=model) if model else _cmd_fn(cli, prompt)
+    if not resolved:
+        return None, f"CLI '{cli}' unavailable."
+    _, cmd = resolved
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(repo_root),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            check=False,
+        )
+        raw_out = proc.stdout.decode("utf-8", errors="replace")
+    except Exception as exc:
+        return None, str(exc)
+    return _extract_json_with_key(raw_out, expected_key, require_list=require_list), None
+
+
 def resequence_backlog_llm(roadmap_path: Path) -> dict:
     """Run deterministic dependency wiring, then ask the Planner CLI for semantic edges & drift notes."""
     base = resequence_backlog_dependencies(roadmap_path)
@@ -762,54 +843,14 @@ def resequence_backlog_llm(roadmap_path: Path) -> dict:
         '"drift_notes": [{"id": "TICKET_X", "note": "short drift/duplicate note"}]}\n'
         "If none are needed, return {\"add_depends\": [], \"drift_notes\": []}."
     )
-    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-    resolved = _cmd_fn(planner_cli, prompt, model=planner_model) if planner_model else _cmd_fn(planner_cli, prompt)
-    if not resolved:
-        return base
-    _, cmd = resolved
-    try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(roadmap_path.resolve().parent),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=90,
-            check=False,
-        )
-        raw_out = proc.stdout.decode("utf-8", errors="replace")
-    except Exception:
-        return base
-
-    # Extract JSON payload (handles plain JSON or stream-json assistant text)
-    parsed_obj: dict | None = None
-    candidates = [raw_out]
-    for line in raw_out.splitlines():
-        s = line.strip()
-        if s.startswith("{") and s.endswith("}"):
-            try:
-                ev = json.loads(s)
-                if isinstance(ev, dict):
-                    if "add_depends" in ev:
-                        parsed_obj = ev
-                        break
-                    txt = ev.get("result") or ev.get("text") or ""
-                    if isinstance(txt, str) and "{" in txt:
-                        candidates.append(txt)
-            except Exception:
-                pass
-    if parsed_obj is None:
-        for cand in reversed(candidates):
-            m = re.search(r"\{[\s\S]*\"add_depends\"[\s\S]*\}", cand)
-            if m:
-                try:
-                    obj = json.loads(m.group(0))
-                    if isinstance(obj, dict):
-                        parsed_obj = obj
-                        break
-                except Exception:
-                    continue
-
+    parsed_obj, _err = _run_planner_llm_json(
+        roadmap_path.resolve().parent,
+        planner_cli,
+        planner_model,
+        prompt,
+        "add_depends",
+        timeout=90,
+    )
     if not parsed_obj:
         return base
 
@@ -852,7 +893,7 @@ def resequence_backlog_llm(roadmap_path: Path) -> dict:
 
 
 _STALE_PATH_RE = re.compile(
-    r"(?<!://)(?:`|\b)((?:\./)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})(:\d+)?(?:`|\b)"
+    r"(?<!://)(?<![A-Za-z0-9_./-])`?((?:\./)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})(:\d+)?(?:`|\b)"
 )
 _CREATE_VERB_RE = re.compile(
     r"\b(?:add|adding|create|creating|new|write|writing|introduce|introducing|scaffold|scaffolding|generate|generating|save|saving|output)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+)?(?:file\s+)?$",
@@ -1187,53 +1228,17 @@ def check_stale_tickets_llm(roadmap_path: Path) -> dict:
         '{"stale": [{"id": "TICKET_ID", "confidence": "high|medium", "reason": "short concrete reason", "sha": "optional short sha"}]}\n'
         'If no tickets look stale, return {"stale": []}.'
     )
-    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-    resolved = _cmd_fn(planner_cli, prompt, model=planner_model) if planner_model else _cmd_fn(planner_cli, prompt)
-    if not resolved:
+    parsed_obj, err = _run_planner_llm_json(
+        repo_root,
+        planner_cli,
+        planner_model,
+        prompt,
+        "stale",
+        timeout=90,
+        require_list=True,
+    )
+    if err is not None:
         return base
-    _, cmd = resolved
-    try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(repo_root),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=90,
-            check=False,
-        )
-        raw_out = proc.stdout.decode("utf-8", errors="replace")
-    except Exception:
-        return base
-
-    parsed_obj: dict | None = None
-    candidates = [raw_out]
-    for line in raw_out.splitlines():
-        s = line.strip()
-        if s.startswith("{") and s.endswith("}"):
-            try:
-                ev = json.loads(s)
-                if isinstance(ev, dict):
-                    if "stale" in ev and isinstance(ev["stale"], list):
-                        parsed_obj = ev
-                        break
-                    txt = ev.get("result") or ev.get("text") or ""
-                    if isinstance(txt, str) and "{" in txt:
-                        candidates.append(txt)
-            except Exception:
-                pass
-    if parsed_obj is None:
-        for cand in reversed(candidates):
-            m = re.search(r"\{[\s\S]*\"stale\"[\s\S]*\}", cand)
-            if m:
-                try:
-                    obj = json.loads(m.group(0))
-                    if isinstance(obj, dict) and isinstance(obj.get("stale"), list):
-                        parsed_obj = obj
-                        break
-                except Exception:
-                    continue
-
     if not parsed_obj:
         base["mode"] = "llm"
         base["message"] = f"{base['message']} (LLM review returned no structured findings.)"
@@ -1441,53 +1446,17 @@ def draft_ticket_enrichments(roadmap_path: Path, item_ids: list[str] | None = No
         '"title": "...", "story": "As a ..., I want ... so I can ...", '
         '"technical_context": "...", "files": ["path/file.ext"], "verify": "...", "guardrails": "..."}]}'
     )
-    _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-    resolved = _cmd_fn(cli, prompt, model=model) if model else _cmd_fn(cli, prompt)
-    if not resolved:
-        return {"ok": False, "error": f"CLI '{cli}' unavailable for enrichment.", "drafts": [], "count": 0}
-    _, cmd = resolved
-    try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(repo_root),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=120,
-            check=False,
-        )
-        raw_out = proc.stdout.decode("utf-8", errors="replace")
-    except Exception as exc:
-        return {"ok": False, "error": f"Enrichment CLI failed: {exc}", "drafts": [], "count": 0}
-
-    parsed_obj: dict | None = None
-    candidates = [raw_out]
-    for line in raw_out.splitlines():
-        s = line.strip()
-        if s.startswith("{") and s.endswith("}"):
-            try:
-                ev = json.loads(s)
-                if isinstance(ev, dict):
-                    if "enriched" in ev and isinstance(ev["enriched"], list):
-                        parsed_obj = ev
-                        break
-                    txt = ev.get("result") or ev.get("text") or ""
-                    if isinstance(txt, str) and "{" in txt:
-                        candidates.append(txt)
-            except Exception:
-                pass
-    if parsed_obj is None:
-        for cand in reversed(candidates):
-            m = re.search(r"\{[\s\S]*\"enriched\"[\s\S]*\}", cand)
-            if m:
-                try:
-                    obj = json.loads(m.group(0))
-                    if isinstance(obj, dict) and isinstance(obj.get("enriched"), list):
-                        parsed_obj = obj
-                        break
-                except Exception:
-                    continue
-
+    parsed_obj, err = _run_planner_llm_json(
+        repo_root,
+        cli,
+        model,
+        prompt,
+        "enriched",
+        timeout=120,
+        require_list=True,
+    )
+    if err is not None:
+        return {"ok": False, "error": f"Enrichment CLI failed: {err}", "drafts": [], "count": 0}
     if not parsed_obj:
         return {
             "ok": False,
@@ -1496,6 +1465,13 @@ def draft_ticket_enrichments(roadmap_path: Path, item_ids: list[str] | None = No
             "drafts": [],
             "count": 0,
         }
+
+    def _sanitize_single_line(val: object, *, strip_tags: bool = False) -> str:
+        txt = " ".join(str(val or "").split())
+        if strip_tags:
+            txt = re.sub(r"\[[^\]]*\]", "", txt)
+            txt = " ".join(txt.split())
+        return txt
 
     wanted_map = {it.id.upper(): it for it in wanted}
     drafts: list[dict] = []
@@ -1506,14 +1482,16 @@ def draft_ticket_enrichments(roadmap_path: Path, item_ids: list[str] | None = No
         if tid not in wanted_map:
             continue
         orig = wanted_map[tid]
-        clean_t, extra_f = _clean_display_title(str(raw.get("title") or orig.title).strip() or orig.title)
+        raw_title = _sanitize_single_line(raw.get("title") or orig.title, strip_tags=True) or orig.title
+        clean_t, extra_f = _clean_display_title(raw_title)
+        clean_t = _sanitize_single_line(clean_t, strip_tags=True) or orig.title
         raw_files = raw.get("files") or []
         if isinstance(raw_files, str):
             raw_files = _split_file_loc_list(raw_files)
         files: list[str] = []
         seen_f: set[str] = set()
         for fp in list(raw_files) + extra_f:
-            s_fp = str(fp).strip().strip("`")
+            s_fp = _sanitize_single_line(str(fp).strip().strip("`"), strip_tags=True).replace("`", "")
             if s_fp and s_fp.lower() not in seen_f:
                 files.append(s_fp)
                 seen_f.add(s_fp.lower())
@@ -1627,7 +1605,7 @@ def apply_ticket_enrichments(roadmap_path: Path, drafts: list[dict]) -> dict:
             child_indent = " " * (base_indent + 2) if match.kind == "checkbox" else ""
 
             # Update title cleanly on checkbox line while preserving ID, tags, and [depends: ...]
-            new_title = str(d.get("title") or "").strip()
+            new_title = " ".join(re.sub(r"\[[^\]]*\]", "", str(d.get("title") or "")).split())
             if match.kind == "checkbox" and new_title:
                 cm = CHECKBOX_RE.match(orig_line)
                 if cm:
@@ -1667,11 +1645,15 @@ def apply_ticket_enrichments(roadmap_path: Path, drafts: list[dict]) -> dict:
                 preserved.append(ln)
 
             new_bullets: list[str] = []
-            story = str(d.get("story") or "").strip()
-            tech = str(d.get("technical_context") or "").strip()
-            files_list = [str(f).strip().strip("`") for f in (d.get("files") or []) if str(f).strip()]
-            verify = str(d.get("verify") or "").strip()
-            guardrails = str(d.get("guardrails") or "").strip()
+            story = " ".join(str(d.get("story") or "").split())
+            tech = " ".join(str(d.get("technical_context") or "").split())
+            files_list = [
+                cf
+                for f in (d.get("files") or [])
+                if (cf := " ".join(re.sub(r"\[[^\]]*\]", "", str(f).strip().strip("`")).split()).replace("`", ""))
+            ]
+            verify = " ".join(str(d.get("verify") or "").split())
+            guardrails = " ".join(str(d.get("guardrails") or "").split())
 
             if story:
                 new_bullets.append(f"{child_indent}- **Story:** {story}")
@@ -1837,7 +1819,10 @@ def sync_audit_loop_findings_to_roadmap(
 
         lines = resolved_rm.read_text(encoding="utf-8").splitlines()
         epic_header = f"### [Epic] Audit Loop Remediation ({today})"
-        existing_epic_idx = next((idx for idx, ln in enumerate(lines) if ln.strip() == epic_header), None)
+        existing_epic_idx = next(
+            (idx for idx, ln in enumerate(lines) if ln.strip() == epic_header or ln.strip().startswith(f"{epic_header} (")),
+            None,
+        )
         if existing_epic_idx is not None:
             insert_at = existing_epic_idx + 1
             while insert_at < len(lines) and not re.match(r"^#{2,3}\s+", lines[insert_at].strip()):
@@ -1892,67 +1877,68 @@ def import_audit_findings_to_roadmap(
     if not latest.get("exists"):
         return []
     wanted = {int(n) for n in finding_nums}
-    items = parse_roadmap(roadmap_path)
-    existing_titles = [_norm_audit_title(it.title) for it in items if it.title]
-    selected = []
-    for f in latest["findings"]:
-        if int(f["num"]) not in wanted or f.get("done"):
-            continue
-        clean_f = _norm_audit_title(f.get("title") or "")
-        if not clean_f or any(clean_f in et for et in existing_titles):
-            continue
-        selected.append(f)
-    if not selected:
-        return []
-    prefix, max_num, pad = _next_audit_ticket_prefix_and_num(items, roadmap_path.resolve().parent)
-    new_ids: list[str] = []
-    m_date = re.search(r"audit-(\d{4}-\d{2}-\d{2}(?:-\d+)?)\.md$", str(latest.get("file", "")), re.IGNORECASE)
-    audit_date_tag = f" [Audit {m_date.group(1)}]" if m_date else f" [Audit {datetime.date.today().isoformat()}]"
+    with roadmap_lock(roadmap_path):
+        items = parse_roadmap(roadmap_path)
+        existing_titles = [_norm_audit_title(it.title) for it in items if it.title]
+        selected = []
+        for f in latest["findings"]:
+            if int(f["num"]) not in wanted or f.get("done"):
+                continue
+            clean_f = _norm_audit_title(f.get("title") or "")
+            if not clean_f or any(clean_f in et for et in existing_titles):
+                continue
+            selected.append(f)
+        if not selected:
+            return []
+        prefix, max_num, pad = _next_audit_ticket_prefix_and_num(items, roadmap_path.resolve().parent)
+        new_ids: list[str] = []
+        m_date = re.search(r"audit-(\d{4}-\d{2}-\d{2}(?:-\d+)?)\.md$", str(latest.get("file", "")), re.IGNORECASE)
+        audit_date_tag = f" [Audit {m_date.group(1)}]" if m_date else f" [Audit {datetime.date.today().isoformat()}]"
 
-    content = roadmap_path.read_text(encoding="utf-8")
-    lines = content.splitlines()
-    has_next_section = any(re.match(r"^##\s+Next\b", ln.strip(), re.IGNORECASE) for ln in lines)
+        content = roadmap_path.read_text(encoding="utf-8")
+        lines = content.splitlines()
+        has_next_section = any(re.match(r"^##\s+Next\b", ln.strip(), re.IGNORECASE) for ln in lines)
 
-    now_selected = [f for f in selected if f.get("sev") in ("P0", "P1") or not has_next_section]
-    next_selected = [f for f in selected if f not in now_selected]
+        now_selected = [f for f in selected if f.get("sev") in ("P0", "P1") or not has_next_section]
+        next_selected = [f for f in selected if f not in now_selected]
 
-    def format_findings(group: list[dict], heading: str) -> list[str]:
-        nonlocal max_num
-        out: list[str] = [f"\n### [Epic] {heading} ({latest['file']})"]
-        for f in group:
-            max_num += 1
-            nid = f"{prefix}-{max_num:0{pad}d}"
-            new_ids.append(nid)
-            clean_title, title_locs = _clean_display_title(f["title"])
-            out.append(f"- [ ] `{nid}` [{f['sev']} {f['category']}]{audit_date_tag} {clean_title}")
-            if f.get("story"):
-                out.append(f"  - **Story:** {f['story']}")
-            if f.get("what"):
-                out.append(f"  - **Technical Context:** {f['what']}")
-            if f.get("why"):
-                out.append(f"  - Impact: {f['why']}")
-            all_locs: list[str] = []
-            seen_locs: set[str] = set()
-            for loc_tok in _split_file_loc_list(f.get("location") or "") + title_locs:
-                if loc_tok.lower() not in seen_locs:
-                    all_locs.append(loc_tok)
-                    seen_locs.add(loc_tok.lower())
-            if all_locs:
-                out.append("  - **Files:** " + ", ".join(f"`{loc_tok}`" for loc_tok in all_locs))
-            if f.get("verify"):
-                out.append(f"  - **Verify:** {f['verify']}")
-            if f.get("guardrails"):
-                out.append(f"  - **Guardrails:** {f['guardrails']}")
-        return out
+        def format_findings(group: list[dict], heading: str) -> list[str]:
+            nonlocal max_num
+            out: list[str] = [f"\n### [Epic] {heading} ({latest['file']})"]
+            for f in group:
+                max_num += 1
+                nid = f"{prefix}-{max_num:0{pad}d}"
+                new_ids.append(nid)
+                clean_title, title_locs = _clean_display_title(f["title"])
+                out.append(f"- [ ] `{nid}` [{f['sev']} {f['category']}]{audit_date_tag} {clean_title}")
+                if f.get("story"):
+                    out.append(f"  - **Story:** {f['story']}")
+                if f.get("what"):
+                    out.append(f"  - **Technical Context:** {f['what']}")
+                if f.get("why"):
+                    out.append(f"  - Impact: {f['why']}")
+                all_locs: list[str] = []
+                seen_locs: set[str] = set()
+                for loc_tok in _split_file_loc_list(f.get("location") or "") + title_locs:
+                    if loc_tok.lower() not in seen_locs:
+                        all_locs.append(loc_tok)
+                        seen_locs.add(loc_tok.lower())
+                if all_locs:
+                    out.append("  - **Files:** " + ", ".join(f"`{loc_tok}`" for loc_tok in all_locs))
+                if f.get("verify"):
+                    out.append(f"  - **Verify:** {f['verify']}")
+                if f.get("guardrails"):
+                    out.append(f"  - **Guardrails:** {f['guardrails']}")
+            return out
 
-    if now_selected:
-        now_block = format_findings(now_selected, "Codebase Audit Remediation")
-        _insert_block_before_heading(lines, now_block, r"^##\s+(Next|Later)\b")
-    if next_selected:
-        next_block = format_findings(next_selected, "Codebase Audit Remediation — P2/P3")
-        _insert_block_before_heading(lines, next_block, r"^##\s+(Later|Shipped)\b")
+        if now_selected:
+            now_block = format_findings(now_selected, "Codebase Audit Remediation")
+            _insert_block_before_heading(lines, now_block, r"^##\s+(Next|Later)\b")
+        if next_selected:
+            next_block = format_findings(next_selected, "Codebase Audit Remediation — P2/P3")
+            _insert_block_before_heading(lines, next_block, r"^##\s+(Later|Shipped)\b")
 
-    write_text_atomic(roadmap_path, "\n".join(lines) + "\n")
+        write_text_atomic(roadmap_path, "\n".join(lines) + "\n")
     # Auto-wire safe file/module dependency edges so imported tickets respect build order
     if auto_resequence:
         resequence_backlog_dependencies(roadmap_path)
@@ -2026,33 +2012,40 @@ def run_audit_sequence(
             for dep_u in (d.upper() for d in it.depends_on)
         )
 
+    def _is_owner_gated_item(it: RoadmapItem) -> bool:
+        return any(t.strip().lower() in ("owner-gated", "owner", "manual") for t in (it.tags or []))
+
     first_ready = next(
-        (it for it in seq_items if not _has_open_prereqs(it)),
-        seq_items[0],
+        (it for it in seq_items if not _has_open_prereqs(it) and not _is_owner_gated_item(it)),
+        None,
     )
 
     roles = effective_roles(cfg)
     has_agent = any(roles.get(r, "none") != "none" for r in ("planner", "builder", "tester"))
     max_p = clamp_max_parallel(cfg.get("max_parallel", 1)) if cfg.get("worktrees", True) else 1
     running = active_runs_info(roadmap_path)
-    already_here = any(str(ex.get("id", "")).upper() == first_ready.id.upper() for ex in running)
+    already_here = bool(first_ready and any(str(ex.get("id", "")).upper() == first_ready.id.upper() for ex in running))
 
     run_info = None
-    if already_here:
+    if first_ready and already_here:
         run_info = next(ex for ex in running if str(ex.get("id", "")).upper() == first_ready.id.upper())
-    elif has_agent and len(running) < max_p:
+    elif first_ready and has_agent and len(running) < max_p:
         prev_status = first_ready.status
         if prev_status != "in_progress":
-            set_item_status(roadmap_path, first_ready.id, "in_progress", None, None)
+            with roadmap_lock(roadmap_path):
+                set_item_status(roadmap_path, first_ready.id, "in_progress", None, None)
         _spawn_fn = resolve_override("spawn_agent_for_ticket", spawn_agent_for_ticket)
         run_info = _spawn_fn(roadmap_path, first_ready)
         if not run_info and prev_status != "in_progress":
-            set_item_status(roadmap_path, first_ready.id, prev_status, None, None)
+            with roadmap_lock(roadmap_path):
+                set_item_status(roadmap_path, first_ready.id, prev_status, None, None)
 
     chained_ids = [it.id for it in seq_items]
     added_note = f"Added {len(added)} new ticket(s), c" if added else "C"
-    if run_info:
+    if run_info and first_ready:
         msg = f"{added_note}hained {len(chained_ids)} ticket(s) in sequence and started {first_ready.id}."
+    elif not first_ready:
+        msg = f"{added_note}hained {len(chained_ids)} ticket(s) in sequence and enabled Auto-Chain (no unblocked non-owner-gated ticket ready to auto-start)."
     elif not has_agent:
         msg = f"{added_note}hained {len(chained_ids)} ticket(s) in sequence and enabled Auto-Chain (configure an agent CLI in Agents to auto-run)."
     else:
@@ -2184,7 +2177,7 @@ def merge_and_push_audit_branch(
                 ["git", "-C", str(repo_root), "commit", "-m", f"chore(audit): save audit artifacts from {target_branch}"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 check=False,
             )
             if c_res.returncode != 0:
@@ -2195,7 +2188,7 @@ def merge_and_push_audit_branch(
             ["git", "-C", str(repo_root), "checkout", default_branch],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             check=False,
         )
         if co_res.returncode != 0:
@@ -2206,72 +2199,84 @@ def merge_and_push_audit_branch(
             ["git", "-C", str(repo_root), "merge", "--no-ff", target_branch, "-m", f"merge(audit): integrate {target_branch}"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             check=False,
         )
         if m_res.returncode != 0:
             subprocess.run(["git", "-C", str(repo_root), "merge", "--abort"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-            subprocess.run(["git", "-C", str(repo_root), "checkout", target_branch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            restore_branch = cur_branch if cur_branch and cur_branch != "HEAD" else default_branch
+            if restore_branch and restore_branch != default_branch:
+                subprocess.run(["git", "-C", str(repo_root), "checkout", restore_branch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             err = (m_res.stderr or m_res.stdout or "merge conflict").strip()
             return {"ok": False, "error": f"Merge conflict integrating {target_branch} into {default_branch} (aborted): {err}"}
 
-        pushed = False
-        push_note = ""
-        has_origin = subprocess.run(
-            ["git", "-C", str(repo_root), "remote", "get-url", "origin"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        ).returncode == 0
-        if push and has_origin:
-            try:
-                p_res = subprocess.run(
-                    ["git", "-C", str(repo_root), "push", "origin", default_branch],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    timeout=30,
-                    check=False,
-                )
-                if p_res.returncode == 0:
-                    pushed = True
-                    push_note = f" and pushed to origin/{default_branch}"
-                else:
-                    p_err = (p_res.stderr or p_res.stdout or "git push failed").strip()
-                    return {
-                        "ok": False,
-                        "merged": True,
-                        "pushed": False,
-                        "branch": target_branch,
-                        "default_branch": default_branch,
-                        "error": f"Merged {target_branch} into {default_branch}, but push failed: {p_err}",
-                    }
-            except subprocess.TimeoutExpired:
-                return {
-                    "ok": False,
-                    "merged": True,
-                    "pushed": False,
-                    "branch": target_branch,
-                    "default_branch": default_branch,
-                    "error": f"Merged {target_branch} into {default_branch}, but git push timed out.",
-                }
-        elif push and not has_origin:
-            push_note = " (no origin remote configured)"
-
+        # Remove any isolated audit worktree holding target_branch before deleting the branch
+        wt_slug = target_branch.replace("/", "-")
+        wt_path = repo_root / ".roadmap" / "worktrees" / wt_slug
+        if wt_path.exists():
+            subprocess.run(
+                ["git", "-C", str(repo_root), "worktree", "remove", "--force", str(wt_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
         subprocess.run(
             ["git", "-C", str(repo_root), "branch", "-d", target_branch],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
         )
-        return {
-            "ok": True,
-            "merged": True,
-            "pushed": pushed,
-            "branch": target_branch,
-            "default_branch": default_branch,
-            "message": f"Merged {target_branch} into {default_branch}{push_note}.",
-        }
+
+    pushed = False
+    push_note = ""
+    has_origin = subprocess.run(
+        ["git", "-C", str(repo_root), "remote", "get-url", "origin"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    ).returncode == 0
+    if push and has_origin:
+        try:
+            p_res = subprocess.run(
+                ["git", "-C", str(repo_root), "push", "origin", default_branch],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace",
+                timeout=30,
+                check=False,
+            )
+            if p_res.returncode == 0:
+                pushed = True
+                push_note = f" and pushed to origin/{default_branch}"
+            else:
+                p_err = (p_res.stderr or p_res.stdout or "git push failed").strip()
+                return {
+                    "ok": False,
+                    "merged": True,
+                    "pushed": False,
+                    "branch": target_branch,
+                    "default_branch": default_branch,
+                    "error": f"Merged {target_branch} into {default_branch}, but push failed: {p_err}",
+                }
+        except subprocess.TimeoutExpired:
+            return {
+                "ok": False,
+                "merged": True,
+                "pushed": False,
+                "branch": target_branch,
+                "default_branch": default_branch,
+                "error": f"Merged {target_branch} into {default_branch}, but git push timed out.",
+            }
+    elif push and not has_origin:
+        push_note = " (no origin remote configured)"
+    return {
+        "ok": True,
+        "merged": True,
+        "pushed": pushed,
+        "branch": target_branch,
+        "default_branch": default_branch,
+        "message": f"Merged {target_branch} into {default_branch}{push_note}.",
+    }
 
 
 def run_audit_task(
@@ -2312,20 +2317,31 @@ def run_audit_task(
     _ensure_safe_target(log_path, rdir)
 
     _cmd_fn = resolve_override("command_for_cli", command_for_cli)
-    audit_branch = _ensure_audit_loop_branch(repo_root) if norm_mode in ("bug-loop", "loop") else None
+    audit_wt: Path | None = None
+    audit_branch: str | None = None
+    if norm_mode in ("bug-loop", "loop") and is_git_repo(repo_root):
+        wt_info = _ensure_audit_loop_worktree(repo_root)
+        if not wt_info:
+            with open(log_path, "ab") as lf:
+                lf.write(b"\n=== Aborted Audit Loop: could not create isolated audit/run-* worktree ===\n")
+            return 1
+        audit_wt, audit_branch = wt_info
+    audit_cwd = audit_wt if audit_wt is not None else repo_root
     started_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     seen_sigs: set[tuple[tuple[str, str, str], ...]] = set()
     prev_pass_md: Path | None = None
 
     try:
         with open(log_path, "ab") as lf:
-            model_tag = f" · {chosen_model}" if chosen_model else ""
             if norm_mode != "readonly":
                 br_tag = f" · branch {audit_branch}" if audit_branch else ""
                 lf.write(f"=== Starting Audit Loop ({norm_mode} · max {total_passes} passes{br_tag}) ===\n".encode("utf-8"))
                 lf.flush()
 
             last_rc = 0
+            stage_timeout = int(cfg.get("stage_timeout_sec", 1800) or 0)
+            auto_failover = bool(cfg.get("auto_failover", False))
+            hb_sec = float(cfg.get("heartbeat_sec", 30.0) or 30.0)
             for pass_num in range(1, total_passes + 1):
                 prompt = build_audit_prompt(
                     roadmap_path,
@@ -2337,58 +2353,96 @@ def run_audit_task(
                     max_passes=total_passes,
                     audit_branch=audit_branch,
                 )
-                resolved = (
-                    _cmd_fn(chosen_cli, prompt, model=chosen_model)
-                    if chosen_model
-                    else _cmd_fn(chosen_cli, prompt)
-                )
-                if not resolved:
-                    lf.write(f"\n=== Audit CLI '{chosen_cli}' unavailable ===\n".encode("utf-8"))
-                    lf.flush()
-                    return 1
+                cur_cli = chosen_cli
+                cur_model = chosen_model
+                tried_clis: set[str] = set()
+                rc = 1
+                while True:
+                    tried_clis.add(cur_cli)
+                    if _cmd_fn is command_for_cli:
+                        resolved = (
+                            _cmd_fn(cur_cli, prompt, model=cur_model, readonly=(norm_mode == "readonly"))
+                            if cur_model
+                            else _cmd_fn(cur_cli, prompt, readonly=(norm_mode == "readonly"))
+                        )
+                    else:
+                        resolved = (
+                            _cmd_fn(cur_cli, prompt, model=cur_model)
+                            if cur_model
+                            else _cmd_fn(cur_cli, prompt)
+                        )
+                    if not resolved:
+                        lf.write(f"\n=== Audit CLI '{cur_cli}' unavailable ===\n".encode("utf-8"))
+                        lf.flush()
+                        rc = 1
+                    else:
+                        actual_cli, cmd = resolved
+                        cur_model_tag = f" · {cur_model}" if cur_model else ""
+                        info = {
+                            "pid": os.getpid(),
+                            "cli": actual_cli,
+                            "model": cur_model,
+                            "scope": chosen_scope,
+                            "depth": chosen_depth,
+                            "mode": norm_mode,
+                            "pass_num": pass_num,
+                            "max_passes": total_passes,
+                            "branch": audit_branch or "",
+                            "focus": focus.strip(),
+                            "started_at": started_at,
+                        }
+                        write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=ap.parent)
 
-                actual_cli, cmd = resolved
-                info = {
-                    "pid": os.getpid(),
-                    "cli": actual_cli,
-                    "model": chosen_model,
-                    "scope": chosen_scope,
-                    "depth": chosen_depth,
-                    "mode": norm_mode,
-                    "pass_num": pass_num,
-                    "max_passes": total_passes,
-                    "branch": audit_branch or "",
-                    "focus": focus.strip(),
-                    "started_at": started_at,
-                }
-                write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=rdir)
+                        if norm_mode == "readonly":
+                            lf.write(f"=== Running Audit ({actual_cli}{cur_model_tag} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
+                        else:
+                            lf.write(f"\n=== Loop Pass {pass_num}/{total_passes} ({norm_mode} · {actual_cli}{cur_model_tag} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
+                        lf.flush()
 
-                if norm_mode == "readonly":
-                    lf.write(f"=== Running Audit ({actual_cli}{model_tag} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
-                else:
-                    lf.write(f"\n=== Loop Pass {pass_num}/{total_passes} ({norm_mode} · {actual_cli}{model_tag} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
-                lf.flush()
+                        env = os.environ.copy()
+                        env["PYTHONUNBUFFERED"] = "1"
+                        env["NO_COLOR"] = "1"
+                        proc = subprocess.Popen(
+                            cmd,
+                            cwd=str(audit_cwd),
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                            env=env,
+                            start_new_session=(os.name != "nt"),
+                        )
+                        assert proc.stdout is not None
+                        timed_out = threading.Event()
+                        timer = _start_timeout_timer(proc, stage_timeout, on_fire=timed_out)
+                        try:
+                            rc = _stream_process_output(
+                                proc,
+                                actual_cli,
+                                lf,
+                                stage_label=f"Audit Pass {pass_num}/{total_passes}: {actual_cli}",
+                                heartbeat_sec=hb_sec,
+                            )
+                        finally:
+                            if timer is not None:
+                                timer.cancel()
+                        if timed_out.is_set():
+                            lf.write(f"\n=== Audit pass {pass_num} timed out after {stage_timeout}s ({actual_cli}) ===\n".encode("utf-8"))
+                            lf.flush()
+                            rc = 124
 
-                env = os.environ.copy()
-                env["PYTHONUNBUFFERED"] = "1"
-                env["NO_COLOR"] = "1"
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(repo_root),
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    env=env,
-                )
-                assert proc.stdout is not None
-                hb_sec = float(cfg.get("heartbeat_sec", 30.0) or 30.0)
-                rc = _stream_process_output(
-                    proc,
-                    actual_cli,
-                    lf,
-                    stage_label=f"Audit Pass {pass_num}/{total_passes}: {actual_cli}",
-                    heartbeat_sec=hb_sec,
-                )
+                    if rc == 0:
+                        break
+                    if auto_failover:
+                        fallbacks = failover_candidates(cur_cli, roles=effective_roles(cfg), tried=tried_clis)
+                        if fallbacks:
+                            next_cli = fallbacks[0]
+                            lf.write(f"\n=== Audit failover: {cur_cli} failed (exit {rc}), retrying with {next_cli} ===\n".encode("utf-8"))
+                            lf.flush()
+                            cur_cli = next_cli
+                            cur_model = ""
+                            continue
+                    break
+
                 last_rc = rc
                 if rc != 0:
                     lf.write(f"\n=== Audit failed on pass {pass_num} (exit {rc}) ===\n".encode("utf-8"))
@@ -2491,7 +2545,40 @@ def run_audit_task(
                 pass
 
 
+_AUDIT_SPAWN_LOCK = threading.Lock()
+
+
 def spawn_audit_task(
+    roadmap_path: Path,
+    *,
+    cli: str | None = None,
+    model: str | None = None,
+    scope: list[str] | None = None,
+    depth: str | None = None,
+    focus: str = "",
+    mode: str = "readonly",
+    max_passes: int | None = None,
+    auto_merge_push: bool = False,
+    auto_import: bool = False,
+    auto_sequence: bool = False,
+) -> dict | None:
+    with _AUDIT_SPAWN_LOCK:
+        return _spawn_audit_task_locked(
+            roadmap_path,
+            cli=cli,
+            model=model,
+            scope=scope,
+            depth=depth,
+            focus=focus,
+            mode=mode,
+            max_passes=max_passes,
+            auto_merge_push=auto_merge_push,
+            auto_import=auto_import,
+            auto_sequence=auto_sequence,
+        )
+
+
+def _spawn_audit_task_locked(
     roadmap_path: Path,
     *,
     cli: str | None = None,
@@ -2578,7 +2665,8 @@ def spawn_audit_task(
     }
     ap = audit_active_path_for(roadmap_path)
     if not ap.exists():
-        write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=rdir)
+        write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=ap.parent)
+    threading.Thread(target=proc.wait, daemon=True).start()
     return info
 
 
@@ -2587,16 +2675,7 @@ def cancel_active_audit(roadmap_path: Path) -> tuple[bool, str]:
     if not act:
         return False, "No active audit is running."
     pid = int(act.get("pid", 0))
-    try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-        else:
-            os.killpg(os.getpgid(pid), signal.SIGTERM)
-    except Exception:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except Exception:
-            pass
+    _terminate_pid(pid, group=True)
     ap = audit_active_path_for(roadmap_path)
     if ap.exists():
         try:
@@ -2604,7 +2683,8 @@ def cancel_active_audit(roadmap_path: Path) -> tuple[bool, str]:
         except OSError:
             pass
     lp = audit_log_path_for(roadmap_path)
-    if lp.exists():
+    repo_root = roadmap_path.resolve().parent
+    if lp.exists() and _is_safe_contained_path(lp, repo_root):
         try:
             with open(lp, "ab") as lf:
                 lf.write(b"\n=== Audit cancelled by user ===\n")

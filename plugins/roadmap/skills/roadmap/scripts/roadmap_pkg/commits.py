@@ -48,7 +48,7 @@ def _parse_commit_files(repo_root: Path, full_sha: str) -> list[dict]:
         ["git", "-C", str(repo_root), "show", "--format=", "--name-status", full_sha],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=10,
         check=False,
     )
@@ -65,7 +65,7 @@ def _parse_commit_files(repo_root: Path, full_sha: str) -> list[dict]:
         ["git", "-C", str(repo_root), "show", "--format=", "--numstat", full_sha],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=10,
         check=False,
     )
@@ -85,13 +85,27 @@ def _parse_commit_files(repo_root: Path, full_sha: str) -> list[dict]:
     return files
 
 
-def _git_log_commits(repo_root: Path, rev_range: str, *, max_count: int = 40) -> list[dict]:
-    fmt = "%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b%x1e"
+def _list_local_branches(repo_root: Path) -> set[str]:
     res = subprocess.run(
-        ["git", "-C", str(repo_root), "log", f"-n{max_count}", f"--format={fmt}", rev_range],
+        ["git", "-C", str(repo_root), "for-each-ref", "--format=%(refname:short)", "refs/heads/"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
+        timeout=5,
+        check=False,
+    )
+    if res.returncode != 0:
+        return set()
+    return {ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()}
+
+
+def _git_log_commits(repo_root: Path, rev_range: str, *, max_count: int = 40) -> list[dict]:
+    fmt = "%x1e%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b%x1f"
+    res = subprocess.run(
+        ["git", "-C", str(repo_root), "log", f"-n{max_count}", f"--format={fmt}", "--numstat", "--summary", rev_range],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True, encoding="utf-8", errors="replace",
         timeout=10,
         check=False,
     )
@@ -99,19 +113,49 @@ def _git_log_commits(repo_root: Path, rev_range: str, *, max_count: int = 40) ->
         return []
     commits: list[dict] = []
     for rec in res.stdout.split("\x1e"):
-        rec = rec.strip()
-        if not rec:
+        if not rec.strip():
             continue
         fields = rec.split("\x1f")
-        if len(fields) < 5:
+        if len(fields) < 6:
             continue
         full_sha = fields[0].strip()
         short_sha = fields[1].strip()
         author = fields[2].strip()
         iso = fields[3].strip()
         subject = fields[4].strip()
-        body = fields[5].strip() if len(fields) > 5 else ""
-        files = _parse_commit_files(repo_root, full_sha)
+        body = fields[5].strip()
+        tail = fields[6] if len(fields) > 6 else ""
+        status_map: dict[str, str] = {}
+        raw_files: list[tuple[str, int, int]] = []
+        for ln in tail.splitlines():
+            s = ln.strip()
+            if not s:
+                continue
+            m_add = re.match(r"^create mode \d+\s+(.+)$", s)
+            if m_add:
+                status_map[m_add.group(1).strip()] = "A"
+                continue
+            m_del = re.match(r"^delete mode \d+\s+(.+)$", s)
+            if m_del:
+                status_map[m_del.group(1).strip()] = "D"
+                continue
+            if s.startswith("rename "):
+                continue
+            parts = ln.split("\t")
+            if len(parts) >= 3:
+                a_raw, d_raw, path = parts[0].strip(), parts[1].strip(), parts[2].strip()
+                add_n = int(a_raw) if a_raw.isdigit() else 0
+                del_n = int(d_raw) if d_raw.isdigit() else 0
+                raw_files.append((path, add_n, del_n))
+        files = [
+            {
+                "status": "R" if " => " in path else status_map.get(path, "M"),
+                "path": path,
+                "add": add_n,
+                "del": del_n,
+            }
+            for path, add_n, del_n in raw_files
+        ]
         commits.append({
             "sha": short_sha,
             "full_sha": full_sha,
@@ -141,7 +185,7 @@ def _git_current_branch(repo_root: Path) -> str:
         ["git", "-C", str(repo_root), "rev-parse", "--abbrev-ref", "HEAD"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=5,
         check=False,
     )
@@ -153,7 +197,7 @@ def _git_short_rev(repo_root: Path, rev: str) -> str:
         ["git", "-C", str(repo_root), "rev-parse", "--short", rev],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=5,
         check=False,
     )
@@ -185,6 +229,7 @@ def list_run_commits(
 
     base_branch = _git_current_branch(repo_root)
     head_sha = _git_short_rev(repo_root, "HEAD")
+    local_branches = _list_local_branches(repo_root)
     active_by_id = {str(r.get("id", "")).upper(): r for r in active_runs}
     wanted = ticket_id.strip().upper() if ticket_id else None
 
@@ -194,7 +239,7 @@ def list_run_commits(
         if wanted and tid.upper() != wanted:
             continue
         branch = worktree_branch_for(tid)
-        has_branch = _branch_exists(repo_root, branch)
+        has_branch = branch in local_branches
         has_wt = worktree_path_for(repo_root, tid).exists()
         active_run = active_by_id.get(tid.upper())
 
@@ -266,6 +311,50 @@ def list_run_commits(
             "commits": commits,
         })
 
+    # Include audit/run-* branches so automated audit fixes can be reviewed in /commits
+    audit_base = base_branch
+    if audit_base.startswith("audit/run-"):
+        for cand_base in ("main", "master"):
+            if cand_base in local_branches:
+                audit_base = cand_base
+                break
+    for abr in sorted(b for b in local_branches if b.startswith("audit/run-")):
+        audit_id = abr.replace("audit/", "AUDIT-").upper()
+        if wanted and audit_id != wanted:
+            continue
+        rng = f"{audit_base}..{abr}" if abr != audit_base else f"HEAD~20..{abr}"
+        a_commits = _git_log_commits(repo_root, rng, max_count=50)
+        a_unmerged = len(a_commits) > 0 and abr != audit_base
+        a_files: set[str] = set()
+        a_add = 0
+        a_del = 0
+        for c in a_commits:
+            a_add += int(c.get("add", 0))
+            a_del += int(c.get("del", 0))
+            for f in c.get("files", []):
+                a_files.add(f["path"])
+        runs.append({
+            "id": audit_id,
+            "title": f"Audit Loop ({abr})",
+            "status": "in_progress",
+            "tags": ["Audit"],
+            "branch": abr,
+            "has_branch": True,
+            "unmerged": a_unmerged,
+            "base": f"{audit_base}@{head_sha}" if head_sha else audit_base,
+            "state": (
+                f"Unmerged · {len(a_commits)} commit{'s' if len(a_commits) != 1 else ''}"
+                if a_unmerged
+                else f"Audit · {len(a_commits)} commit{'s' if len(a_commits) != 1 else ''}"
+            ),
+            "state_tone": "amber" if a_unmerged else "gray",
+            "commit_count": len(a_commits),
+            "file_count": len(a_files),
+            "add": a_add,
+            "del": a_del,
+            "commits": a_commits,
+        })
+
     # Sort: unmerged & running first, then in_progress, then done
     def _sort_key(r: dict) -> tuple[int, int, str]:
         prio = 0 if r["unmerged"] else (1 if r["state_tone"] == "brand" else (2 if r["status"] == "in_progress" else 3))
@@ -286,12 +375,20 @@ def summarize_run_commits(repo_root: Path, items: list) -> dict:
         return {"unmerged_runs": 0, "by_id": {}}
     if not is_git_repo(repo_root):
         return {"unmerged_runs": 0, "by_id": {}}
-    # List all roadmap/* branches in one fast git call
+    # List all roadmap/* and audit/run-* branches in one fast git call
     res = subprocess.run(
-        ["git", "-C", str(repo_root), "for-each-ref", "--format=%(refname:short)", "refs/heads/roadmap/"],
+        [
+            "git",
+            "-C",
+            str(repo_root),
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "refs/heads/roadmap/",
+            "refs/heads/audit/",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=5,
         check=False,
     )
@@ -305,7 +402,7 @@ def summarize_run_commits(repo_root: Path, items: list) -> dict:
                 ["git", "-C", str(repo_root), "rev-list", "--count", f"HEAD..{branch}"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=5,
                 check=False,
             )
@@ -313,6 +410,19 @@ def summarize_run_commits(repo_root: Path, items: list) -> dict:
             if cnt > 0:
                 unmerged_runs += 1
                 by_id[it.id.upper()] = {"count": cnt, "unmerged": True, "branch": branch}
+    for abr in sorted(b for b in existing_branches if b.startswith("audit/run-")):
+        cnt_res = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-list", "--count", f"HEAD..{abr}"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="replace",
+            timeout=5,
+            check=False,
+        )
+        cnt = int((cnt_res.stdout or "0").strip()) if (cnt_res.stdout or "").strip().isdigit() else 0
+        if cnt > 0:
+            unmerged_runs += 1
+            by_id[abr.replace("audit/", "AUDIT-").upper()] = {"count": cnt, "unmerged": True, "branch": abr}
     return {"unmerged_runs": unmerged_runs, "by_id": by_id}
 
 
@@ -333,7 +443,7 @@ def get_commit_diff(repo_root: Path, sha: str, file_path: str | None = None, *, 
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=10,
         check=False,
     )

@@ -9,6 +9,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 try:
@@ -35,7 +36,8 @@ def history_path_for(roadmap_path: Path) -> Path:
 
 def load_history(roadmap_path: Path) -> dict[str, str]:
     hp = history_path_for(roadmap_path)
-    if hp.exists():
+    repo_root = roadmap_path.resolve().parent
+    if hp.exists() and _is_safe_contained_path(hp, repo_root):
         try:
             data = json.loads(hp.read_text(encoding="utf-8"))
             if isinstance(data, dict):
@@ -48,9 +50,9 @@ def load_history(roadmap_path: Path) -> dict[str, str]:
 def _is_safe_contained_path(path: Path, allowed_root: Path) -> bool:
     """Return True only if `path` (and parents inside `allowed_root`) contains no symlinks and resolves inside `allowed_root`."""
     try:
-        root_real = allowed_root.resolve()
-        if path.is_symlink():
+        if allowed_root.is_symlink() or path.is_symlink():
             return False
+        root_real = allowed_root.resolve()
         cur = path.parent
         while cur != cur.parent:
             if cur.is_symlink():
@@ -101,9 +103,12 @@ def clamp_max_parallel(value: object) -> int:
 @contextlib.contextmanager
 def roadmap_lock(roadmap_path: Path):
     """Cross-process exclusive lock serializing git merges and ROADMAP.md mutations (POSIX fcntl + Windows msvcrt)."""
+    repo_root = roadmap_path.resolve().parent
     rdir = runs_dir_for(roadmap_path).parent
-    rdir.mkdir(parents=True, exist_ok=True)
     lock_path = rdir / "merge.lock"
+    if not _is_safe_contained_path(rdir, repo_root) or not _is_safe_contained_path(lock_path, repo_root):
+        raise ValueError(f"Refusing unsafe or symlinked lock path outside {repo_root}: {lock_path}")
+    rdir.mkdir(parents=True, exist_ok=True)
     with open(lock_path, "a+", encoding="utf-8") as fh:
         locked_msvcrt = False
         if fcntl is not None:
@@ -114,7 +119,15 @@ def roadmap_lock(roadmap_path: Path):
                 fh.write("0")
                 fh.flush()
             fh.seek(0)
-            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+            deadline = time.monotonic() + 60.0
+            while True:
+                try:
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.05)
             locked_msvcrt = True
         try:
             yield
@@ -130,7 +143,7 @@ def record_completion_time(roadmap_path: Path, item_id: str) -> None:
     hist = load_history(roadmap_path)
     hist[item_id.upper()] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     hp = history_path_for(roadmap_path)
-    write_text_atomic(hp, json.dumps(hist, indent=2, sort_keys=True) + "\n", allowed_root=hp.parent)
+    write_text_atomic(hp, json.dumps(hist, indent=2, sort_keys=True) + "\n", allowed_root=roadmap_path.resolve().parent)
 
 
 def user_state_dir_for(roadmap_path: Path) -> Path:

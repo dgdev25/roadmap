@@ -75,5 +75,35 @@ class AgentRoleHelpTests(unittest.TestCase):
             for cli in cli_models.SUPPORTED_CLIS:
                 self.assertIn(cli, helps[role], f"agents --{role} help omits {cli}")
 
+
+class WhichSafeTests(unittest.TestCase):
+    def test_which_safe_ignores_cwd_dot_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            fake = d / "fake_tool_xyz"
+            fake.write_text("#!/bin/sh\necho pwn\n", encoding="utf-8")
+            fake.chmod(0o755)
+            old_cwd = Path.cwd()
+            try:
+                import os
+                os.chdir(d)
+                self.assertIsNone(cli_models.which_safe("fake_tool_xyz", path="."))
+                self.assertIsNone(cli_models.which_safe("fake_tool_xyz", path=".:./"))
+            finally:
+                os.chdir(old_cwd)
+
+    def test_command_for_cli_readonly_omits_bypass_flags(self) -> None:
+        with mock.patch.object(cli_models, "which_safe", side_effect=lambda n: f"/usr/bin/{n}"):
+            _, claude_cmd = cli_models.command_for_cli("claude", "inspect", readonly=True)
+            self.assertNotIn("auto", claude_cmd)
+            self.assertIn("plan", claude_cmd)
+            _, codex_cmd = cli_models.command_for_cli("codex", "inspect", readonly=True)
+            self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", codex_cmd)
+            self.assertIn("--sandbox", codex_cmd)
+            self.assertIn("read-only", codex_cmd)
+            _, agy_cmd = cli_models.command_for_cli("agy", "inspect", readonly=True)
+            self.assertNotIn("--dangerously-skip-permissions", agy_cmd)
+
+
 if __name__ == "__main__":
     unittest.main()

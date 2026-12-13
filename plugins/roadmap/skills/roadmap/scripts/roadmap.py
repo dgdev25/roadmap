@@ -9,8 +9,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
-import subprocess
+import shutil  # noqa: F401
+import subprocess  # noqa: F401
 import sys
 from pathlib import Path
 
@@ -86,6 +86,7 @@ from roadmap_pkg.parser import (  # noqa: E402,F401
     _extract_completed_sha,
     _extract_story,
     _extract_structured_sections,
+    add_roadmap_ticket,
     analyze_dependencies,
     derive_project_prefix,
     extract_deps,
@@ -159,6 +160,7 @@ from roadmap_pkg.runner import (  # noqa: E402,F401
     run_ticket_pipeline,
     server_state_path,
     spawn_agent_for_ticket,
+    start_next_in_chain,
     start_next_ready,
     stop_server,
 )
@@ -177,6 +179,7 @@ from roadmap_pkg.audit import (  # noqa: E402,F401
     delete_audit_report,
     draft_ticket_enrichments,
     find_thin_tickets,
+    get_audit_branch_status,
     import_audit_findings_to_roadmap,
     latest_audit_md_path,
     list_audit_reports,
@@ -215,6 +218,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_board = sub.add_parser("board", help="Regenerate Kanban HTML (optionally open in browser)")
     p_board.add_argument("file", nargs="?", default="ROADMAP.md")
     p_board.add_argument("--open", action="store_true")
+
+    p_add = sub.add_parser("add", help="Append a new ticket to ROADMAP.md with a consistent prefix")
+    p_add.add_argument("title", help="Short ticket title")
+    p_add.add_argument("--epic", default=None, help="Target epic/section heading (creates a new ## section if not found)")
+    p_add.add_argument("--depends", action="append", default=[], help="Dependency ticket ID (repeatable or comma-separated)")
+    p_add.add_argument("--tag", action="append", default=[], help="Tag to attach to the ticket (repeatable)")
+    p_add.add_argument("--parked", action="store_true", help="Create the ticket in parked [P] status")
+    p_add.add_argument("--notes", default=None, help="Optional one-line note/context bullet under the ticket")
+    p_add.add_argument("--json", action="store_true", help="Print the created ticket as JSON")
+    p_add.add_argument("file", nargs="?", default="ROADMAP.md")
 
     p_set = sub.add_parser("set", help="Move an item to todo|in_progress|blocked|parked|done and update board")
     p_set.add_argument("id")
@@ -314,6 +327,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_enrich.add_argument("--apply", action="store_true", help="Run the Planner LLM and write enriched sections into ROADMAP.md (without --apply, lists basic tickets needing enrichment)")
     p_enrich.add_argument("--json", action="store_true", help="Print output as JSON")
 
+    p_audit = sub.add_parser("audit", help="Run a codebase audit (readonly, bug-loop, or sweep loop) headlessly")
+    p_audit.add_argument("file", nargs="?", default="ROADMAP.md")
+    p_audit.add_argument("--cli", default=None, help="Agent CLI to run the audit with (default: configured audit CLI)")
+    p_audit.add_argument("--model", default=None, help="Optional model override for the audit CLI")
+    p_audit.add_argument("--scope", default="bugs,refactor", help="Comma-separated scopes: bugs,refactor,features (default: bugs,refactor)")
+    p_audit.add_argument("--depth", choices=["quick", "standard", "deep"], default="quick", help="Audit depth (default: quick)")
+    p_audit.add_argument("--mode", choices=["readonly", "bug-loop", "loop"], default="readonly", help="Audit mode (default: readonly)")
+    p_audit.add_argument("--max-passes", dest="max_passes", type=int, default=None, help="Maximum passes for bug-loop or loop mode")
+    p_audit.add_argument("--merge-push", "--auto-merge-push", dest="auto_merge_push", action="store_true", default=False, help="Auto-merge and push audit branch when loop converges")
+    p_audit.add_argument("--auto-import", dest="auto_import", action="store_true", default=False, help="Auto-import audit findings into ROADMAP.md")
+    p_audit.add_argument("--auto-sequence", dest="auto_sequence", action="store_true", default=False, help="Auto-sequence imported audit findings")
+    p_audit.add_argument("--focus", default="", help="Optional focus area or subdirectory for the audit")
+    p_audit.add_argument("--json", action="store_true", help="Print a JSON summary after the audit completes")
+
     p_doctor = sub.add_parser("doctor", help="Check prerequisites (Python, git, agent CLIs) and recommend OS-specific installs")
     p_doctor.add_argument("--json", action="store_true", help="Print the report as JSON")
     p_doctor.add_argument("--fix", action="store_true", help="Offer to install missing prerequisites with the platform package manager")
@@ -349,26 +376,52 @@ def main() -> int:
         print(f"ROADMAP.md not found at {roadmap_path.resolve()}", file=sys.stderr)
         return 1
 
+    if cmd == "add":
+        res = add_roadmap_ticket(
+            roadmap_path,
+            args.title,
+            epic=getattr(args, "epic", None),
+            depends=getattr(args, "depends", []),
+            tags=getattr(args, "tag", []),
+            parked=bool(getattr(args, "parked", False)),
+            notes=getattr(args, "notes", None),
+        )
+        if not res.get("ok"):
+            print(res.get("error", "Failed to add ticket."), file=sys.stderr)
+            return 1
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"Added {res['id']} ({res['status']}) in {res['section']}: {res['title']}")
+        return 0
+
     if cmd == "set":
         try:
-            updated = set_item_status(
-                roadmap_path,
-                args.id,
-                args.status,
-                args.sha,
-                getattr(args, "summary", None),
-                getattr(args, "detail", []),
-                blocked_reason=getattr(args, "reason", None),
-                blocked_resolve=getattr(args, "resolve", None),
-            )
+            with roadmap_lock(roadmap_path):
+                updated = set_item_status(
+                    roadmap_path,
+                    args.id,
+                    args.status,
+                    args.sha,
+                    getattr(args, "summary", None),
+                    getattr(args, "detail", []),
+                    blocked_reason=getattr(args, "reason", None),
+                    blocked_resolve=getattr(args, "resolve", None),
+                )
         except RuntimeError as exc:
             print(f"Cannot update ticket: {exc}", file=sys.stderr)
             return 1
         if not updated:
             print(f"Item '{args.id}' not found in {roadmap_path}", file=sys.stderr)
             return 2
-        if args.status == "done" and load_config(roadmap_path).get("auto_start"):
-            start_next_ready(roadmap_path, spawn=True)
+        if args.status == "done":
+            cfg = load_config(roadmap_path)
+            if cfg.get("auto_push"):
+                auto_commit_and_push_roadmap(roadmap_path, args.id)
+            if cfg.get("auto_start_chain"):
+                start_next_in_chain(roadmap_path, args.id, spawn=True)
+            elif cfg.get("auto_start"):
+                start_next_ready(roadmap_path, spawn=True)
     elif cmd == "next":
         started, run_info = start_next_ready(roadmap_path, spawn=load_config(roadmap_path).get("auto_start", False))
         if not started:
@@ -459,9 +512,9 @@ def main() -> int:
             skip_planner=bool(getattr(args, "skip_planner", False)),
             start_stage=getattr(args, "start_stage", None),
         )
-    elif cmd == "_run-audit":
+    elif cmd in ("_run-audit", "audit"):
         sc = [s.strip().lower() for s in str(getattr(args, "scope", "bugs,refactor")).split(",") if s.strip()]
-        return run_audit_task(
+        rc = run_audit_task(
             roadmap_path,
             cli=getattr(args, "cli", None),
             model=getattr(args, "model", None),
@@ -474,6 +527,26 @@ def main() -> int:
             auto_import=bool(getattr(args, "auto_import", False)),
             auto_sequence=bool(getattr(args, "auto_sequence", False)),
         )
+        if cmd == "audit":
+            latest_md = latest_audit_md_path(roadmap_path)
+            findings = parse_audit_markdown_file(latest_md) if latest_md else []
+            br = get_audit_branch_status(roadmap_path)
+            summary = {
+                "ok": rc == 0,
+                "returncode": rc,
+                "mode": getattr(args, "mode", "readonly"),
+                "scope": sc,
+                "depth": getattr(args, "depth", "quick"),
+                "report": str(latest_md) if latest_md else None,
+                "findings_count": len(findings),
+                "branch": br.get("branch") if br.get("exists") else None,
+            }
+            if getattr(args, "json", False):
+                print(json.dumps(summary, indent=2))
+            else:
+                rep_s = f" · report: {latest_md.name}" if latest_md else ""
+                print(f"Audit finished (exit {rc}, {len(findings)} finding(s){rep_s}).")
+        return rc
     elif cmd == "_chain-delay":
         return run_chain_delay_worker(
             roadmap_path,

@@ -17,6 +17,7 @@ without writing an HTML file.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
 import os
@@ -32,7 +33,7 @@ from pathlib import Path
 SECTION_NAMES = ("Bugs", "Refactoring", "Features")
 
 ITEM_RE = re.compile(
-    r"^\s*-\s+\[(?P<done>[ xX])\]\s+"
+    r"^\s*-\s+\[(?P<done>[ xX~])\]\s+"
     r"(?:~~)?"
     r"\*\*\[(?P<num>\d{1,6})\]\s+\[(?P<sev>P[0-3])\]\s+(?P<cat>[^*]+?)\*\*"
     r"\s*(?:—|--|-)\s*"
@@ -41,7 +42,7 @@ ITEM_RE = re.compile(
 )
 
 INLINE_CODE_RE = re.compile(r"`([^`]+)`")
-CHECKLIST_LINE_RE = re.compile(r"^\s*-\s+\[[ xX]\]\s+")
+CHECKLIST_LINE_RE = re.compile(r"^\s*-\s+\[[ xX~]\]\s+")
 DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 
 
@@ -53,6 +54,7 @@ class Finding:
     category: str
     title: str
     done: bool = False
+    in_progress: bool = False
     completed_date: str = ""
     what: str = ""
     why: str = ""
@@ -148,6 +150,7 @@ def parse_audit_markdown(md_text: str, source_path: str = "") -> AuditReport:
                 category=m.group("cat").strip(),
                 title=m.group("title").strip(),
                 done=m.group("done").lower() == "x",
+                in_progress=m.group("done") == "~",
                 completed_date=(m.group("completed") or "").strip(),
             )
             continue
@@ -295,11 +298,11 @@ def _render_section(
 
     rows: list[str] = []
     for orig_idx, item in enumerate(items):
-        done_cls = " row-done" if item.done else ""
+        done_cls = " row-done" if item.done else (" row-working" if item.in_progress else "")
         done_tag = (
             f' <span class="done-badge">DONE {html.escape(item.completed_date)}</span>'
             if item.done
-            else ""
+            else (' <span class="working-badge">WORKING</span>' if item.in_progress else "")
         )
         diff_cls = (
             f"diff-{item.diff_status.lower()}"
@@ -338,7 +341,7 @@ def _render_section(
             else ""
         )
         rows.append(
-            f'<tr class="finding-row{done_cls}" data-sev="{html.escape(item.sev)}" data-sec="{sec_esc}" data-cat="{html.escape(item.category)}" data-done="{"1" if item.done else "0"}" data-diff="{html.escape(item.diff_status)}" data-num="{item.num}" data-loc="{html.escape(item.location.lower())}" data-orig-idx="{orig_idx}" data-search="{search_blob}">'
+            f'<tr class="finding-row{done_cls}" data-sev="{html.escape(item.sev)}" data-sec="{sec_esc}" data-cat="{html.escape(item.category)}" data-done="{"1" if item.done else "0"}" data-working="{"1" if item.in_progress else "0"}" data-diff="{html.escape(item.diff_status)}" data-num="{item.num}" data-loc="{html.escape(item.location.lower())}" data-orig-idx="{orig_idx}" data-search="{search_blob}">'
             f'<td class="col-sel"><input type="checkbox" class="row-select" data-item-num="{item.num}" aria-label="Select item {item.num}" /></td>'
             f'<td class="col-id">{item.num}</td>'
             f'<td class="col-sev"><span class="sev {_sev_class(item.sev)}">{html.escape(item.sev)}</span></td>'
@@ -862,6 +865,49 @@ REPORT_CSS = """\
 
   .row-done { opacity: 0.62; }
   .row-done .finding-title { text-decoration: line-through; }
+
+  @keyframes workingBorderPulse {
+    0%, 100% {
+      border-color: rgba(63, 185, 80, 0.92);
+      box-shadow: inset 0 0 0 0.5px rgba(63, 185, 80, 0.35), 0 0 8px rgba(63, 185, 80, 0.18);
+    }
+    50% {
+      border-color: rgba(63, 185, 80, 0.28);
+      box-shadow: inset 0 0 0 0px rgba(63, 185, 80, 0.08), 0 0 2px rgba(63, 185, 80, 0.04);
+    }
+  }
+  table.term-table tbody tr.row-working {
+    background: rgba(63, 185, 80, 0.06);
+  }
+  table.term-table tbody tr.row-working td {
+    border-top: 1.5px solid rgba(63, 185, 80, 0.85);
+    border-bottom: 1.5px solid rgba(63, 185, 80, 0.85);
+    animation: workingBorderPulse 1.8s ease-in-out infinite;
+  }
+  table.term-table tbody tr.row-working td:first-child {
+    border-left: 1.5px solid rgba(63, 185, 80, 0.85);
+  }
+  table.term-table tbody tr.row-working td:last-child {
+    border-right: 1.5px solid rgba(63, 185, 80, 0.85);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    table.term-table tbody tr.row-working td {
+      animation: none;
+    }
+  }
+
+  .working-badge {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 6px;
+    border-radius: 3px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: rgba(63, 185, 80, 0.16);
+    border: 1px solid rgba(63, 185, 80, 0.55);
+    color: var(--green);
+    letter-spacing: 0.03em;
+  }
 
   .done-badge {
     display: inline-block;
@@ -1551,10 +1597,68 @@ REPORT_JS = """\
       setTimeout(() => { delete btn.dataset.copyState; }, 1200);
     });
   });
+
+  // Live auto-refresh when the audit report is updated on disk (works over both http:// and file://)
+  (function initLiveRefresh() {
+    const initialHash = "__RENDER_HASH__";
+    const liveJsName = "__LIVE_JS_NAME__";
+    const scrollKey = "audit_scroll_" + location.pathname;
+    try {
+      const savedY = Number(sessionStorage.getItem(scrollKey) || "0");
+      if (savedY > 0) {
+        sessionStorage.removeItem(scrollKey);
+        requestAnimationFrame(() => window.scrollTo(0, savedY));
+      }
+    } catch (_) {}
+
+    if (!initialHash) return;
+    let reloading = false;
+    function triggerReload() {
+      if (reloading) return;
+      reloading = true;
+      try { sessionStorage.setItem(scrollKey, String(window.scrollY || 0)); } catch (_) {}
+      location.reload();
+    }
+
+    async function pollHttp() {
+      try {
+        const res = await fetch(location.href, { cache: "no-store" });
+        if (!res.ok) return;
+        const txt = await res.text();
+        const m = txt.match(/<meta\\s+name="audit-render-hash"\\s+content="([^"]+)"/i);
+        if (m && m[1] && m[1] !== initialHash) triggerReload();
+      } catch (_) {}
+    }
+
+    function pollFile() {
+      if (!liveJsName) return;
+      const s = document.createElement("script");
+      s.src = liveJsName + "?t=" + Date.now();
+      s.async = true;
+      s.onload = () => {
+        s.remove();
+        if (window.__auditLiveHash && window.__auditLiveHash !== initialHash) {
+          triggerReload();
+        }
+      };
+      s.onerror = () => { s.remove(); };
+      document.head.appendChild(s);
+    }
+
+    const isHttp = location.protocol === "http:" || location.protocol === "https:";
+    const isFile = location.protocol === "file:";
+    if (isHttp || (isFile && liveJsName)) {
+      setInterval(() => {
+        if (document.hidden || reloading) return;
+        if (isHttp) pollHttp();
+        else pollFile();
+      }, 1500);
+    }
+  })();
 """
 
 
-def render_html(report: AuditReport, raw_markdown: str = "") -> str:
+def render_html(report: AuditReport, raw_markdown: str = "", *, live_js_name: str = "") -> str:
     all_items = [item for sec in SECTION_NAMES for item in report.sections[sec]]
     total = len(all_items)
     done_n = sum(1 for i in all_items if i.done)
@@ -1625,13 +1729,19 @@ def render_html(report: AuditReport, raw_markdown: str = "") -> str:
         display_title = f"{codebase_name} — {display_title}"
     title_esc = html.escape(display_title)
 
-    script_js = REPORT_JS.replace("__TOTAL_FINDINGS__", str(total))
+    render_hash = hashlib.sha256((raw_markdown or "").encode("utf-8")).hexdigest()[:16]
+    script_js = (
+        REPORT_JS.replace("__TOTAL_FINDINGS__", str(total))
+        .replace("__RENDER_HASH__", render_hash)
+        .replace("__LIVE_JS_NAME__", live_js_name.replace("\\", "\\\\").replace('"', '\\"'))
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="audit-render-hash" content="{render_hash}" />
 <title>{title_esc}</title>
 <style>
 {REPORT_CSS}</style>
@@ -1937,10 +2047,16 @@ def main(argv: list[str]) -> int:
     if args.json:
         print(json.dumps(report_to_dict(report, open_only=args.open_only), indent=2, ensure_ascii=False))
         return 0
-    err = _write_html_safely(out_path, render_html(report, raw_markdown=md_text))
+    live_js_path = out_path.with_suffix(".live.js")
+    render_hash = hashlib.sha256((md_text or "").encode("utf-8")).hexdigest()[:16]
+    err = _write_html_safely(
+        out_path,
+        render_html(report, raw_markdown=md_text, live_js_name=live_js_path.name),
+    )
     if err:
         print(f"render_audit_html.py: {err}", file=sys.stderr)
         return 1
+    _write_html_safely(live_js_path, f'window.__auditLiveHash = "{render_hash}";\n')
     print(f"Wrote {out_path}")
 
     if args.open:
