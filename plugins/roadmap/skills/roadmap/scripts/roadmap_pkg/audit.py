@@ -19,6 +19,7 @@ from .cli_models import (
     effective_audit_config,
     effective_models,
     effective_roles,
+    failover_candidates,
 )
 from .git_ops import is_git_repo, worktree_branch_for, worktree_path_for
 from .parser import (
@@ -37,6 +38,7 @@ from .parser import (
 from .runner import (
     _detached_popen_kwargs,
     _pid_is_alive,
+    _start_timeout_timer,
     _stream_process_output,
     _terminate_pid,
     active_runs_info,
@@ -2208,6 +2210,16 @@ def merge_and_push_audit_branch(
             err = (m_res.stderr or m_res.stdout or "merge conflict").strip()
             return {"ok": False, "error": f"Merge conflict integrating {target_branch} into {default_branch} (aborted): {err}"}
 
+        # Remove any isolated audit worktree holding target_branch before deleting the branch
+        wt_slug = target_branch.replace("/", "-")
+        wt_path = repo_root / ".roadmap" / "worktrees" / wt_slug
+        if wt_path.exists():
+            subprocess.run(
+                ["git", "-C", str(repo_root), "worktree", "remove", "--force", str(wt_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
         subprocess.run(
             ["git", "-C", str(repo_root), "branch", "-d", target_branch],
             stdout=subprocess.DEVNULL,
@@ -2257,14 +2269,14 @@ def merge_and_push_audit_branch(
             }
     elif push and not has_origin:
         push_note = " (no origin remote configured)"
-        return {
-            "ok": True,
-            "merged": True,
-            "pushed": pushed,
-            "branch": target_branch,
-            "default_branch": default_branch,
-            "message": f"Merged {target_branch} into {default_branch}{push_note}.",
-        }
+    return {
+        "ok": True,
+        "merged": True,
+        "pushed": pushed,
+        "branch": target_branch,
+        "default_branch": default_branch,
+        "message": f"Merged {target_branch} into {default_branch}{push_note}.",
+    }
 
 
 def run_audit_task(
@@ -2321,13 +2333,15 @@ def run_audit_task(
 
     try:
         with open(log_path, "ab") as lf:
-            model_tag = f" · {chosen_model}" if chosen_model else ""
             if norm_mode != "readonly":
                 br_tag = f" · branch {audit_branch}" if audit_branch else ""
                 lf.write(f"=== Starting Audit Loop ({norm_mode} · max {total_passes} passes{br_tag}) ===\n".encode("utf-8"))
                 lf.flush()
 
             last_rc = 0
+            stage_timeout = int(cfg.get("stage_timeout_sec", 1800) or 0)
+            auto_failover = bool(cfg.get("auto_failover", False))
+            hb_sec = float(cfg.get("heartbeat_sec", 30.0) or 30.0)
             for pass_num in range(1, total_passes + 1):
                 prompt = build_audit_prompt(
                     roadmap_path,
@@ -2339,66 +2353,96 @@ def run_audit_task(
                     max_passes=total_passes,
                     audit_branch=audit_branch,
                 )
-                if _cmd_fn is command_for_cli:
-                    resolved = (
-                        _cmd_fn(chosen_cli, prompt, model=chosen_model, readonly=(norm_mode == "readonly"))
-                        if chosen_model
-                        else _cmd_fn(chosen_cli, prompt, readonly=(norm_mode == "readonly"))
-                    )
-                else:
-                    resolved = (
-                        _cmd_fn(chosen_cli, prompt, model=chosen_model)
-                        if chosen_model
-                        else _cmd_fn(chosen_cli, prompt)
-                    )
-                if not resolved:
-                    lf.write(f"\n=== Audit CLI '{chosen_cli}' unavailable ===\n".encode("utf-8"))
-                    lf.flush()
-                    return 1
+                cur_cli = chosen_cli
+                cur_model = chosen_model
+                tried_clis: set[str] = set()
+                rc = 1
+                while True:
+                    tried_clis.add(cur_cli)
+                    if _cmd_fn is command_for_cli:
+                        resolved = (
+                            _cmd_fn(cur_cli, prompt, model=cur_model, readonly=(norm_mode == "readonly"))
+                            if cur_model
+                            else _cmd_fn(cur_cli, prompt, readonly=(norm_mode == "readonly"))
+                        )
+                    else:
+                        resolved = (
+                            _cmd_fn(cur_cli, prompt, model=cur_model)
+                            if cur_model
+                            else _cmd_fn(cur_cli, prompt)
+                        )
+                    if not resolved:
+                        lf.write(f"\n=== Audit CLI '{cur_cli}' unavailable ===\n".encode("utf-8"))
+                        lf.flush()
+                        rc = 1
+                    else:
+                        actual_cli, cmd = resolved
+                        cur_model_tag = f" · {cur_model}" if cur_model else ""
+                        info = {
+                            "pid": os.getpid(),
+                            "cli": actual_cli,
+                            "model": cur_model,
+                            "scope": chosen_scope,
+                            "depth": chosen_depth,
+                            "mode": norm_mode,
+                            "pass_num": pass_num,
+                            "max_passes": total_passes,
+                            "branch": audit_branch or "",
+                            "focus": focus.strip(),
+                            "started_at": started_at,
+                        }
+                        write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=ap.parent)
 
-                actual_cli, cmd = resolved
-                info = {
-                    "pid": os.getpid(),
-                    "cli": actual_cli,
-                    "model": chosen_model,
-                    "scope": chosen_scope,
-                    "depth": chosen_depth,
-                    "mode": norm_mode,
-                    "pass_num": pass_num,
-                    "max_passes": total_passes,
-                    "branch": audit_branch or "",
-                    "focus": focus.strip(),
-                    "started_at": started_at,
-                }
-                write_text_atomic(ap, json.dumps(info, indent=2) + "\n", allowed_root=ap.parent)
+                        if norm_mode == "readonly":
+                            lf.write(f"=== Running Audit ({actual_cli}{cur_model_tag} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
+                        else:
+                            lf.write(f"\n=== Loop Pass {pass_num}/{total_passes} ({norm_mode} · {actual_cli}{cur_model_tag} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
+                        lf.flush()
 
-                if norm_mode == "readonly":
-                    lf.write(f"=== Running Audit ({actual_cli}{model_tag} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
-                else:
-                    lf.write(f"\n=== Loop Pass {pass_num}/{total_passes} ({norm_mode} · {actual_cli}{model_tag} · {chosen_depth} · {', '.join(chosen_scope)}) ===\n".encode("utf-8"))
-                lf.flush()
+                        env = os.environ.copy()
+                        env["PYTHONUNBUFFERED"] = "1"
+                        env["NO_COLOR"] = "1"
+                        proc = subprocess.Popen(
+                            cmd,
+                            cwd=str(audit_cwd),
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                            env=env,
+                            start_new_session=(os.name != "nt"),
+                        )
+                        assert proc.stdout is not None
+                        timed_out = threading.Event()
+                        timer = _start_timeout_timer(proc, stage_timeout, on_fire=timed_out)
+                        try:
+                            rc = _stream_process_output(
+                                proc,
+                                actual_cli,
+                                lf,
+                                stage_label=f"Audit Pass {pass_num}/{total_passes}: {actual_cli}",
+                                heartbeat_sec=hb_sec,
+                            )
+                        finally:
+                            if timer is not None:
+                                timer.cancel()
+                        if timed_out.is_set():
+                            lf.write(f"\n=== Audit pass {pass_num} timed out after {stage_timeout}s ({actual_cli}) ===\n".encode("utf-8"))
+                            lf.flush()
+                            rc = 124
 
-                env = os.environ.copy()
-                env["PYTHONUNBUFFERED"] = "1"
-                env["NO_COLOR"] = "1"
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(audit_cwd),
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    env=env,
-                    start_new_session=(os.name != "nt"),
-                )
-                assert proc.stdout is not None
-                hb_sec = float(cfg.get("heartbeat_sec", 30.0) or 30.0)
-                rc = _stream_process_output(
-                    proc,
-                    actual_cli,
-                    lf,
-                    stage_label=f"Audit Pass {pass_num}/{total_passes}: {actual_cli}",
-                    heartbeat_sec=hb_sec,
-                )
+                    if rc == 0:
+                        break
+                    if auto_failover:
+                        fallbacks = failover_candidates(cur_cli, roles=effective_roles(cfg), tried=tried_clis)
+                        if fallbacks:
+                            next_cli = fallbacks[0]
+                            lf.write(f"\n=== Audit failover: {cur_cli} failed (exit {rc}), retrying with {next_cli} ===\n".encode("utf-8"))
+                            lf.flush()
+                            cur_cli = next_cli
+                            cur_model = ""
+                            continue
+                    break
+
                 last_rc = rc
                 if rc != 0:
                     lf.write(f"\n=== Audit failed on pass {pass_num} (exit {rc}) ===\n".encode("utf-8"))

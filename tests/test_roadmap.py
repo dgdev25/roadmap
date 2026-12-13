@@ -2531,10 +2531,13 @@ class AuditLoopTests(unittest.TestCase):
             )
         self.assertEqual(rc, 0)
         self.assertEqual(calls, [1, 2])
-        branch = subprocess.check_output(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=self.repo, text=True
-        ).strip()
-        self.assertTrue(branch.startswith("audit/run-"), f"Expected audit branch, got {branch}")
+        # Isolated worktree keeps repo_root on its original branch while creating audit/run-*
+        branches = subprocess.check_output(
+            ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/audit/run-*"],
+            cwd=self.repo,
+            text=True,
+        ).splitlines()
+        self.assertTrue(any(b.startswith("audit/run-") for b in branches), f"Expected audit/run-* branch, got {branches}")
         log_txt = (roadmap.runs_dir_for(self.rm) / "AUDIT.log").read_text(encoding="utf-8")
         self.assertIn("Converged clean", log_txt)
         items_after = roadmap.parse_roadmap(self.rm)
