@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import threading
@@ -332,11 +333,13 @@ def _discover_claude_models() -> list[dict[str, str]]:
     api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if api_key:
         try:
+            opener = urllib.request.OpenerDirector()
+            opener.add_handler(urllib.request.HTTPSHandler(context=ssl.create_default_context()))
             req = urllib.request.Request(
                 "https://api.anthropic.com/v1/models",
                 headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
             )
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            with opener.open(req, timeout=5) as resp:
                 payload = json.loads(resp.read().decode("utf-8", errors="replace"))
                 for entry in payload.get("data", []) if isinstance(payload, dict) else []:
                     if not isinstance(entry, dict):
