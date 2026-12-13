@@ -6236,15 +6236,22 @@ if (audRunSeqBtn) {
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    if (enrichOpen) closeEnrichModal();
+    if (archivedOpen) closeArchivedModal();
+    else if (enrichOpen) closeEnrichModal();
     else if (staleOpen) closeStaleModal();
     else if (auditOpen) closeAuditModal();
     else if (agentsOpen) closeAgentsModal();
     else if (activeId) closeModal();
     return;
   }
-  if (e.key === "Tab" && (agentsOpen || activeId)) {
-    const dlg = document.getElementById(agentsOpen ? "agents-backdrop" : "modal-backdrop");
+  if (e.key === "Tab" && (archivedOpen || enrichOpen || staleOpen || auditOpen || agentsOpen || activeId)) {
+    const dlgId = archivedOpen ? "archived-backdrop"
+      : enrichOpen ? "enrich-backdrop"
+      : staleOpen ? "stale-backdrop"
+      : auditOpen ? "audit-backdrop"
+      : agentsOpen ? "agents-backdrop"
+      : "modal-backdrop";
+    const dlg = document.getElementById(dlgId);
     if (!dlg) return;
     const focusables = [...dlg.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
       .filter((el) => el.offsetParent !== null);
@@ -6279,7 +6286,7 @@ window.addEventListener("scroll", () => {
   }, 150);
 }, { passive: true });
 async function pollBoardState(force = false) {
-  if (!force && (paused || activeId || agentsOpen || auditOpen || canvasDragging)) return;
+  if (!force && (paused || activeId || agentsOpen || auditOpen || archivedOpen || canvasDragging)) return;
   if (!force && (staleOpen || enrichOpen)) return;
   const focused = document.activeElement;
   if (!force && focused && (focused.id === "search" || focused.id === "epic-select")) return;
@@ -6385,19 +6392,33 @@ function renderArchivedModal() {
     };
   });
 }
+let archivedOpen = false;
+let archivedPrevFocus = null;
+function closeArchivedModal() {
+  archivedOpen = false;
+  const bd = document.getElementById("archived-backdrop");
+  if (bd) bd.classList.remove("open");
+  if (archivedPrevFocus && typeof archivedPrevFocus.focus === "function") {
+    try { archivedPrevFocus.focus(); } catch (_) {}
+  }
+  archivedPrevFocus = null;
+}
 const archBtnEl = document.getElementById("archived-btn");
 if (archBtnEl) {
   archBtnEl.onclick = () => {
+    archivedPrevFocus = document.activeElement;
+    archivedOpen = true;
     const inp = document.getElementById("arch-search");
     if (inp) inp.value = "";
     renderArchivedModal();
     document.getElementById("archived-backdrop").classList.add("open");
+    if (inp) inp.focus();
   };
 }
 const archCloseEl = document.getElementById("arch-close");
-if (archCloseEl) archCloseEl.onclick = () => document.getElementById("archived-backdrop").classList.remove("open");
+if (archCloseEl) archCloseEl.onclick = closeArchivedModal;
 const archBackdropEl = document.getElementById("archived-backdrop");
-if (archBackdropEl) archBackdropEl.onclick = (e) => { if (e.target.id === "archived-backdrop") archBackdropEl.classList.remove("open"); };
+if (archBackdropEl) archBackdropEl.onclick = (e) => { if (e.target.id === "archived-backdrop") closeArchivedModal(); };
 const archSearchEl = document.getElementById("arch-search");
 if (archSearchEl) archSearchEl.oninput = renderArchivedModal;
 
