@@ -582,6 +582,7 @@ function renderAll(data) {
 
 let analyticsReqSeq = 0;
 let analyticsAbort = null;
+let lastAnalyticsSig = "";
 async function fetchAnalytics(force = false) {
   const seq = ++analyticsReqSeq;
   if (analyticsAbort) {
@@ -596,6 +597,9 @@ async function fetchAnalytics(force = false) {
     if (seq !== analyticsReqSeq || !r.ok) return;
     const data = await r.json();
     if (seq !== analyticsReqSeq) return;
+    const sig = JSON.stringify(data);
+    if (!force && sig === lastAnalyticsSig) return;
+    lastAnalyticsSig = sig;
     renderAll(data);
   } catch (err) {
     if (err && err.name === "AbortError") return;
