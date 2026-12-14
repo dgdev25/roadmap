@@ -47,6 +47,8 @@ test.describe("Toolbar controls", () => {
 
   test("Audit dialog opens cleanly and hides footer action buttons when no open findings or in loop modes", async ({ page, board, pageErrors }) => {
     await openBoard(page, board);
+    await page.locator("#tools-btn").click();
+    await expect(page.locator("#tools-menu")).toBeVisible();
     await page.locator("#audit-btn").click();
     await expect(page.locator("#audit-backdrop")).toHaveClass(/open/);
     await expect(page.locator("#aud-import-btn")).toBeHidden();

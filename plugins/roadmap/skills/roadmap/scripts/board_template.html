@@ -127,51 +127,59 @@
   .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
   .pulse.paused { background: var(--ink-muted); }
 
-  /* Clean Single-Row Filter Bar */
+  /* Clean Single-Row Filter & Action Bar */
   .toolbar {
-    background: var(--surface);
+    background: var(--surface-2);
     border-bottom: 1px solid var(--ink-border);
-    padding: 9px 28px;
+    padding: 8px 28px;
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 12px;
-    flex-wrap: wrap;
+    min-height: 50px;
   }
-  .filter-group {
-    display: inline-flex;
+  .tb-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .tb-right {
+    display: flex;
     align-items: center;
     gap: 8px;
-  }
-  .filter-lbl {
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--ink-muted);
+    flex-shrink: 0;
   }
   .select-wrap {
     position: relative;
     display: inline-flex;
     align-items: center;
+    min-width: 0;
   }
   .epic-select {
     appearance: none;
     -webkit-appearance: none;
-    padding: 6px 30px 6px 10px;
+    height: 32px;
+    padding: 0 28px 0 10px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--ink-border);
-    background: var(--ink-bg);
+    background: var(--surface);
     color: var(--ink);
     font: inherit;
     font-size: 12.5px;
     font-weight: 600;
     cursor: pointer;
     outline: none;
+    max-width: 210px;
+    text-overflow: ellipsis;
     transition: border-color var(--t), box-shadow var(--t), background var(--t);
   }
-  .epic-select:hover { border-color: var(--brand); background: var(--surface); }
-  .epic-select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-ring); background: var(--surface); }
+  .epic-select:hover { border-color: var(--brand); }
+  .epic-select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-ring); }
   .select-wrap svg {
     position: absolute;
-    right: 9px;
+    right: 8px;
     width: 14px;
     height: 14px;
     color: var(--ink-muted);
@@ -179,13 +187,14 @@
   }
   .v-sep {
     width: 1px;
-    height: 20px;
+    height: 18px;
     background: var(--ink-border);
     flex-shrink: 0;
   }
   .seg {
     display: inline-flex;
     align-items: center;
+    height: 32px;
     background: var(--ink-bg);
     border: 1px solid var(--ink-border);
     border-radius: var(--radius-sm);
@@ -199,7 +208,8 @@
     font: inherit;
     font-size: 12px;
     font-weight: 600;
-    padding: 4px 10px;
+    height: 26px;
+    padding: 0 9px;
     border-radius: 4px;
     cursor: pointer;
     display: inline-flex;
@@ -213,13 +223,7 @@
     background: var(--surface);
     color: var(--brand);
     border-color: var(--ink-border);
-    box-shadow: 0 1px 2px rgba(36,50,61,.06);
-  }
-  .toolbar-right {
-    margin-left: auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 14px;
+    box-shadow: 0 1px 2px rgba(36,50,61,.08);
   }
   .toggle-lbl {
     display: inline-flex;
@@ -233,8 +237,8 @@
   }
   .toggle-switch {
     position: relative;
-    width: 30px;
-    height: 17px;
+    width: 28px;
+    height: 16px;
     border-radius: 999px;
     background: var(--ink-border);
     border: 0;
@@ -248,32 +252,230 @@
     position: absolute;
     top: 2px;
     left: 2px;
-    width: 13px;
-    height: 13px;
+    width: 12px;
+    height: 12px;
     border-radius: 50%;
     background: #fff;
-    box-shadow: 0 1px 2px rgba(0,0,0,.18);
+    box-shadow: 0 1px 2px rgba(0,0,0,.22);
     transition: transform var(--t);
   }
   .toggle-switch[aria-checked="true"] { background: var(--brand); }
-  .toggle-switch[aria-checked="true"]::after { transform: translateX(13px); }
+  .toggle-switch[aria-checked="true"]::after { transform: translateX(12px); }
   .result-meta {
-    font-size: 12px;
+    font-size: 11.5px;
+    font-weight: 600;
     color: var(--ink-muted);
     font-variant-numeric: tabular-nums;
+    padding: 0 4px;
+    white-space: nowrap;
   }
   .clear-link {
     border: 0;
     background: none;
-    padding: 0;
+    padding: 2px 4px;
+    border-radius: 4px;
     font: inherit;
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
     color: var(--brand);
     cursor: pointer;
   }
   .clear-link:hover { text-decoration: underline; }
   .clear-link[hidden] { display: none; }
+
+  /* Toolbar Compact Buttons & Tools Popover */
+  .tb-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 11px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--ink-border);
+    background: var(--surface);
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all var(--t);
+    white-space: nowrap;
+  }
+  .tb-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .tb-btn:hover { border-color: var(--brand); color: var(--brand); }
+  .tb-btn[aria-expanded="true"] {
+    border-color: var(--brand);
+    background: var(--brand-light);
+    color: var(--brand);
+  }
+  .tb-btn-primary {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: #fff;
+    padding: 0 13px;
+    box-shadow: 0 1px 3px rgba(24,104,219,.28);
+  }
+  .tb-btn-primary:hover {
+    background: var(--brand-hover);
+    border-color: var(--brand-hover);
+    color: #fff;
+  }
+  .tools-count-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    background: var(--park-bg);
+    color: var(--park);
+  }
+  .tools-count-pill[hidden] { display: none; }
+  .menu-wrap { position: relative; }
+  .tools-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    width: 300px;
+    background: var(--surface);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-md);
+    padding: 6px;
+    z-index: 300;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .tools-menu[hidden] { display: none; }
+  .menu-section-lbl {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    padding: 6px 9px 4px;
+  }
+  .menu-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 9px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--t);
+  }
+  .menu-item[hidden] { display: none; }
+  .menu-item:hover { background: var(--ink-bg); }
+  .menu-item:disabled { opacity: .6; cursor: progress; }
+  .menu-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    margin-top: 1px;
+    background: var(--ink-bg);
+    color: var(--ink-2);
+    border: 1px solid var(--ink-border);
+  }
+  .menu-icon.amber { background: var(--amber-bg); color: var(--amber); border-color: rgba(252,211,77,.25); }
+  .menu-icon.purple { background: var(--park-bg); color: var(--park); border-color: rgba(196,181,253,.28); }
+  .menu-icon.blue { background: var(--brand-light); color: var(--brand); border-color: var(--brand-ring); }
+  .menu-icon svg { width: 14px; height: 14px; }
+  .menu-body { flex: 1; min-width: 0; }
+  .menu-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .menu-title { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+  .menu-desc { font-size: 11.5px; color: var(--ink-muted); line-height: 1.35; margin-top: 1px; }
+  .menu-divider { height: 1px; background: var(--ink-border); margin: 4px 6px; }
+  .menu-divider[hidden] { display: none; }
+  .menu-badge {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--park-bg);
+    color: var(--park);
+  }
+  .menu-badge[hidden] { display: none; }
+  .menu-badge.neutral { background: var(--gray-bg); color: var(--gray); }
+
+  /* Unified Pipeline Capsule (Agents + Auto-Start) */
+  .pipeline-capsule {
+    display: inline-flex;
+    align-items: center;
+    height: 32px;
+    background: var(--surface);
+    border: 1px solid var(--ink-border);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+  }
+  .capsule-agents {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 100%;
+    padding: 0 10px;
+    background: transparent;
+    border: 0;
+    border-right: 1px solid var(--ink-border);
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--t), color var(--t);
+    white-space: nowrap;
+  }
+  .capsule-agents:hover { background: var(--brand-light); color: var(--brand); }
+  .capsule-agents svg { width: 13px; height: 13px; color: var(--brand); flex-shrink: 0; }
+  .agents-chain {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+    font-weight: 500;
+  }
+  .agents-chain:empty { display: none; }
+  .capsule-agents:hover .agents-chain { color: var(--brand); }
+  .capsule-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 100%;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+    transition: background var(--t), color var(--t);
+  }
+  .capsule-toggle:hover { background: var(--ink-bg); }
+  .capsule-toggle:has(.toggle-switch[aria-checked="true"]) {
+    background: var(--green-bg);
+    color: var(--green);
+  }
+  .capsule-toggle .toggle-switch[aria-checked="true"] { background: var(--green); }
+  @media (max-width: 1180px) {
+    .toolbar { flex-wrap: wrap; }
+    .agents-chain { display: none; }
+  }
 
   /* Compact KPI Strip */
   .kpi-strip {
@@ -1062,42 +1264,106 @@
   </div>
 </header>
 
-<section class="toolbar" aria-label="Filters">
-  <div class="filter-group">
-    <label class="filter-lbl" for="epic-select">Epic</label>
+<section class="toolbar" aria-label="Filters and actions">
+  <div class="tb-left">
     <div class="select-wrap">
       <select id="epic-select" class="epic-select" aria-label="Filter by epic"></select>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </div>
-  </div>
-  <span class="v-sep" aria-hidden="true"></span>
-  <div class="seg" id="quick-seg" role="tablist" aria-label="Ticket filters"></div>
-  <div class="toolbar-right">
-    <button type="button" class="btn btn-primary" id="add-ticket-btn" title="Quick-add a new ticket to ROADMAP.md">+ Add</button>
-    <button type="button" class="btn btn-audit-entry" id="audit-btn" title="Run a standalone read-only codebase audit and import findings into ROADMAP.md">
-      <span id="audit-btn-lbl">Audit Repo</span>
-    </button>
-    <button type="button" class="btn" id="reseq-btn" title="Wire missing [depends:] edges across open tickets by shared files/modules and build phase (Shift+Click to also run Planner LLM semantic pass)">
-      <span id="reseq-btn-lbl">Re-sequence</span>
-    </button>
-    <button type="button" class="btn" id="stale-btn" title="Scan open tickets against git history and repo files for already-shipped or obsolete items (Shift+Click to also run Planner LLM review)">
-      <span id="stale-btn-lbl">Check Stale</span>
-    </button>
-    <button type="button" class="btn btn-enrich" id="enrich-btn" title="Select basic open tickets and enrich them into User Story, Technical Context, Files, Verify, and Guardrails via the Planner LLM">
-      <span id="enrich-btn-lbl">✦ Enrich</span>
-      <span class="enrich-pill" id="enrich-cnt-pill" hidden>0</span>
-    </button>
-    <button type="button" class="btn btn-agents" id="agents-btn" title="Configure Planner, Builder, Tester, and Auditor settings">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/></svg>
-      <span id="agents-btn-lbl">Agents</span>
-    </button>
-    <label class="toggle-lbl" for="auto-start-btn" title="Automatically promote the next ready ticket when the current one finishes">
-      <button type="button" role="switch" aria-checked="false" id="auto-start-btn" class="toggle-switch"></button>
-      Auto-Start
-    </label>
+    <span class="v-sep" aria-hidden="true"></span>
+    <div class="seg" id="quick-seg" role="tablist" aria-label="Ticket filters"></div>
     <span class="result-meta" id="result-meta"></span>
     <button type="button" class="clear-link" id="clear-filters" hidden>Reset</button>
-    <button type="button" class="btn" id="archived-btn" hidden title="View archived tickets (hidden from board, kept in ROADMAP.md for history scanning)" style="padding:4px 9px;font-size:11.5px;color:var(--ink-muted);">Archived (0)</button>
+  </div>
+
+  <div class="tb-right">
+    <div class="menu-wrap">
+      <button type="button" class="tb-btn" id="tools-btn" aria-haspopup="menu" aria-expanded="false" title="Backlog maintenance tools (Audit, Enrich, Re-sequence, Check Stale, Archived)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+        <span>Tools</span>
+        <span class="tools-count-pill" id="tools-enrich-pill" hidden>0</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:12px;height:12px;margin-left:-2px;color:var(--ink-muted)"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+
+      <div class="tools-menu" id="tools-menu" role="menu" hidden>
+        <div class="menu-section-lbl">Backlog Maintenance</div>
+
+        <button type="button" class="menu-item" id="audit-btn" role="menuitem" title="Run a standalone read-only codebase audit and import findings into ROADMAP.md">
+          <span class="menu-icon amber">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+          </span>
+          <span class="menu-body">
+            <span class="menu-row"><span class="menu-title" id="audit-btn-lbl">Audit Repo</span></span>
+            <span class="menu-desc">Read-only scan, bug-fix loop, or sweep loop</span>
+          </span>
+        </button>
+
+        <button type="button" class="menu-item" id="enrich-btn" role="menuitem" title="Select basic open tickets and enrich them into User Story, Technical Context, Files, Verify, and Guardrails via the Planner LLM">
+          <span class="menu-icon purple">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+          </span>
+          <span class="menu-body">
+            <span class="menu-row">
+              <span class="menu-title" id="enrich-btn-lbl">Enrich Tickets</span>
+              <span class="menu-badge" id="enrich-cnt-pill" hidden>0</span>
+            </span>
+            <span class="menu-desc">Expand one-liners with User Story &amp; verify steps</span>
+          </span>
+        </button>
+
+        <button type="button" class="menu-item" id="reseq-btn" role="menuitem" title="Wire missing [depends:] edges across open tickets by shared files/modules and build phase (Shift+Click to also run Planner LLM semantic pass)">
+          <span class="menu-icon blue">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          </span>
+          <span class="menu-body">
+            <span class="menu-row"><span class="menu-title" id="reseq-btn-lbl">Re-sequence Dependencies</span></span>
+            <span class="menu-desc">Auto-wire [depends:] edges · Shift+Click for LLM</span>
+          </span>
+        </button>
+
+        <button type="button" class="menu-item" id="stale-btn" role="menuitem" title="Scan open tickets against git history and repo files for already-shipped or obsolete items (Shift+Click to also run Planner LLM review)">
+          <span class="menu-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          </span>
+          <span class="menu-body">
+            <span class="menu-row"><span class="menu-title" id="stale-btn-lbl">Check Stale Tickets</span></span>
+            <span class="menu-desc">Match open items against recent git commits</span>
+          </span>
+        </button>
+
+        <div class="menu-divider" id="archived-divider" hidden></div>
+
+        <button type="button" class="menu-item" id="archived-btn" role="menuitem" hidden title="View archived tickets (hidden from board, kept in ROADMAP.md for history scanning)">
+          <span class="menu-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>
+          </span>
+          <span class="menu-body">
+            <span class="menu-row">
+              <span class="menu-title">Archived Tickets</span>
+              <span class="menu-badge neutral" id="archived-cnt-pill">0</span>
+            </span>
+            <span class="menu-desc">Hidden from board, retained for stale checks</span>
+          </span>
+        </button>
+      </div>
+    </div>
+
+    <div class="pipeline-capsule">
+      <button type="button" class="capsule-agents" id="agents-btn" title="Configure Planner, Builder, Tester, and Auditor settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/></svg>
+        <span id="agents-btn-lbl">Agents</span>
+        <span class="agents-chain" id="agents-chain-lbl"></span>
+      </button>
+      <label class="capsule-toggle" for="auto-start-btn" title="Automatically promote the next ready ticket when the current one finishes">
+        <button type="button" role="switch" aria-checked="false" id="auto-start-btn" class="toggle-switch"></button>
+        <span>Auto-Start</span>
+      </label>
+    </div>
+
+    <button type="button" class="tb-btn tb-btn-primary" id="add-ticket-btn" title="Quick-add a new ticket to ROADMAP.md">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 5v14M5 12h14"/></svg>
+      <span>Add Ticket</span>
+    </button>
   </div>
 </section>
 <div id="toast" role="status" aria-live="polite" aria-atomic="true" style="display:none;position:fixed;bottom:18px;right:18px;z-index:400;background:var(--surface);border:1px solid var(--brand);color:var(--ink);padding:10px 14px;border-radius:var(--radius);box-shadow:var(--shadow-md);font-size:12.5px;max-width:420px;"></div>
@@ -1864,6 +2130,35 @@ document.getElementById("clear-filters").onclick = () => {
   document.getElementById("search").value = "";
   render();
 };
+(function initToolsMenu() {
+  const btn = document.getElementById("tools-btn");
+  const menu = document.getElementById("tools-menu");
+  if (!btn || !menu) return;
+  function closeToolsMenu() {
+    if (!menu.hidden) {
+      menu.hidden = true;
+      btn.setAttribute("aria-expanded", "false");
+    }
+  }
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = menu.hidden;
+    menu.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
+  });
+  document.addEventListener("click", (e) => {
+    if (!menu.hidden && !menu.contains(e.target) && !btn.contains(e.target)) closeToolsMenu();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !menu.hidden) {
+      closeToolsMenu();
+      btn.focus();
+    }
+  });
+  menu.addEventListener("click", (e) => {
+    if (e.target.closest(".menu-item")) closeToolsMenu();
+  });
+})();
 document.getElementById("theme-btn").onclick = () => {
   const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", next);
@@ -2246,13 +2541,23 @@ let enrichLastIds = [];
 
 function updateEnrichToolbarBadge() {
   const pill = document.getElementById("enrich-cnt-pill");
-  if (!pill) return;
+  const toolsPill = document.getElementById("tools-enrich-pill");
   const n = ITEMS.filter((i) => i && i.needs_enrichment && i.status !== "done" && i.status !== "archived").length;
-  if (n > 0) {
-    pill.textContent = String(n);
-    pill.hidden = false;
-  } else {
-    pill.hidden = true;
+  if (pill) {
+    if (n > 0) {
+      pill.textContent = `${n} thin`;
+      pill.hidden = false;
+    } else {
+      pill.hidden = true;
+    }
+  }
+  if (toolsPill) {
+    if (n > 0) {
+      toolsPill.textContent = String(n);
+      toolsPill.hidden = false;
+    } else {
+      toolsPill.hidden = true;
+    }
   }
 }
 
@@ -2823,9 +3128,12 @@ function renderToolbar(shownCount) {
   const hasFilters = activeEpic !== "all" || activeQuick !== "all" || searchQ !== "";
   document.getElementById("clear-filters").hidden = !hasFilters;
   const archBtn = document.getElementById("archived-btn");
+  const archDiv = document.getElementById("archived-divider");
+  const archPill = document.getElementById("archived-cnt-pill");
   if (archBtn) {
     archBtn.hidden = archivedCount === 0;
-    archBtn.textContent = `Archived (${archivedCount})`;
+    if (archDiv) archDiv.hidden = archivedCount === 0;
+    if (archPill) archPill.textContent = String(archivedCount);
   }
 }
 
@@ -5132,7 +5440,9 @@ function updateAgentsBtnLabel() {
   if (currentRoles.builder && currentRoles.builder !== "none") chain.push(currentRoles.builder);
   if (currentRoles.tester && currentRoles.tester !== "none") chain.push(currentRoles.tester);
   const el = document.getElementById("agents-btn-lbl");
-  if (el) el.textContent = chain.length ? `Agents: ${chain.join(" → ")}` : "Agents";
+  const chainEl = document.getElementById("agents-chain-lbl");
+  if (el) el.textContent = "Agents";
+  if (chainEl) chainEl.textContent = chain.join(" → ");
 }
 
 function populateAgentSelect(sel, allowNone, selectedVal) {
