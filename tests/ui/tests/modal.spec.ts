@@ -119,4 +119,56 @@ test.describe("Ticket modal", () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test("title-only ticket Enrich button launches Enrich flow; saving reopens modal with only green Run", async ({ page, board, pageErrors }) => {
+    await page.route("**/api/enrich/draft", async (route) => {
+      const body = route.request().postDataJSON();
+      expect(body).toEqual({ ids: ["AA-07"] });
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          cli: "claude",
+          drafts: [
+            {
+              id: "AA-07",
+              title: "Harden CSP headers",
+              status_check: "open",
+              story: "Enforce nonce-based CSP headers on all board endpoints.",
+              technical_context: ["Send per-response nonces on inline script and style tags."],
+              files: ["plugins/roadmap/skills/roadmap/scripts/roadmap_pkg/server.py"],
+              verify: "Run Playwright security spec.",
+              guardrails: "Do not allow unsafe-inline.",
+              criteria: ["Zero CSP violations on board load"],
+            },
+          ],
+        }),
+      });
+    });
+
+    await openBoard(page, board);
+    await card(page, "AA-07").click();
+
+    const enrichBtn = page.locator("#m-actions button.btn-enrich");
+    await expect(enrichBtn).toHaveText("Enrich");
+    await expect(page.locator("#m-actions button.btn-approve")).toHaveCount(0);
+    await expect(page.locator("#m-actions button", { hasText: "Done" })).toHaveClass(/btn-done-soft/);
+
+    // Clicking Enrich immediately launches /api/enrich/draft and opens the Enrich review modal.
+    await enrichBtn.click();
+    await expect(page.locator("#enrich-backdrop")).toHaveClass(/open/);
+    await expect(page.locator("#enrich-body")).toContainText("Enforce nonce-based CSP headers");
+
+    // Saving the enrichment writes ROADMAP.md and automatically reopens AA-07 with only a green "Run" button.
+    await page.locator("#enrich-apply").click();
+    await expect(page.locator("#enrich-backdrop")).not.toHaveClass(/open/);
+    await expect(page.locator("#modal-backdrop")).toHaveClass(/open/);
+    await expect(page.locator("#m-title")).toContainText("Harden CSP headers");
+
+    const runBtn = page.locator("#m-actions button.btn-approve");
+    await expect(runBtn).toHaveText("Run");
+    await expect(page.locator("#m-actions button", { hasText: /Enrich/ })).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+  });
 });

@@ -1048,12 +1048,28 @@
   .hitl-input { width: 100%; min-height: 54px; resize: vertical; background: var(--surface); color: var(--ink); border: 1px solid var(--ink-border); border-radius: var(--radius-sm); padding: 8px 10px; font: inherit; font-size: 12.5px; }
   .hitl-input:focus { outline: none; border-color: var(--brand); }
   .hitl-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .btn-approve { background: #16A34A; border-color: #16A34A; color: #fff; }
+  .btn-approve { background: #16A34A; border-color: #16A34A; color: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.18), inset 0 1px 0 rgba(255,255,255,0.14); }
   .btn-approve:hover:not(:disabled) { background: #15803D; border-color: #15803D; color: #fff; }
   .btn-block { background: #DC2626; border-color: #DC2626; color: #fff; }
   .btn-block:hover:not(:disabled) { background: #B91C1C; border-color: #B91C1C; color: #fff; }
   .btn-done { background: #1868DB; border-color: #1868DB; color: #fff; }
   .btn-done:hover:not(:disabled) { background: #1458BA; border-color: #1458BA; color: #fff; }
+  .btn-done-soft { background: var(--brand-light); border-color: rgba(76,154,255,0.34); color: var(--brand); }
+  .btn-done-soft:hover:not(:disabled) { background: rgba(76,154,255,0.22); border-color: var(--brand); color: var(--ink); }
+  .btn-ghost { background: transparent; border-color: transparent; color: var(--ink-muted); }
+  .btn-ghost:hover:not(:disabled) { background: var(--surface-2); border-color: var(--ink-border); color: var(--ink); }
+  .btn-danger-soft { background: transparent; border-color: transparent; color: var(--ink-muted); }
+  .btn-danger-soft:hover:not(:disabled) { background: var(--red-bg); border-color: rgba(248,113,113,0.34); color: var(--red); }
+  .btn-icon { width: 32px; padding: 0; justify-content: center; }
+  .m-act-divider { width: 1px; height: 18px; background: var(--ink-border); margin: 0 4px; flex-shrink: 0; align-self: center; }
+  .modal-footer .btn { height: 32px; padding: 0 11px; }
+  .modal-footer .btn.btn-icon { width: 32px; padding: 0; }
+  .modal-footer .btn svg { width: 14px; height: 14px; flex-shrink: 0; stroke-width: 1.9; }
+  .seg-group { display: inline-flex; align-items: center; border-radius: var(--radius-sm); border: 1px solid var(--ink-border); background: var(--surface-2); overflow: hidden; }
+  .seg-group .btn { border: none; border-radius: 0; height: 30px; background: transparent; }
+  .seg-group .btn + .btn { border-left: 1px solid var(--ink-border); }
+  .seg-group .btn:hover:not(:disabled) { background: var(--surface); color: var(--ink); }
+  .btn-progressive { transition: background 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 180ms ease; }
   .btn:disabled, .jira-status-sel:disabled { opacity: 0.45; cursor: not-allowed; }
   .btn[hidden] { display: none; }
   /* Tabbed Settings & Standalone Audit modal */
@@ -1430,9 +1446,9 @@
     <div class="modal-body" id="m-body"></div>
     <div id="m-inline-err" role="alert" style="display:none;margin:0 20px 10px;padding:10px 13px;border-radius:var(--radius-sm);background:var(--red-bg);border:1px solid rgba(239,68,68,0.45);color:var(--red);font-size:12px;line-height:1.45;white-space:pre-wrap;font-family:var(--mono);"></div>
     <div class="modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
-      <div style="display:flex;gap:6px;flex-wrap:wrap;" id="m-actions"></div>
-      <div style="display:flex;gap:8px;">
-        <button class="btn" id="m-prev" type="button">Previous</button>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;" id="m-actions"></div>
+      <div class="seg-group" id="m-nav" aria-label="Ticket navigation">
+        <button class="btn btn-icon" id="m-prev" type="button" aria-label="Previous ticket" title="Previous ticket"></button>
         <button class="btn" id="m-next" type="button">Next in Dev Order</button>
       </div>
     </div>
@@ -2779,6 +2795,8 @@ function renderEnrichModalBody() {
   syncEnrichFooter();
 }
 
+let enrichReturnTicketId = null;
+
 function closeEnrichModal() {
   enrichOpen = false;
   document.getElementById("enrich-backdrop").classList.remove("open");
@@ -2790,6 +2808,7 @@ async function openEnrichModal(preselectIds = null) {
     return;
   }
   enrichOpen = true;
+  enrichReturnTicketId = null;
   enrichStep = 1;
   enrichBusy = true;
   enrichError = "";
@@ -2898,6 +2917,11 @@ async function applyEnrichDrafts({ runNow = false } = {}) {
         }
       } else {
         showToast(`Added ${applied.length} enriched ticket${applied.length === 1 ? "" : "s"} to backlog: ${applied.join(", ")}.`);
+        const returnId = enrichReturnTicketId;
+        enrichReturnTicketId = null;
+        if (returnId && applied.some((a) => String(a).toUpperCase() === String(returnId).toUpperCase())) {
+          openModal(returnId);
+        }
       }
     } else {
       showToast((d && d.error) || "Could not save enrichments.", "danger");
@@ -5062,19 +5086,44 @@ function openModal(id, preferredTab) {
   if (actionsEl) {
     actionsEl.innerHTML = "";
     if (location.protocol === "http:" || location.protocol === "https:") {
+      const makeIcon = (d, filled = false) => {
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("fill", filled ? "currentColor" : "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("aria-hidden", "true");
+        const path = document.createElementNS(ns, "path");
+        path.setAttribute("d", d);
+        svg.appendChild(path);
+        return svg;
+      };
+      const ICON_SPARKLE = "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z";
+      const ICON_PLAY = "M6 4l14 8-14 8V4z";
+      const ICON_CHECK = "M20 6L9 17l-5-5";
+      const addDivider = () => {
+        const div = document.createElement("span");
+        div.className = "m-act-divider";
+        div.setAttribute("aria-hidden", "true");
+        actionsEl.appendChild(div);
+      };
       const addAction = (label, cls, handler, opts = {}) => {
         const b = document.createElement("button");
         b.type = "button";
-        b.className = "btn " + cls;
-        b.textContent = label;
+        b.className = ("btn " + cls).trim();
+        if (opts.icon) b.appendChild(makeIcon(opts.icon, Boolean(opts.iconFilled)));
+        const span = document.createElement("span");
+        span.textContent = label;
+        b.appendChild(span);
         if (opts.disabled) b.disabled = true;
         if (opts.title) b.title = opts.title;
         b.onclick = async () => {
           if (b.disabled) return;
           b.disabled = true;
-          try { await handler(); } finally { if (!opts.disabled) b.disabled = false; }
+          try { await handler(b, span); } finally { if (!opts.disabled) b.disabled = false; }
         };
         actionsEl.appendChild(b);
+        return b;
       };
       const runningLock = isRunningHere
         ? { disabled: true, title: "Agent is running — cancel the run first to change status" }
@@ -5129,12 +5178,25 @@ function openModal(id, preferredTab) {
               });
             }
           } else if (isTitleOnlyHere && !stoppedStageLabel) {
-            addAction("✦ Enrich & Run", "btn-approve", () => startTicketById(it), {
-              title: "This ticket only has a title — runs Enrich first to check staleness and draft structured context before starting",
+            addAction("Enrich", "btn-enrich btn-progressive", async () => {
+              enrichReturnTicketId = it.id;
+              closeModal();
+              await runEnrichDraft([it.id]);
+            }, {
+              icon: ICON_SPARKLE,
+              title: "This ticket only has a title — run Enrich to check staleness and draft structured context before running",
+            });
+          } else if (stoppedStageLabel) {
+            addAction(`Resume from ${stoppedStageLabel}`, "btn-approve", () => startTicketById(it), {
+              icon: ICON_PLAY,
+              iconFilled: true,
             });
           } else {
-            const startLabel = stoppedStageLabel ? `Resume from ${stoppedStageLabel}` : "Run Ticket";
-            addAction(startLabel, "btn-approve", () => startTicketById(it));
+            addAction("Run", "btn-approve", () => startTicketById(it), {
+              icon: ICON_PLAY,
+              iconFilled: true,
+              title: "Run this enriched ticket",
+            });
           }
         } else if (it.status === "done" && inChain) {
           const nextReadyDep = nextDeps.find((x) => x.status !== "done" && (!x.waiting_on || x.waiting_on.length === 0));
@@ -5172,13 +5234,15 @@ function openModal(id, preferredTab) {
             }
           }
         }
-        if (it.status !== "done" && !isRunningHere && !(isTitleOnlyHere && !earliestUnmet && !stoppedStageLabel)) {
-          addAction("✦ Enrich", "btn-enrich", async () => {
-            closeModal();
-            await runEnrichDraft([it.id]);
+        if (actionsEl.childElementCount > 0) addDivider();
+        if (it.status !== "done") {
+          addAction("Done", "btn-done-soft", () => setStatus("done", "Done"), {
+            ...runningLock,
+            icon: ICON_CHECK,
+            title: runningLock.title || "Mark ticket Done",
           });
         }
-        addAction("Edit", "", () => {
+        addAction("Edit", "btn-ghost", () => {
           const existing = document.getElementById("inline-edit-panel");
           if (existing) { existing.remove(); return; }
           const panel = document.createElement("form");
@@ -5228,11 +5292,10 @@ function openModal(id, preferredTab) {
             }
           };
         }, runningLock);
-        if (it.status === "parked") addAction("Unpark", "", () => setStatus("todo", "To Do"), runningLock);
-        else if (it.status !== "done") addAction("Park", "", () => setStatus("parked", "Parked"), runningLock);
-        if (it.status !== "blocked" && it.status !== "done") addAction("Block", "btn-block", showBlockForm, runningLock);
-        if (it.status !== "done") addAction("Mark Done", "btn-done", () => setStatus("done", "Done"), runningLock);
-        addAction("Archive", "", () => setStatus("archived", "Archived"), runningLock);
+        if (it.status === "parked") addAction("Unpark", "btn-ghost", () => setStatus("todo", "To Do"), runningLock);
+        else if (it.status !== "done") addAction("Park", "btn-ghost", () => setStatus("parked", "Parked"), runningLock);
+        if (it.status !== "blocked" && it.status !== "done") addAction("Block", "btn-danger-soft", showBlockForm, runningLock);
+        addAction("Archive", "btn-ghost", () => setStatus("archived", "Archived"), runningLock);
         if (inChain) {
           const lbl = document.createElement("label");
           lbl.className = "toggle-lbl";
@@ -5278,11 +5341,34 @@ function openModal(id, preferredTab) {
   const { prereqs: navPrereqs, nextDeps: navNextDeps, inChain: navInChain } = chainInfo;
   const prevBtn = document.getElementById("m-prev");
   const nextBtn = document.getElementById("m-next");
+  const setNavIconBtn = (btn, label, iconPath, iconRight) => {
+    btn.textContent = "";
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("aria-hidden", "true");
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", iconPath);
+    svg.appendChild(p);
+    if (!label) {
+      btn.appendChild(svg);
+    } else if (iconRight) {
+      btn.appendChild(document.createTextNode(label));
+      btn.appendChild(svg);
+    } else {
+      btn.appendChild(svg);
+      btn.appendChild(document.createTextNode(label));
+    }
+  };
   if (navInChain) {
     const prevChain = navPrereqs.find((p) => p.status !== "done") || null;
     const nextChain = navNextDeps[0] || null;
+    prevBtn.classList.remove("btn-icon");
     prevBtn.hidden = !prevChain;
     prevBtn.textContent = prevChain ? `← ${prevChain.id}` : "Previous";
+    prevBtn.removeAttribute("aria-label");
     prevBtn.disabled = !prevChain;
     prevBtn.title = prevChain ? `Previous open ticket in dependency chain: ${prevChain.id}` : "";
     prevBtn.onclick = () => prevChain && openModal(prevChain.id);
@@ -5292,13 +5378,15 @@ function openModal(id, preferredTab) {
     nextBtn.title = nextChain ? `Next in dependency chain: ${nextChain.id}` : "End of dependency chain";
     nextBtn.onclick = () => nextChain && openModal(nextChain.id);
   } else {
+    prevBtn.classList.add("btn-icon");
     prevBtn.hidden = false;
-    prevBtn.textContent = "Previous";
-    prevBtn.title = "";
+    setNavIconBtn(prevBtn, "", "M15 18l-6-6 6-6", false);
+    prevBtn.setAttribute("aria-label", "Previous ticket");
+    prevBtn.title = "Previous ticket";
     prevBtn.disabled = idx === 0;
     prevBtn.onclick = () => idx > 0 && openModal(ITEMS[idx - 1].id);
     nextBtn.hidden = false;
-    nextBtn.textContent = "Next in Dev Order";
+    setNavIconBtn(nextBtn, "Next in Dev Order", "M9 18l6-6-6-6", true);
     nextBtn.title = "";
     nextBtn.disabled = idx === ITEMS.length - 1;
     nextBtn.onclick = () => idx < ITEMS.length - 1 && openModal(ITEMS[idx + 1].id);
