@@ -174,26 +174,19 @@ def _compute_agent_stats(roadmap_path: Path, run_statuses: dict[str, dict], role
     for _tid, info in (run_statuses or {}).items():
         if not isinstance(info, dict):
             continue
-        st = str(info.get("stage", "") or "builder").strip().lower()
-        if st not in buckets:
-            st = "builder"
-        b = buckets[st]
-        b["runs"] += 1
+        raw_st = str(info.get("stage", "") or "").strip().lower()
+        st = raw_st if raw_st in buckets else "builder"
         state = str(info.get("state", "")).lower()
-        if state == "awaiting_approval":
-            b["pauses"] += 1
-            b["passed"] += 1
-        elif state == "failed":
-            b["failed"] += 1
-        else:
-            b["passed"] += 1
+
         sdurs = info.get("stage_durations")
+        susage = info.get("stage_usage")
+        executed: set[str] = set()
         if isinstance(sdurs, dict):
             for sname, sec in sdurs.items():
                 sk = str(sname).strip().lower()
                 if sk in buckets and isinstance(sec, (int, float)) and sec >= 0:
                     buckets[sk]["durs"].append(float(sec))
-        susage = info.get("stage_usage")
+                    executed.add(sk)
         if isinstance(susage, dict):
             for sname, u in susage.items():
                 sk = str(sname).strip().lower()
@@ -201,11 +194,46 @@ def _compute_agent_stats(roadmap_path: Path, run_statuses: dict[str, dict], role
                     if isinstance(u.get("cost_usd"), (int, float)):
                         buckets[sk]["cost_usd"] += max(0.0, float(u["cost_usd"]))
                     buckets[sk]["tokens"] += int(u.get("input_tokens") or 0) + int(u.get("output_tokens") or 0)
-    # Check audit log presence as 1 run if audit log exists
-    audit_log = runs_dir_for(roadmap_path) / "AUDIT.log"
-    if audit_log.exists() and buckets["auditor"]["runs"] == 0:
-        buckets["auditor"]["runs"] = 1
-        buckets["auditor"]["passed"] = 1
+                    executed.add(sk)
+
+        if state in ("failed", "awaiting_approval"):
+            for prev_s in executed:
+                if prev_s != st:
+                    buckets[prev_s]["runs"] += 1
+                    buckets[prev_s]["passed"] += 1
+            b = buckets[st]
+            b["runs"] += 1
+            if state == "awaiting_approval":
+                b["pauses"] += 1
+                b["passed"] += 1
+            else:
+                b["failed"] += 1
+        elif executed:
+            for done_s in executed:
+                buckets[done_s]["runs"] += 1
+                buckets[done_s]["passed"] += 1
+        else:
+            b = buckets[st]
+            b["runs"] += 1
+            b["passed"] += 1
+    # Count audit runs from docs/audits/audit-*.md when present, else AUDIT.log fallback
+    repo_root = roadmap_path.resolve().parent
+    audits_dir = repo_root / "docs" / "audits"
+    audit_count = 0
+    if audits_dir.is_dir() and not audits_dir.is_symlink():
+        try:
+            if audits_dir.resolve().is_relative_to(repo_root):
+                audit_count = sum(1 for p in audits_dir.glob("audit-*.md") if p.is_file() and not p.is_symlink())
+        except OSError:
+            audit_count = 0
+    if audit_count > 0 and buckets["auditor"]["runs"] == 0:
+        buckets["auditor"]["runs"] = audit_count
+        buckets["auditor"]["passed"] = audit_count
+    else:
+        audit_log = runs_dir_for(roadmap_path) / "AUDIT.log"
+        if audit_log.exists() and buckets["auditor"]["runs"] == 0:
+            buckets["auditor"]["runs"] = 1
+            buckets["auditor"]["passed"] = 1
 
     out: list[dict] = []
     for s in stages_order:

@@ -178,6 +178,34 @@ class AuditRun4SecurityTests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_compute_agent_stats_credits_all_executed_stages(self) -> None:
+        from _support import RoadmapCli
+        from roadmap_pkg import analytics
+
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [x] `RM-01` Shipped\n")
+            run_statuses = {
+                "RM-01": {
+                    "state": "completed",
+                    "stage": None,
+                    "stage_durations": {"planner": 12.0, "builder": 45.0, "tester": 18.0},
+                    "stage_usage": {
+                        "planner": {"input_tokens": 100, "output_tokens": 50, "cost_usd": 0.01},
+                        "builder": {"input_tokens": 200, "output_tokens": 100, "cost_usd": 0.02},
+                        "tester": {"input_tokens": 150, "output_tokens": 40, "cost_usd": 0.015},
+                    },
+                }
+            }
+            stats = {row["stage"].lower(): row for row in analytics._compute_agent_stats(cli.roadmap, run_statuses, {})}
+            self.assertEqual(stats["planner"]["runs"], 1)
+            self.assertEqual(stats["builder"]["runs"], 1)
+            self.assertEqual(stats["tester"]["runs"], 1)
+            self.assertEqual(stats["planner"]["pass_rate"], 100)
+            self.assertEqual(stats["tester"]["pass_rate"], 100)
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
