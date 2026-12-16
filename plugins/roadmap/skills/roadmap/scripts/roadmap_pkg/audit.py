@@ -13,31 +13,21 @@ from pathlib import Path
 
 from . import ROADMAP_SCRIPT, SKILL_ROOT, resolve_override
 from .cli_models import (
-    git_exe,
     _sanitize_model_id,
     command_for_cli,
-    detect_installed_clis,
     effective_audit_config,
-    effective_models,
     effective_roles,
     failover_candidates,
+    git_exe,
 )
 from .git_ops import (
     _is_safe_worktree_path,
     is_git_repo,
-    worktree_branch_for,
-    worktree_path_for,
 )
 from .parser import (
-    CHECKBOX_RE,
     RoadmapItem,
     _clean_display_title,
-    _extract_blocked_block,
-    _extract_completed_block,
-    _extract_structured_sections,
     _split_file_loc_list,
-    analyze_dependencies,
-    derive_project_prefix,
     next_ticket_prefix_and_num,
     parse_roadmap,
     set_item_status,
