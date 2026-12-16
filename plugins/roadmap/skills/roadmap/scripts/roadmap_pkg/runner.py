@@ -55,22 +55,31 @@ def server_state_path(roadmap_path: Path) -> Path:
     return user_state_dir_for(roadmap_path) / "server.json"
 
 
-def _server_alive(port: int, expected_roadmap: Path | None = None) -> bool:
+def _server_health_info(port: int) -> dict | None:
+    if port <= 0:
+        return None
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.4)
     try:
         conn.request("GET", "/health")
         r = conn.getresponse()
         body = r.read()
         if r.status != 200:
-            return False
-        if expected_roadmap is None:
-            return True
+            return None
         data = json.loads(body.decode("utf-8", errors="replace"))
-        return isinstance(data, dict) and data.get("roadmap") == str(expected_roadmap.resolve())
+        return data if isinstance(data, dict) else None
     except Exception:
-        return False
+        return None
     finally:
         conn.close()
+
+
+def _server_alive(port: int, expected_roadmap: Path | None = None) -> bool:
+    data = _server_health_info(port)
+    if not data:
+        return False
+    if expected_roadmap is None:
+        return True
+    return data.get("roadmap") == str(expected_roadmap.resolve())
 
 
 def _pick_free_port(preferred: int = 47950) -> int:
@@ -127,9 +136,17 @@ def stop_server(roadmap_path: Path) -> tuple[bool, str]:
     try:
         info = json.loads(sp.read_text(encoding="utf-8"))
         pid = int(info.get("pid", 0))
+        port = int(info.get("port", 0))
     except Exception:
         pid = 0
-    stopped = _terminate_pid(pid)
+        port = 0
+    stopped = False
+    if port > 0:
+        health = _server_health_info(port)
+        if health and int(health.get("pid", 0)) == pid and health.get("roadmap") == str(roadmap_path.resolve()):
+            stopped = _terminate_pid(pid)
+    elif pid > 0:
+        stopped = _terminate_pid(pid)
     try:
         sp.unlink()
     except OSError:
@@ -480,7 +497,7 @@ def _pid_is_alive(pid: int) -> bool:
         os.kill(pid, 0)
         return True
     except PermissionError:
-        return True
+        return False
     except OSError:
         return False
 
@@ -1253,6 +1270,8 @@ def _start_timeout_timer(
         return None
 
     def _on_timeout() -> None:
+        if proc.poll() is not None:
+            return
         if on_fire is not None:
             on_fire.set()
         _terminate_pid(proc.pid, group=True)

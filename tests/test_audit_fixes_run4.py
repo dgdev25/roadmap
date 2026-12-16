@@ -310,6 +310,34 @@ class AuditRun4SecurityTests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_pid_is_alive_treats_permission_error_as_dead_and_stop_server_verifies_health(self) -> None:
+        from _support import RoadmapCli
+
+        with (
+            mock.patch.object(runner.sys, "platform", "linux"),
+            mock.patch.object(runner.os, "kill", side_effect=PermissionError("Operation not permitted")),
+        ):
+            self.assertFalse(runner._pid_is_alive(999999))
+
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `RM-01` Task\n")
+            with mock.patch.dict("os.environ", {"ROADMAP_STATE_DIR": cli.env["ROADMAP_STATE_DIR"]}):
+                sp = runner.server_state_path(cli.roadmap)
+                sp.parent.mkdir(parents=True, exist_ok=True)
+                sp.write_text('{"pid": 12345, "port": 59999}\n', encoding="utf-8")
+                with (
+                    mock.patch.object(runner, "_server_health_info", return_value=None),
+                    mock.patch.object(runner, "_terminate_pid") as term_mock,
+                ):
+                    ok, msg = runner.stop_server(cli.roadmap)
+                self.assertFalse(ok)
+                self.assertIn("stale", msg.lower())
+                term_mock.assert_not_called()
+                self.assertFalse(sp.exists())
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
