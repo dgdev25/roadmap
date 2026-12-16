@@ -14,7 +14,7 @@ Instructions for coding agents (Claude Code, Codex, Gemini CLI, and others) work
 |---|---|
 | `plugins/roadmap/skills/roadmap/SKILL.md`, `WORKFLOW.md` | What the agent using the skill is told to do. Every `roadmap.py ...` command in them must parse with the real CLI |
 | `plugins/roadmap/skills/roadmap/scripts/roadmap.py` | Thin CLI entrypoint plus a facade that re-exports `roadmap_pkg`. Tests import functions through it |
-| `plugins/roadmap/skills/roadmap/scripts/roadmap_pkg/` | The implementation: `parser`, `storage`, `git_ops`, `runner`, `server`, `audit`, `analytics`, `commits`, `cli_models`, `doctor` |
+| `plugins/roadmap/skills/roadmap/scripts/roadmap_pkg/` | The implementation: `parser`, `storage`, `git_ops`, `runner`, `server`, `audit`, `backlog_ops`, `analytics`, `commits`, `cli_models`, `doctor` |
 | `plugins/roadmap/skills/roadmap/scripts/*_template.html` | Self-contained board, commits and analytics UIs, each with one inline `<script>` and one inline `<style>` |
 | `plugins/roadmap/skills/roadmap/audit/` | Bundled read-only audit sub-skill |
 | `plugins/roadmap/evals/` | `claude plugin eval` cases (they make real model calls) |
