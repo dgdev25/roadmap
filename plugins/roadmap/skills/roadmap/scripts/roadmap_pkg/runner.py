@@ -1584,6 +1584,8 @@ def _run_ticket_pipeline(
                         message=fail_msg,
                         agent=current_cli,
                         failover_from=failover_from,
+                        duration_sec=locals().get("stage_elapsed"),
+                        usage=locals().get("stage_usage_captured") or None,
                     )
                     return fail_rc
             refreshed_items = parse_roadmap(roadmap_path)
@@ -1688,6 +1690,7 @@ def _run_ticket_pipeline(
                                 guard_cli,
                                 lf,
                                 stage_label=f"Completion Guard ({guard_stage.title()}: {guard_cli})",
+                                stage_timeout=g_timeout,
                                 heartbeat_sec=float(cfg.get("heartbeat_sec", 30.0) or 30.0),
                                 captured_lines=g_lines,
                             )

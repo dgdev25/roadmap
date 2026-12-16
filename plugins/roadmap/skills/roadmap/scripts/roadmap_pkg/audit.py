@@ -1266,6 +1266,7 @@ def run_audit_task(
                                 actual_cli,
                                 lf,
                                 stage_label=f"Audit Pass {pass_num}/{total_passes}: {actual_cli}",
+                                stage_timeout=stage_timeout,
                                 heartbeat_sec=hb_sec,
                                 captured_lines=pass_captured,
                                 max_captured_lines=10000 if norm_mode == "readonly" else 40,
