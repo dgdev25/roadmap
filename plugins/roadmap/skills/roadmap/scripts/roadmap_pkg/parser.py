@@ -963,7 +963,7 @@ def update_roadmap_ticket(
             if tok and tok != item.id.upper() and tok not in clean_deps:
                 clean_deps.append(tok)
 
-        parts = [f"{indent}- [{marker}] {id_prefix}{new_title}"]
+        parts = [f"{indent}[{marker}] {id_prefix}{new_title}"]
         for t in clean_tags:
             parts.append(f"[{t}]")
         if clean_deps:

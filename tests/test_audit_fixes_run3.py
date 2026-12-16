@@ -570,8 +570,13 @@ class AuditRun3Tests(unittest.TestCase):
                     self.assertEqual(resp.status, 200)
                     self.assertTrue(data["ok"])
                     text = cli.roadmap.read_text(encoding="utf-8")
+                    self.assertNotIn("- - [", text)
                     self.assertIn("- [ ] `ED-01` Prereq", text)
-                    self.assertIn("- [ ] `ED-02` Updated title [Feature] [P1] [depends: ED-01]", text)
+                    self.assertIn("\n- [ ] `ED-02` Updated title [Feature] [P1] [depends: ED-01]", text)
+                    parsed = {it.id: it for it in rm.parse_roadmap(cli.roadmap)}
+                    self.assertIn("ED-02", parsed)
+                    self.assertEqual(parsed["ED-02"].title, "Updated title")
+                    self.assertEqual(parsed["ED-02"].depends_on, ["ED-01"])
                 finally:
                     stop()
             finally:
