@@ -186,16 +186,20 @@ def load_config(roadmap_path: Path) -> dict:
     }
 
 
+_CONFIG_LOCK = threading.Lock()
+
+
 def save_config(roadmap_path: Path, updates: dict) -> dict:
-    cp = config_path_for(roadmap_path)
-    merged = load_config(roadmap_path)
-    merged.update(updates)
-    merged["auto_start"] = bool(merged.get("auto_start", False))
-    merged["auto_start_chain"] = bool(merged.get("auto_start_chain", False))
-    merged["worktrees"] = bool(merged.get("worktrees", True))
-    merged["plan_approval"] = bool(merged.get("plan_approval", False))
-    merged["mockup_first"] = bool(merged.get("mockup_first", True))
-    merged["auto_push"] = bool(merged.get("auto_push", False))
-    merged["auto_failover"] = bool(merged.get("auto_failover", False))
-    write_text_atomic(cp, json.dumps(merged, indent=2) + "\n", allowed_root=cp.parent)
-    return merged
+    with _CONFIG_LOCK:
+        cp = config_path_for(roadmap_path)
+        merged = load_config(roadmap_path)
+        merged.update(updates)
+        merged["auto_start"] = bool(merged.get("auto_start", False))
+        merged["auto_start_chain"] = bool(merged.get("auto_start_chain", False))
+        merged["worktrees"] = bool(merged.get("worktrees", True))
+        merged["plan_approval"] = bool(merged.get("plan_approval", False))
+        merged["mockup_first"] = bool(merged.get("mockup_first", True))
+        merged["auto_push"] = bool(merged.get("auto_push", False))
+        merged["auto_failover"] = bool(merged.get("auto_failover", False))
+        write_text_atomic(cp, json.dumps(merged, indent=2) + "\n", allowed_root=cp.parent)
+        return merged

@@ -492,8 +492,9 @@ def main() -> int:
                     return 2
                 roles[role] = v
                 changed = True
+        cfg_updates: dict = {}
         if changed:
-            save_config(roadmap_path, {"roles": roles})
+            cfg_updates["roles"] = roles
         models_cfg = effective_models(cfg)
         models_changed = False
         for role in ("planner", "builder", "tester"):
@@ -502,26 +503,26 @@ def main() -> int:
                 models_cfg[role] = _sanitize_model_id(mval)
                 models_changed = True
         if models_changed:
-            save_config(roadmap_path, {"models": models_cfg})
+            cfg_updates["models"] = models_cfg
         if getattr(args, "worktrees", None) is not None:
-            save_config(roadmap_path, {"worktrees": args.worktrees == "on"})
+            cfg_updates["worktrees"] = args.worktrees == "on"
         if getattr(args, "plan_approval", None) is not None:
-            save_config(roadmap_path, {"plan_approval": args.plan_approval == "on"})
+            cfg_updates["plan_approval"] = args.plan_approval == "on"
         if getattr(args, "mockup_first", None) is not None:
-            save_config(roadmap_path, {"mockup_first": args.mockup_first == "on"})
+            cfg_updates["mockup_first"] = args.mockup_first == "on"
         if getattr(args, "auto_push", None) is not None:
-            save_config(roadmap_path, {"auto_push": args.auto_push == "on"})
+            cfg_updates["auto_push"] = args.auto_push == "on"
         if getattr(args, "auto_failover", None) is not None:
-            save_config(roadmap_path, {"auto_failover": args.auto_failover == "on"})
+            cfg_updates["auto_failover"] = args.auto_failover == "on"
         if getattr(args, "auto_start_chain", None) is not None:
-            save_config(roadmap_path, {"auto_start_chain": args.auto_start_chain == "on"})
+            cfg_updates["auto_start_chain"] = args.auto_start_chain == "on"
         if getattr(args, "check_stale_on_startup", None) is not None:
-            save_config(roadmap_path, {"check_stale_on_startup": args.check_stale_on_startup == "on"})
+            cfg_updates["check_stale_on_startup"] = args.check_stale_on_startup == "on"
         if getattr(args, "timeout", None) is not None:
-            save_config(roadmap_path, {"stage_timeout_sec": max(0, min(86400, int(args.timeout)))})
+            cfg_updates["stage_timeout_sec"] = max(0, min(86400, int(args.timeout)))
         if getattr(args, "max_parallel", None) is not None:
-            save_config(roadmap_path, {"max_parallel": clamp_max_parallel(args.max_parallel)})
-        audit_cfg = effective_audit_config(load_config(roadmap_path), installed)
+            cfg_updates["max_parallel"] = clamp_max_parallel(args.max_parallel)
+        audit_cfg = effective_audit_config(cfg, installed)
         audit_changed = False
         if getattr(args, "audit_cli", None) is not None:
             ac = str(args.audit_cli).strip().lower()
@@ -540,8 +541,8 @@ def main() -> int:
             audit_cfg["depth"] = str(args.audit_depth).strip().lower()
             audit_changed = True
         if audit_changed:
-            save_config(roadmap_path, {"audit": audit_cfg})
-        saved_cfg = load_config(roadmap_path)
+            cfg_updates["audit"] = audit_cfg
+        saved_cfg = save_config(roadmap_path, cfg_updates) if cfg_updates else cfg
         wt_on = saved_cfg.get("worktrees", True)
         pa_on = saved_cfg.get("plan_approval", False)
         mf_on = saved_cfg.get("mockup_first", True)
