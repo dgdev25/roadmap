@@ -788,7 +788,10 @@ async function fetchCommits(force = false) {
     }
     const data = await r.json();
     const nextRuns = Array.isArray(data.runs) ? data.runs : [];
-    const sig = JSON.stringify({ is_git: data.is_git, base_branch: data.base_branch, head_sha: data.head_sha, runs: nextRuns });
+    const sig = JSON.stringify(
+      { is_git: data.is_git, base_branch: data.base_branch, head_sha: data.head_sha, runs: nextRuns },
+      (k, v) => (k === "time_rel" ? undefined : v),
+    );
     if (!force && sig === lastCommitsSig) return;
     lastCommitsSig = sig;
     RUNS = nextRuns;
