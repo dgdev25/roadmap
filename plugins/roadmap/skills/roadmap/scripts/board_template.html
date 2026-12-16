@@ -4800,6 +4800,24 @@ function openModal(id, preferredTab) {
           <div class="section-lbl" style="margin:0;">Agent Pipeline</div>
           <div class="jira-stages" id="m-side-stages">${sideStagesHtml}</div>
         </div>
+        ${(() => {
+          if (!rs) return "";
+          const durs = rs.stage_durations && typeof rs.stage_durations === "object" ? Object.entries(rs.stage_durations) : [];
+          const usage = rs.stage_usage && typeof rs.stage_usage === "object" ? Object.values(rs.stage_usage) : [];
+          const totTok = usage.reduce((acc, u) => acc + Number((u && u.input_tokens) || 0) + Number((u && u.output_tokens) || 0), 0);
+          const totCost = Number(rs.total_cost_usd || 0);
+          if (!durs.length && !totTok && !(totCost > 0)) return "";
+          const fmtSec = (s) => (s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.round(s)}s`);
+          const durTxt = durs.map(([k, v]) => `${k[0].toUpperCase()}:${fmtSec(Number(v || 0))}`).join(" · ");
+          const tokTxt = totTok >= 1000 ? `${(totTok / 1000).toFixed(1)}k` : (totTok ? String(totTok) : "");
+          const costTxt = totCost > 0 ? (totCost < 0.01 ? `$${totCost.toFixed(4)}` : `$${totCost.toFixed(2)}`) : "";
+          return `<div class="jira-side-sec" id="m-side-telemetry">
+            <div class="section-lbl" style="margin:0;">Run Telemetry</div>
+            ${durTxt ? `<div class="jira-kv"><span class="jira-kv-k">Stages</span><span class="jira-kv-v mono">${esc(durTxt)}</span></div>` : ""}
+            ${tokTxt ? `<div class="jira-kv"><span class="jira-kv-k">Tokens</span><span class="jira-kv-v mono">${esc(tokTxt)}</span></div>` : ""}
+            ${costTxt ? `<div class="jira-kv"><span class="jira-kv-k">Cost</span><span class="jira-kv-v mono">${esc(costTxt)}</span></div>` : ""}
+          </div>`;
+        })()}
         <div class="jira-side-sec">
           <div class="section-lbl" style="margin:0;">Details</div>
           <div class="jira-kv"><span class="jira-kv-k">Epic</span><span class="jira-kv-v">${esc(it.epicLabel)}</span></div>

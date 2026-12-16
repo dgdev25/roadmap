@@ -489,10 +489,24 @@ function renderEpics(epics) {
   }).join("");
 }
 
+function fmtTokens(n) {
+  const v = Number(n || 0);
+  if (!v) return "—";
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+  if (v >= 1_000) return `${(v / 1_000).toFixed(1)}k`;
+  return String(v);
+}
+
+function fmtCostUsd(c) {
+  const v = Number(c || 0);
+  if (!v || v <= 0) return "—";
+  return v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`;
+}
+
 function renderAgents(agents) {
   const list = agents || [];
   document.getElementById("agent-tbl").innerHTML = `
-    <thead><tr><th>Stage</th><th>CLI</th><th>Tracked</th><th>Pass Rate</th><th>Pauses</th><th>Failed</th></tr></thead>
+    <thead><tr><th>Stage</th><th>CLI</th><th>Tracked</th><th>Pass Rate</th><th>Avg Dur</th><th>Tokens</th><th>Cost</th><th>Pauses</th><th>Failed</th></tr></thead>
     <tbody>
       ${list.map((a) => `
         <tr>
@@ -500,6 +514,9 @@ function renderAgents(agents) {
           <td class="mono" style="color:var(--brand);">${esc(a.cli)}</td>
           <td class="mono">${a.runs}</td>
           <td><span class="rate-bar"><span class="rate-fill" style="width:${a.pass_rate}%;"></span></span><span class="mono">${a.pass_rate}%</span></td>
+          <td class="mono" style="color:var(--ink-muted);">${esc(a.avg_label || "—")}</td>
+          <td class="mono" style="color:var(--ink-muted);">${fmtTokens(a.tokens)}</td>
+          <td class="mono" style="color:${a.cost_usd > 0 ? "var(--ink)" : "var(--ink-muted)"};">${fmtCostUsd(a.cost_usd)}</td>
           <td class="mono" style="color:${a.pauses ? "var(--amber)" : "var(--ink-muted)"};">${a.pauses}</td>
           <td class="mono" style="color:${a.failed ? "var(--red)" : "var(--ink-muted)"};">${a.failed}</td>
         </tr>
