@@ -517,6 +517,32 @@ class AuditRun4SecurityTests(unittest.TestCase):
         ns = rm.parse_cli_args(rm.build_parser(), ["agents", "--max-cost-usd", "2.5"])
         self.assertAlmostEqual(ns.max_cost_usd, 2.5)
 
+    def test_cli_audit_list_and_import_flags(self) -> None:
+        from _support import RoadmapCli
+        import roadmap as rm
+
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Now\n- [ ] `AU-01` Existing\n")
+            audits_dir = cli.repo / "docs" / "audits"
+            audits_dir.mkdir(parents=True, exist_ok=True)
+            (audits_dir / "audit-2026-12-16.md").write_text(
+                "# Codebase Audit — demo — 2026-12-16\n\n## Bugs\n"
+                "- [ ] **[1] [P1] Bug** — Sample CLI import finding\n"
+                "      Details here.\n"
+                "      Impact here.\n"
+                "      📍 src/app.py:1\n",
+                encoding="utf-8",
+            )
+            with mock.patch.dict("os.environ", {"ROADMAP_STATE_DIR": cli.env["ROADMAP_STATE_DIR"]}):
+                with mock.patch.object(sys, "argv", ["roadmap.py", "audit", "--list", str(cli.roadmap)]):
+                    self.assertEqual(rm.main(), 0)
+                with mock.patch.object(sys, "argv", ["roadmap.py", "audit", "--import", "1", str(cli.roadmap)]):
+                    self.assertEqual(rm.main(), 0)
+            self.assertIn("Sample CLI import finding", cli.roadmap.read_text(encoding="utf-8"))
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

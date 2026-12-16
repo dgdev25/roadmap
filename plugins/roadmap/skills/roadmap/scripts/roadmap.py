@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil  # noqa: F401
 import subprocess  # noqa: F401
 import sys
@@ -373,6 +374,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--auto-import", dest="auto_import", action="store_true", default=False, help="Auto-import audit findings into ROADMAP.md")
     p_audit.add_argument("--auto-sequence", dest="auto_sequence", action="store_true", default=False, help="Auto-sequence imported audit findings")
     p_audit.add_argument("--focus", default="", help="Optional focus area or subdirectory for the audit")
+    p_audit.add_argument("--list", dest="list_reports", action="store_true", default=False, help="List existing audit reports under docs/audits/ without starting a new run")
+    p_audit.add_argument("--import", dest="import_nums", default=None, help="Comma-separated finding numbers from the latest (or --report-file) audit report to import into ROADMAP.md")
+    p_audit.add_argument("--report-file", dest="report_file", default=None, help="Specific audit report path (relative to repo) for --import")
+    p_audit.add_argument("--merge-branch", dest="merge_branch", default=None, help="Merge an existing audit/run-* branch into the default branch (combine with --merge-push to push)")
     p_audit.add_argument("--json", action="store_true", help="Print a JSON summary after the audit completes")
 
     p_doctor = sub.add_parser("doctor", help="Check prerequisites (Python, git, agent CLIs) and recommend OS-specific installs")
@@ -703,6 +708,43 @@ def main() -> int:
             start_stage=getattr(args, "start_stage", None),
         )
     elif cmd in ("_run-audit", "audit"):
+        if cmd == "audit" and getattr(args, "list_reports", False):
+            reports = list_audit_reports(roadmap_path)
+            if getattr(args, "json", False):
+                print(json.dumps({"ok": True, "reports": reports}, indent=2))
+            elif not reports:
+                print("No audit reports found under docs/audits/.")
+            else:
+                for r in reports:
+                    print(f"{r['file']}  (open: {r.get('open', 0)}, done: {r.get('done', 0)})")
+            return 0
+        if cmd == "audit" and getattr(args, "import_nums", None) is not None:
+            nums = [int(tok) for tok in re.split(r"[\s,]+", str(args.import_nums)) if tok.strip().isdigit()]
+            if not nums:
+                print("No valid finding numbers supplied to --import.", file=sys.stderr)
+                return 2
+            added = import_audit_findings_to_roadmap(roadmap_path, nums, rel_file=getattr(args, "report_file", None))
+            if getattr(args, "json", False):
+                print(json.dumps({"ok": bool(added), "added": added, "count": len(added)}, indent=2))
+            elif not added:
+                print("No matching open audit findings imported.", file=sys.stderr)
+                return 1
+            else:
+                print(f"Imported {len(added)} finding(s): {', '.join(added)}")
+            return 0 if added else 1
+        if cmd == "audit" and getattr(args, "merge_branch", None):
+            res = merge_and_push_audit_branch(
+                roadmap_path,
+                branch=str(args.merge_branch).strip(),
+                push=bool(getattr(args, "auto_merge_push", False)),
+            )
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+            elif res.get("ok"):
+                print(res.get("message") or f"Merged {args.merge_branch}")
+            else:
+                print(res.get("error") or "Audit branch merge failed.", file=sys.stderr)
+            return 0 if res.get("ok") else 1
         sc = [s.strip().lower() for s in str(getattr(args, "scope", "bugs,refactor")).split(",") if s.strip()]
         rc = run_audit_task(
             roadmap_path,
