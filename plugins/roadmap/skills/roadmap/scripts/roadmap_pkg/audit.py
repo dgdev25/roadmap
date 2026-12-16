@@ -759,13 +759,16 @@ def import_audit_findings_to_roadmap(
                 nid = f"{prefix}-{max_num:0{pad}d}"
                 new_ids.append(nid)
                 clean_title, title_locs = _clean_display_title(f["title"])
-                out.append(f"- [ ] `{nid}` [{f['sev']} {f['category']}]{audit_date_tag} {clean_title}")
+                clean_title = re.sub(r"\[[^\]]*\]", "", clean_title).replace("\r", " ").replace("\n", " ").strip()
+                clean_cat = re.sub(r"[\[\]\r\n]+", "", str(f.get("category") or "")).strip() or "Bug"
+                clean_sev = re.sub(r"[^A-Za-z0-9]+", "", str(f.get("sev") or "P2")) or "P2"
+                out.append(f"- [ ] `{nid}` [{clean_sev} {clean_cat}]{audit_date_tag} {clean_title}")
                 if f.get("story"):
-                    out.append(f"  - **Story:** {f['story']}")
+                    out.append(f"  - **Story:** {re.sub(r'[\r\n]+', ' ', str(f['story'])).strip()}")
                 if f.get("what"):
-                    out.append(f"  - **Technical Context:** {f['what']}")
+                    out.append(f"  - **Technical Context:** {re.sub(r'[\r\n]+', ' ', str(f['what'])).strip()}")
                 if f.get("why"):
-                    out.append(f"  - Impact: {f['why']}")
+                    out.append(f"  - Impact: {re.sub(r'[\r\n]+', ' ', str(f['why'])).strip()}")
                 all_locs: list[str] = []
                 seen_locs: set[str] = set()
                 for loc_tok in _split_file_loc_list(f.get("location") or "") + title_locs:
@@ -775,9 +778,9 @@ def import_audit_findings_to_roadmap(
                 if all_locs:
                     out.append("  - **Files:** " + ", ".join(f"`{loc_tok}`" for loc_tok in all_locs))
                 if f.get("verify"):
-                    out.append(f"  - **Verify:** {f['verify']}")
+                    out.append(f"  - **Verify:** {re.sub(r'[\r\n]+', ' ', str(f['verify'])).strip()}")
                 if f.get("guardrails"):
-                    out.append(f"  - **Guardrails:** {f['guardrails']}")
+                    out.append(f"  - **Guardrails:** {re.sub(r'[\r\n]+', ' ', str(f['guardrails'])).strip()}")
             return out
 
         if now_selected:
@@ -787,7 +790,7 @@ def import_audit_findings_to_roadmap(
             next_block = format_findings(next_selected, "Codebase Audit Remediation — P2/P3")
             _insert_block_before_heading(lines, next_block, r"^##\s+(Later|Shipped)\b")
 
-        write_text_atomic(roadmap_path, "\n".join(lines) + "\n")
+        write_text_atomic(roadmap_path, "\n".join(lines) + "\n", allowed_root=roadmap_path.resolve().parent)
     # Auto-wire safe file/module dependency edges so imported tickets respect build order
     if auto_resequence:
         resequence_backlog_dependencies(roadmap_path)

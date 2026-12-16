@@ -1282,7 +1282,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     mode=str(incoming.get("mode", "readonly")).strip().lower() or "readonly",
                     max_passes=incoming.get("max_passes"),
                     auto_merge_push=bool(incoming.get("auto_merge_push", False)),
-                    auto_import=bool(incoming.get("auto_import", True)),
+                    auto_import=bool(incoming.get("auto_import", False)),
                     auto_sequence=bool(incoming.get("auto_sequence", False)),
                 )
                 if not run_info:

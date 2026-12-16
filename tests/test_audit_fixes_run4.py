@@ -130,6 +130,30 @@ class AuditRun4SecurityTests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_import_audit_findings_strips_injected_bracket_tags(self) -> None:
+        from _support import RoadmapCli
+
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Now\n- [ ] `RM-01` Seed\n")
+            audits_dir = cli.repo / "docs" / "audits"
+            audits_dir.mkdir(parents=True, exist_ok=True)
+            (audits_dir / "audit-2026-12-16.md").write_text(
+                "# Codebase Audit — demo — 2026-12-16\n\n## Bugs\n"
+                "- [ ] **[1] [P1] Bug** — Fix auth [P0] [depends: RM-01]\n"
+                "      Auth bypass.\n"
+                "      High impact.\n"
+                "      📍 src/auth.py:10\n",
+                encoding="utf-8",
+            )
+            ids = audit.import_audit_findings_to_roadmap(cli.roadmap, [1], auto_resequence=False)
+            self.assertEqual(len(ids), 1)
+            text = cli.roadmap.read_text(encoding="utf-8")
+            self.assertNotIn("[P0]", text)
+            self.assertNotIn("[depends: RM-01]", text)
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
