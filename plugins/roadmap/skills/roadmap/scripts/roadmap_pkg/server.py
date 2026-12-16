@@ -499,6 +499,24 @@ class _BoardHTTPServer(ThreadingHTTPServer):
         self.server_port = port
 
 
+def _merge_ticket_worktree_if_present(repo_root: Path, item_id: str) -> tuple[bool, str, str]:
+    """Merge and clean up a ticket's worktree branch if it exists. Returns (ok, merged_branch, error)."""
+    branch_name = worktree_branch_for(item_id)
+    had_branch = is_git_repo(repo_root) and (
+        worktree_path_for(repo_root, item_id).exists()
+        or subprocess.run(
+            [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+            check=False,
+        ).returncode == 0
+    )
+    if not had_branch:
+        return True, "", ""
+    merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, item_id, auto_commit=True)
+    if not merged_ok:
+        return False, "", merge_err
+    return True, branch_name, ""
+
+
 def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     if roadmap_path.is_symlink():
         print(f"Refusing to serve symlinked ROADMAP.md: {roadmap_path}", file=sys.stderr)
@@ -1218,19 +1236,10 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                             continue
                         if match_it.status == "done":
                             continue
-                        branch_name = worktree_branch_for(match_it.id)
-                        had_branch = is_git_repo(repo_root) and (
-                            worktree_path_for(repo_root, match_it.id).exists()
-                            or subprocess.run(
-                                [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
-                                check=False,
-                            ).returncode == 0
-                        )
-                        if had_branch:
-                            merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, match_it.id, auto_commit=True)
-                            if not merged_ok:
-                                errors.append({"id": match_it.id, "error": merge_err})
-                                continue
+                        merged_ok, _mb, merge_err = _merge_ticket_worktree_if_present(repo_root, match_it.id)
+                        if not merged_ok:
+                            errors.append({"id": match_it.id, "error": merge_err})
+                            continue
                         resolved_sha = sha or (git_short_head(repo_root) if is_git_repo(repo_root) else None)
                         try:
                             updated = set_item_status(
@@ -1438,20 +1447,10 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 resolved_sha = None
                 with roadmap_lock(roadmap_path):
                     if new_status == "done":
-                        branch_name = worktree_branch_for(match_it.id)
-                        had_branch = is_git_repo(repo_root) and (
-                            worktree_path_for(repo_root, match_it.id).exists()
-                            or subprocess.run(
-                                [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
-                                check=False,
-                            ).returncode == 0
-                        )
-                        if had_branch:
-                            merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, match_it.id, auto_commit=True)
-                            if not merged_ok:
-                                self._send_json(409, {"ok": False, "error": merge_err})
-                                return
-                            merged_branch = branch_name
+                        merged_ok, merged_branch, merge_err = _merge_ticket_worktree_if_present(repo_root, match_it.id)
+                        if not merged_ok:
+                            self._send_json(409, {"ok": False, "error": merge_err})
+                            return
                         resolved_sha = git_short_head(repo_root) if is_git_repo(repo_root) else None
                     try:
                         updated = set_item_status(
