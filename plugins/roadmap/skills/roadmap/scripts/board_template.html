@@ -5147,17 +5147,23 @@ function openModal(id, preferredTab) {
           return;
         }
         showModalErr("");
-        const res = await fetch(`/api/ticket/${encodeURIComponent(targetIt.id)}/start`, {
-          method: "POST", headers: apiHeaders(), body: JSON.stringify({}),
-        });
-        const d = await res.json().catch(() => ({}));
-        const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
-        const okMsg = d.started
-          ? (d.resumed_from ? `Resumed ${targetIt.id} from ${d.resumed_from} (${d.agent})` : `Started ${targetIt.id} (${d.stage}: ${d.agent})`)
-          : `Marked ${targetIt.id} In Progress`;
-        showToast(res.ok ? okMsg : errMsg);
-        if (!res.ok) showModalErr(errMsg);
-        if (res.ok) { await pollBoardState(true); openModal(targetIt.id, d.started ? "agent" : undefined); }
+        try {
+          const res = await fetch(`/api/ticket/${encodeURIComponent(targetIt.id)}/start`, {
+            method: "POST", headers: apiHeaders(), body: JSON.stringify({}),
+          });
+          const d = await res.json().catch(() => ({}));
+          const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
+          const okMsg = d.started
+            ? (d.resumed_from ? `Resumed ${targetIt.id} from ${d.resumed_from} (${d.agent})` : `Started ${targetIt.id} (${d.stage}: ${d.agent})`)
+            : `Marked ${targetIt.id} In Progress`;
+          showToast(res.ok ? okMsg : errMsg, res.ok ? undefined : "danger");
+          if (!res.ok) showModalErr(errMsg);
+          if (res.ok) { await pollBoardState(true); openModal(targetIt.id, d.started ? "agent" : undefined); }
+        } catch (err) {
+          const msg = `Could not reach server to start ${targetIt.id}: ${err && err.message ? err.message : "network error"}`;
+          showModalErr(msg);
+          showToast(msg, "danger");
+        }
       };
 
       if (it.status === "archived") {
