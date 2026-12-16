@@ -1129,6 +1129,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 if not ok or incoming is None:
                     self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
                     return
+                raw_files = incoming.get("files")
                 res = add_roadmap_ticket(
                     roadmap_path,
                     str(incoming.get("title") or ""),
@@ -1137,6 +1138,11 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     tags=incoming.get("tags") if isinstance(incoming.get("tags"), list) else ([str(incoming.get("tags"))] if incoming.get("tags") else []),
                     parked=bool(incoming.get("parked", False)),
                     notes=str(incoming.get("notes") or "").strip() or None,
+                    story=str(incoming.get("story") or "").strip() or None,
+                    technical_context=str(incoming.get("technical_context") or "").strip() or None,
+                    files=[str(x) for x in raw_files] if isinstance(raw_files, list) else None,
+                    verify=str(incoming.get("verify") or "").strip() or None,
+                    guardrails=str(incoming.get("guardrails") or "").strip() or None,
                 )
                 if not res.get("ok"):
                     self._send_json(400, res)

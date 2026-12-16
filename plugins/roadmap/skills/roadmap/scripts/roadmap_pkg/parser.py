@@ -819,6 +819,11 @@ def add_roadmap_ticket(
     tags: list[str] | None = None,
     parked: bool = False,
     notes: str | None = None,
+    story: str | None = None,
+    technical_context: str | None = None,
+    files: list[str] | None = None,
+    verify: str | None = None,
+    guardrails: str | None = None,
 ) -> dict:
     """Atomically append a new ticket to ROADMAP.md with a consistent prefix and minimal diff."""
     clean_title = re.sub(r"\s+", " ", (title or "").replace("\r", " ").replace("\n", " ")).strip()
@@ -855,6 +860,18 @@ def add_roadmap_ticket(
             parts.append(f"[depends: {', '.join(clean_deps)}]")
 
         ticket_lines = [" ".join(parts)]
+        if story and str(story).strip():
+            ticket_lines.append(f"  - **Story:** {re.sub(r'[\\r\\n]+', ' ', str(story)).strip()}")
+        if technical_context and str(technical_context).strip():
+            ticket_lines.append(f"  - **Technical Context:** {re.sub(r'[\\r\\n]+', ' ', str(technical_context)).strip()}")
+        if files:
+            clean_files = [re.sub(r"[`\r\n]+", "", str(f)).strip() for f in files if str(f).strip()]
+            if clean_files:
+                ticket_lines.append("  - **Files:** " + ", ".join(f"`{f}`" for f in clean_files))
+        if verify and str(verify).strip():
+            ticket_lines.append(f"  - **Verify:** {re.sub(r'[\\r\\n]+', ' ', str(verify)).strip()}")
+        if guardrails and str(guardrails).strip():
+            ticket_lines.append(f"  - **Guardrails:** {re.sub(r'[\\r\\n]+', ' ', str(guardrails)).strip()}")
         if clean_notes:
             ticket_lines.append(f"  - {clean_notes}")
         ticket_block = "\n".join(ticket_lines)
