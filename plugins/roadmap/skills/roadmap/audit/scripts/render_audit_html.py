@@ -1603,11 +1603,27 @@ REPORT_JS = """\
     const initialHash = "__RENDER_HASH__";
     const liveJsName = "__LIVE_JS_NAME__";
     const scrollKey = "audit_scroll_" + location.pathname;
+    const uiStateKey = "audit_ui_state_" + location.pathname;
     try {
       const savedY = Number(sessionStorage.getItem(scrollKey) || "0");
       if (savedY > 0) {
         sessionStorage.removeItem(scrollKey);
         requestAnimationFrame(() => window.scrollTo(0, savedY));
+      }
+      const rawUi = sessionStorage.getItem(uiStateKey);
+      if (rawUi) {
+        sessionStorage.removeItem(uiStateKey);
+        const st = JSON.parse(rawUi);
+        if (st && typeof st.q === "string") {
+          const si = document.getElementById("search");
+          if (si) { si.value = st.q; si.dispatchEvent(new Event("input")); }
+        }
+        if (st && Array.isArray(st.sel)) {
+          st.sel.forEach((num) => {
+            const cb = document.querySelector(`.item-select[data-num="${num}"]`);
+            if (cb && !cb.checked) { cb.checked = true; cb.dispatchEvent(new Event("change")); }
+          });
+        }
       }
     } catch (_) {}
 
@@ -1616,11 +1632,17 @@ REPORT_JS = """\
     function triggerReload() {
       if (reloading) return;
       reloading = true;
-      try { sessionStorage.setItem(scrollKey, String(window.scrollY || 0)); } catch (_) {}
+      try {
+        sessionStorage.setItem(scrollKey, String(window.scrollY || 0));
+        const si = document.getElementById("search");
+        const sel = [...document.querySelectorAll(".item-select:checked")].map((c) => c.dataset.num).filter(Boolean);
+        sessionStorage.setItem(uiStateKey, JSON.stringify({ q: si ? si.value : "", sel }));
+      } catch (_) {}
       location.reload();
     }
 
     let httpInFlight = false;
+    let unchangedTicks = 0;
     async function pollHttp() {
       if (httpInFlight) return;
       httpInFlight = true;
@@ -1629,8 +1651,10 @@ REPORT_JS = """\
         if (!res.ok) return;
         const txt = await res.text();
         const m = txt.match(/<meta\\s+name="audit-render-hash"\\s+content="([^"]+)"/i);
-        if (m && m[1] && m[1] !== initialHash) triggerReload();
+        if (m && m[1] && m[1] !== initialHash) { triggerReload(); return; }
+        unchangedTicks += 1;
       } catch (_) {
+        unchangedTicks += 1;
       } finally {
         httpInFlight = false;
       }
@@ -1654,11 +1678,20 @@ REPORT_JS = """\
     const isHttp = location.protocol === "http:" || location.protocol === "https:";
     const isFile = location.protocol === "file:";
     if (isHttp || (isFile && liveJsName)) {
-      setInterval(() => {
-        if (document.hidden || reloading) return;
-        if (isHttp) pollHttp();
-        else pollFile();
-      }, 1500);
+      const schedule = () => {
+        const delay = isHttp ? (unchangedTicks >= 30 ? 15000 : unchangedTicks >= 10 ? 5000 : 2000) : 1500;
+        setTimeout(() => {
+          if (!document.hidden && !reloading) {
+            if (isHttp) pollHttp();
+            else pollFile();
+          }
+          if (!reloading) schedule();
+        }, delay);
+      };
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) unchangedTicks = 0;
+      });
+      schedule();
     }
   })();
 """
