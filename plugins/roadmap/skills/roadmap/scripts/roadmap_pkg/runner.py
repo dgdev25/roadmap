@@ -26,6 +26,7 @@ from .cli_models import (
     effective_models,
     effective_roles,
     failover_candidates,
+    which_safe,
 )
 from .git_ops import (
     _is_safe_worktree_path,
@@ -96,12 +97,19 @@ def _terminate_pid(pid: int, *, group: bool = False) -> bool:
     if pid <= 0 or not _pid_is_alive(pid):
         return False
     if sys.platform.startswith("win"):
-        cmd = ["taskkill", "/PID", str(pid), "/F"]
-        if group:
-            cmd.insert(3, "/T")
-        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-        if res.returncode == 0:
-            return True
+        taskkill = which_safe("taskkill")
+        if not taskkill:
+            sys_root = os.environ.get("SystemRoot", r"C:\Windows")
+            candidate = Path(sys_root) / "System32" / "taskkill.exe"
+            if candidate.is_file():
+                taskkill = str(candidate)
+        if taskkill:
+            cmd = [taskkill, "/PID", str(pid), "/F"]
+            if group:
+                cmd.insert(3, "/T")
+            res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            if res.returncode == 0:
+                return True
     try:
         if group and hasattr(os, "killpg") and not sys.platform.startswith("win"):
             os.killpg(pid, signal.SIGTERM)

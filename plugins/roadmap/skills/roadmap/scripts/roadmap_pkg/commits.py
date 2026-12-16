@@ -326,7 +326,7 @@ def summarize_run_commits(repo_root: Path, items: list) -> dict:
     # List all roadmap/* and audit/run-* branches in one fast git call
     res = subprocess.run(
         [
-            "git",
+            git_exe(),
             "-C",
             str(repo_root),
             "for-each-ref",
