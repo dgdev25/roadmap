@@ -1639,7 +1639,7 @@ REPORT_JS = """\
     function pollFile() {
       if (!liveJsName) return;
       const s = document.createElement("script");
-      s.src = liveJsName + "?t=" + Date.now();
+      s.src = encodeURIComponent(liveJsName) + "?t=" + Date.now();
       s.async = true;
       s.onload = () => {
         s.remove();
@@ -1736,10 +1736,17 @@ def render_html(report: AuditReport, raw_markdown: str = "", *, live_js_name: st
     title_esc = html.escape(display_title)
 
     render_hash = hashlib.sha256((raw_markdown or "").encode("utf-8")).hexdigest()[:16]
+    validated_live_js = live_js_name if re.fullmatch(r"[A-Za-z0-9._-]+\.live\.js", live_js_name or "") else ""
+    safe_live_js_literal = (
+        json.dumps(validated_live_js)[1:-1]
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
     script_js = (
         REPORT_JS.replace("__TOTAL_FINDINGS__", str(total))
         .replace("__RENDER_HASH__", render_hash)
-        .replace("__LIVE_JS_NAME__", live_js_name.replace("\\", "\\\\").replace('"', '\\"'))
+        .replace("__LIVE_JS_NAME__", safe_live_js_literal)
     )
 
     return f"""<!DOCTYPE html>
@@ -2055,8 +2062,9 @@ def main(argv: list[str]) -> int:
         return 0
     live_js_path = out_path.with_suffix(".live.js")
     render_hash = hashlib.sha256((md_text or "").encode("utf-8")).hexdigest()[:16]
-    live_err = _write_html_safely(live_js_path, f'window.__auditLiveHash = "{render_hash}";\n')
-    safe_live_js_name = "" if live_err else live_js_path.name
+    live_name_ok = bool(re.fullmatch(r"[A-Za-z0-9._-]+\.live\.js", live_js_path.name))
+    live_err = None if not live_name_ok else _write_html_safely(live_js_path, f'window.__auditLiveHash = "{render_hash}";\n')
+    safe_live_js_name = live_js_path.name if (live_name_ok and not live_err) else ""
     err = _write_html_safely(
         out_path,
         render_html(report, raw_markdown=md_text, live_js_name=safe_live_js_name),

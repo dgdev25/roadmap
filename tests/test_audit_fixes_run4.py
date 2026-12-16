@@ -93,6 +93,23 @@ class AuditRun4SecurityTests(unittest.TestCase):
         self.assertIn("# Codebase Audit — demo — 2026-12-16", extracted)
         self.assertIn("Finding 19", extracted)
 
+    def test_render_audit_html_rejects_unsafe_live_js_name_and_encodes_src(self) -> None:
+        import importlib.util
+
+        renderer_path = SCRIPT_PATH.parent.parent / "audit" / "scripts" / "render_audit_html.py"
+        spec = importlib.util.spec_from_file_location("render_audit_html_mod", renderer_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        report = mod.parse_audit_markdown("# Codebase Audit — demo — 2026-12-16\n\n## Bugs\nNone found.\n")
+        bad_html = mod.render_html(report, raw_markdown="# test", live_js_name="audit-2026-04-01.js#.live.js")
+        self.assertIn('const liveJsName = "";', bad_html)
+        self.assertIn('s.src = encodeURIComponent(liveJsName) + "?t=" + Date.now();', bad_html)
+
+        ok_html = mod.render_html(report, raw_markdown="# test", live_js_name="audit-2026-12-16.live.js")
+        self.assertIn('const liveJsName = "audit-2026-12-16.live.js";', ok_html)
+
 
 if __name__ == "__main__":
     unittest.main()
