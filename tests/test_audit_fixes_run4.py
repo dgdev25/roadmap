@@ -438,6 +438,33 @@ class AuditRun4SecurityTests(unittest.TestCase):
         res = runner._format_stream_line("agy", '{"event":"result","result":"ok"}', buf)
         self.assertEqual(len(res), 1)
 
+    def test_cli_comment_edit_and_approve_subcommands(self) -> None:
+        from _support import RoadmapCli
+        import roadmap as rm
+
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `CL-01` Initial title\n")
+            with mock.patch.dict("os.environ", {"ROADMAP_STATE_DIR": cli.env["ROADMAP_STATE_DIR"]}):
+                with mock.patch.object(sys, "argv", ["roadmap.py", "comment", "CL-01", "Use stdlib only", str(cli.roadmap)]):
+                    self.assertEqual(rm.main(), 0)
+                comments = runner.load_ticket_comments(cli.roadmap, "CL-01")
+                self.assertEqual(len(comments), 1)
+                self.assertEqual(comments[0]["body"], "Use stdlib only")
+
+                with mock.patch.object(sys, "argv", ["roadmap.py", "edit", "CL-01", "--title", "Renamed via CLI", "--tag", "P1", str(cli.roadmap)]):
+                    self.assertEqual(rm.main(), 0)
+                self.assertIn("- [ ] `CL-01` Renamed via CLI [P1]", cli.roadmap.read_text(encoding="utf-8"))
+
+                with (
+                    mock.patch.object(sys, "argv", ["roadmap.py", "approve", "CL-01", "--message", "LGTM", str(cli.roadmap)]),
+                    mock.patch.object(rm, "resume_ticket", return_value={"id": "CL-01", "agent": "claude", "pid": 123}) as res_m,
+                ):
+                    self.assertEqual(rm.main(), 0)
+                res_m.assert_called_once()
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

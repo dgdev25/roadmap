@@ -283,6 +283,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_run_pub.add_argument("--start-stage", dest="start_stage", choices=["planner", "builder", "tester"], default=None, help="Start pipeline at a specific stage")
     p_run_pub.add_argument("file", nargs="?", default="ROADMAP.md")
 
+    p_resume = sub.add_parser("resume", aliases=["approve"], help="Approve or send revision feedback on a paused ticket gate and resume its pipeline")
+    p_resume.add_argument("id", help="Ticket ID (e.g. RM-001)")
+    p_resume.add_argument("--action", choices=["approve", "feedback"], default="approve", help="Gate action (default: approve)")
+    p_resume.add_argument("--message", default="", help="Optional approval note or revision feedback")
+    p_resume.add_argument("file", nargs="?", default="ROADMAP.md")
+
+    p_comment = sub.add_parser("comment", help="Append an owner comment to a ticket (injected into agent prompts)")
+    p_comment.add_argument("id", help="Ticket ID (e.g. RM-001)")
+    p_comment.add_argument("body", help="Comment text")
+    p_comment.add_argument("--author", default="Owner", help="Author name (default: Owner)")
+    p_comment.add_argument("--json", action="store_true", help="Print the created comment as JSON")
+    p_comment.add_argument("file", nargs="?", default="ROADMAP.md")
+
+    p_edit = sub.add_parser("edit", help="Edit a ticket's title, tags, or dependencies in ROADMAP.md")
+    p_edit.add_argument("id", help="Ticket ID (e.g. RM-001)")
+    p_edit.add_argument("--title", default=None, help="New ticket title")
+    p_edit.add_argument("--tag", action="append", default=None, help="Replace tags (repeatable)")
+    p_edit.add_argument("--depends", action="append", default=None, help="Replace dependencies (repeatable or comma-separated)")
+    p_edit.add_argument("--json", action="store_true", help="Print the updated ticket as JSON")
+    p_edit.add_argument("file", nargs="?", default="ROADMAP.md")
+
     p_run = sub.add_parser("_run-ticket", help=argparse.SUPPRESS)
     p_run.add_argument("id")
     p_run.add_argument("file", nargs="?", default="ROADMAP.md")
@@ -627,6 +648,50 @@ def main() -> int:
             item.id,
             start_stage=req_stage,
         )
+    elif cmd in ("resume", "approve"):
+        action = "approve" if cmd == "approve" else getattr(args, "action", "approve")
+        info = resume_ticket(roadmap_path, args.id.strip(), action, getattr(args, "message", "") or "")
+        if not info:
+            print(f"Could not resume {args.id} (not found, blocked on dependencies, or no CLI available).", file=sys.stderr)
+            return 1
+        print(f"Resumed {info['id']} ({action}) via {info['agent']} (PID {info['pid']})")
+        return 0
+    elif cmd == "comment":
+        items = parse_roadmap(roadmap_path)
+        item = next((i for i in items if i.id.upper() == args.id.strip().upper()), None)
+        if item is None:
+            print(f"Ticket '{args.id}' not found in {roadmap_path}", file=sys.stderr)
+            return 2
+        try:
+            entry = add_ticket_comment(roadmap_path, item.id, args.body, author=getattr(args, "author", "Owner") or "Owner")
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if getattr(args, "json", False):
+            print(json.dumps(entry, indent=2))
+        else:
+            print(f"Added comment to {item.id}: {entry['body']}")
+        return 0
+    elif cmd == "edit":
+        raw_deps = getattr(args, "depends", None)
+        deps_arg = None
+        if raw_deps is not None:
+            deps_arg = [tok.strip() for chunk in raw_deps for tok in re.split(r"[\s,]+", str(chunk)) if tok.strip()]
+        res = update_roadmap_ticket(
+            roadmap_path,
+            args.id.strip(),
+            title=getattr(args, "title", None),
+            tags=getattr(args, "tag", None),
+            depends=deps_arg,
+        )
+        if not res.get("ok"):
+            print(res.get("error", "Could not edit ticket."), file=sys.stderr)
+            return 1
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"Updated {res['id']}: {res['title']}")
+        return 0
     elif cmd == "_run-ticket":
         return run_ticket_pipeline(
             roadmap_path,
