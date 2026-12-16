@@ -679,6 +679,8 @@
   }
   .card[data-status="done"]        { border-left-color: var(--green); }
   .card[data-status="blocked"]     { border-left-color: var(--red); }
+  .card.dragging { opacity: .45; }
+  .col.drag-over { outline: 2px dashed var(--brand); outline-offset: -3px; }
   .card:hover {
     background: var(--surface);
     border-color: var(--brand);
@@ -3276,6 +3278,17 @@ function makeCard(it) {
   };
 
   const activeRun = activeRunFor(it.id);
+  if ((location.protocol === "http:" || location.protocol === "https:") && !activeRun) {
+    card.draggable = true;
+    card.addEventListener("dragstart", (e) => {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", it.id);
+      card.classList.add("dragging");
+    });
+    card.addEventListener("dragend", () => {
+      card.classList.remove("dragging");
+    });
+  }
   const activeStageLbl = activeRun
     ? (activeRun.stage ? `Stage ${activeRun.stage_index || 1}/${activeRun.stage_total || 1} · ${activeRun.stage}: ${activeRun.agent}` : `Agent: ${activeRun.agent} (running)`)
     : "";
@@ -3405,6 +3418,48 @@ function render() {
         + (col.key === "done" ? " col-done" : "")
         + (collapsed ? " col-collapsed" : "");
       sec.dataset.colKey = col.key;
+      if (location.protocol === "http:" || location.protocol === "https:") {
+        sec.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          sec.classList.add("drag-over");
+        });
+        sec.addEventListener("dragleave", (e) => {
+          if (!sec.contains(e.relatedTarget)) sec.classList.remove("drag-over");
+        });
+        sec.addEventListener("drop", async (e) => {
+          e.preventDefault();
+          sec.classList.remove("drag-over");
+          const tid = (e.dataTransfer.getData("text/plain") || "").trim();
+          if (!tid) return;
+          const dragged = ITEMS.find((x) => x.id === tid);
+          if (!dragged || dragged.status === col.key) return;
+          if (activeRunFor(tid)) {
+            showToast(`Cannot move ${tid} while an agent pipeline is running.`, "danger");
+            return;
+          }
+          const payload = { status: col.key };
+          if (col.key === "blocked") {
+            const reason = window.prompt(`Why is ${tid} blocked?`, dragged.blocked_reason || "");
+            if (!reason || !reason.trim()) return;
+            const resolve = window.prompt(`What will unblock ${tid}?`, dragged.blocked_resolve || "");
+            if (!resolve || !resolve.trim()) return;
+            payload.reason = reason.trim();
+            payload.resolve = resolve.trim();
+          }
+          try {
+            const { ok, data } = await BoardApi.postJson(`/api/ticket/${encodeURIComponent(tid)}/status`, payload);
+            if (!ok || !data || !data.ok) {
+              showToast((data && data.error) || `Could not move ${tid} to ${col.label}.`, "danger");
+              return;
+            }
+            showToast(`Moved ${tid} → ${col.label}`);
+            await pollBoardState(true);
+          } catch (_) {
+            showToast(`Network error moving ${tid}.`, "danger");
+          }
+        });
+      }
       if (col.collapsible) {
         const rail = document.createElement("div");
         rail.className = "col-rail";
