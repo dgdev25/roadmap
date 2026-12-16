@@ -110,6 +110,26 @@ class AuditRun4SecurityTests(unittest.TestCase):
         ok_html = mod.render_html(report, raw_markdown="# test", live_js_name="audit-2026-12-16.live.js")
         self.assertIn('const liveJsName = "audit-2026-12-16.live.js";', ok_html)
 
+    def test_pending_chain_lives_in_user_state_dir_not_repo(self) -> None:
+        from _support import RoadmapCli
+        from roadmap_pkg import storage
+
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [x] `RM-01` Done\n- [ ] `RM-02` Next [depends: RM-01]\n")
+            repo_chain = cli.repo / ".roadmap" / "runs" / "chain_pending.json"
+            repo_chain.parent.mkdir(parents=True, exist_ok=True)
+            repo_chain.write_text('{"from_id":"RM-01","next_id":"RM-02","start_at":1}\n', encoding="utf-8")
+            with mock.patch.dict("os.environ", {"ROADMAP_STATE_DIR": cli.env["ROADMAP_STATE_DIR"]}):
+                cp = runner.pending_chain_path_for(cli.roadmap)
+                self.assertTrue(cp.resolve().is_relative_to(storage.user_state_dir_for(cli.roadmap).resolve()))
+                self.assertIsNone(runner.load_pending_chain(cli.roadmap))
+                started, run_info = runner.check_due_pending_chain(cli.roadmap)
+                self.assertIsNone(started)
+                self.assertIsNone(run_info)
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

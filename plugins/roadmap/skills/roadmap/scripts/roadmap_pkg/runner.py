@@ -1952,13 +1952,13 @@ CHAIN_DELAY_SECONDS = 10
 
 
 def pending_chain_path_for(roadmap_path: Path) -> Path:
-    return runs_dir_for(roadmap_path) / "chain_pending.json"
+    return user_state_dir_for(roadmap_path) / "runs" / "chain_pending.json"
 
 
 def load_pending_chain(roadmap_path: Path) -> dict | None:
-    repo_root = roadmap_path.resolve().parent
+    state_root = user_state_dir_for(roadmap_path)
     p = pending_chain_path_for(roadmap_path)
-    if not p.exists() or not _is_safe_contained_path(p, repo_root):
+    if not p.exists() or not _is_safe_contained_path(p, state_root):
         return None
     try:
         data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
@@ -1987,9 +1987,9 @@ def load_pending_chain(roadmap_path: Path) -> dict | None:
 
 def check_due_pending_chain(roadmap_path: Path) -> tuple[RoadmapItem | None, dict | None]:
     """If a scheduled Auto-Chain countdown has reached start_at, fire it safely under roadmap_lock."""
-    repo_root = roadmap_path.resolve().parent
+    state_root = user_state_dir_for(roadmap_path)
     p = pending_chain_path_for(roadmap_path)
-    if not p.exists() or not _is_safe_contained_path(p, repo_root):
+    if not p.exists() or not _is_safe_contained_path(p, state_root):
         return None, None
     try:
         data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
@@ -1998,7 +1998,11 @@ def check_due_pending_chain(roadmap_path: Path) -> tuple[RoadmapItem | None, dic
     if not isinstance(data, dict) or not data.get("next_id"):
         return None, None
     start_at = float(data.get("start_at", 0))
-    if time.time() < start_at:
+    now = time.time()
+    if start_at > 0 and now > start_at + 120.0:
+        cancel_pending_chain(roadmap_path)
+        return None, None
+    if now < start_at:
         return None, None
     from_id = str(data.get("from_id", "")).strip()
     if not load_config(roadmap_path).get("auto_start_chain", False):
@@ -2011,9 +2015,9 @@ def check_due_pending_chain(roadmap_path: Path) -> tuple[RoadmapItem | None, dic
 
 
 def cancel_pending_chain(roadmap_path: Path) -> bool:
-    repo_root = roadmap_path.resolve().parent
+    state_root = user_state_dir_for(roadmap_path)
     p = pending_chain_path_for(roadmap_path)
-    if p.exists() and _is_safe_contained_path(p, repo_root):
+    if p.exists() and _is_safe_contained_path(p, state_root):
         try:
             p.unlink()
             return True
@@ -2095,18 +2099,17 @@ def start_next_in_chain(
         if not nxt:
             return None, None
         if delay_seconds > 0:
-            repo_root = roadmap_path.resolve().parent
-            rdir = runs_dir_for(roadmap_path)
+            state_root = user_state_dir_for(roadmap_path)
             cp = pending_chain_path_for(roadmap_path)
-            _ensure_safe_target(cp, repo_root)
-            rdir.mkdir(parents=True, exist_ok=True)
+            _ensure_safe_target(cp, state_root)
+            cp.parent.mkdir(parents=True, exist_ok=True)
             payload = {
                 "from_id": finished_id,
                 "next_id": nxt.id,
                 "delay_seconds": int(delay_seconds),
                 "start_at": time.time() + int(delay_seconds),
             }
-            write_text_atomic(cp, json.dumps(payload, indent=2) + "\n", allowed_root=repo_root)
+            write_text_atomic(cp, json.dumps(payload, indent=2) + "\n", allowed_root=state_root)
             _spawn_chain_delay_worker(roadmap_path, finished_id, nxt.id, int(delay_seconds))
             return nxt, {"scheduled": True, "delay_seconds": int(delay_seconds), "next_id": nxt.id}
         cancel_pending_chain(roadmap_path)
