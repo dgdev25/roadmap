@@ -5284,6 +5284,8 @@ function openModal(id, preferredTab) {
           const panel = document.createElement("form");
           panel.id = "inline-edit-panel";
           panel.style.cssText = "margin:10px 0 12px;padding:12px;border:1px solid var(--ink-border);border-radius:var(--radius);background:var(--surface-2);display:grid;gap:8px;";
+          const curCtx = Array.isArray(it.technical_context) ? it.technical_context.join("; ") : (it.technical_context || "");
+          const curFiles = Array.isArray(it.files) ? it.files.join(", ") : "";
           panel.innerHTML = `
             <div style="font-weight:700;font-size:12.5px;color:var(--ink);">Edit Ticket ${esc(it.id)}</div>
             <input type="text" id="ie-title" class="search-input" style="width:100%;" value="${esc(it.title || "")}" placeholder="Ticket title" required />
@@ -5291,6 +5293,16 @@ function openModal(id, preferredTab) {
               <input type="text" id="ie-tags" class="search-input" style="width:100%;" value="${esc((it.tags || []).join(", "))}" placeholder="Tags (comma-separated)" />
               <input type="text" id="ie-deps" class="search-input" style="width:100%;" value="${esc((it.depends_on || []).join(", "))}" placeholder="Depends on (comma-separated IDs)" />
             </div>
+            <details style="font-size:11.5px;color:var(--ink-muted);">
+              <summary style="cursor:pointer;font-weight:600;color:var(--ink-2);margin-bottom:6px;">Structured fields (Story, Context, Files, Verify, Guardrails)</summary>
+              <div style="display:grid;gap:6px;margin-top:6px;">
+                <input type="text" id="ie-story" class="search-input" style="width:100%;" value="${esc(it.story || "")}" placeholder="Story (As a ..., I want ... so I can ...)" />
+                <input type="text" id="ie-context" class="search-input" style="width:100%;" value="${esc(curCtx)}" placeholder="Technical Context" />
+                <input type="text" id="ie-files" class="search-input" style="width:100%;" value="${esc(curFiles)}" placeholder="Files (comma-separated paths)" />
+                <input type="text" id="ie-verify" class="search-input" style="width:100%;" value="${esc(it.verify || "")}" placeholder="Verify command / acceptance check" />
+                <input type="text" id="ie-guardrails" class="search-input" style="width:100%;" value="${esc(it.guardrails || "")}" placeholder="Guardrails / constraints" />
+              </div>
+            </details>
             <div style="display:flex;justify-content:flex-end;gap:8px;">
               <button type="button" class="btn" id="ie-cancel">Cancel</button>
               <button type="submit" class="btn btn-primary" id="ie-save">Save Changes</button>
@@ -5308,11 +5320,20 @@ function openModal(id, preferredTab) {
             if (!newTitle) return;
             const newTags = (panel.querySelector("#ie-tags").value || "").split(",").map((s) => s.trim()).filter(Boolean);
             const newDeps = (panel.querySelector("#ie-deps").value || "").split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+            const payload = { title: newTitle, tags: newTags, depends: newDeps };
+            const sVal = (panel.querySelector("#ie-story")?.value || "").trim();
+            const cVal = (panel.querySelector("#ie-context")?.value || "").trim();
+            const fRaw = (panel.querySelector("#ie-files")?.value || "").trim();
+            const vVal = (panel.querySelector("#ie-verify")?.value || "").trim();
+            const gVal = (panel.querySelector("#ie-guardrails")?.value || "").trim();
+            if (sVal !== (it.story || "").trim()) payload.story = sVal;
+            if (cVal !== curCtx.trim()) payload.technical_context = cVal;
+            if (fRaw !== curFiles.trim()) payload.files = fRaw ? fRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
+            if (vVal !== (it.verify || "").trim()) payload.verify = vVal;
+            if (gVal !== (it.guardrails || "").trim()) payload.guardrails = gVal;
             saveBtn.disabled = true;
             try {
-              const { ok, data } = await BoardApi.postJson(`/api/ticket/${encodeURIComponent(it.id)}/edit`, {
-                title: newTitle, tags: newTags, depends: newDeps,
-              });
+              const { ok, data } = await BoardApi.postJson(`/api/ticket/${encodeURIComponent(it.id)}/edit`, payload);
               if (!ok || !data || !data.ok) {
                 showToast((data && data.error) || "Could not update ticket.", "danger");
                 return;

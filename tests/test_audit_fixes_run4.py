@@ -465,6 +465,47 @@ class AuditRun4SecurityTests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_update_roadmap_ticket_supports_structured_fields_and_heading_stories(self) -> None:
+        from _support import RoadmapCli
+        from roadmap_pkg import parser
+
+        cli = RoadmapCli()
+        try:
+            cli.write(
+                "# Roadmap\n\n## Core\n"
+                "- [ ] `ST-01` Checkbox ticket\n"
+                "  - **Story:** Old story\n\n"
+                "### ST-02 — Heading story\n"
+                "- **Verify:** pytest\n"
+            )
+            r1 = parser.update_roadmap_ticket(
+                cli.roadmap,
+                "ST-01",
+                title="Updated checkbox",
+                story="As a dev, I want structured editing",
+                files=["src/a.py", "src/b.py"],
+                verify="python3 -m unittest",
+            )
+            self.assertTrue(r1["ok"], r1)
+            r2 = parser.update_roadmap_ticket(
+                cli.roadmap,
+                "ST-02",
+                title="Updated heading",
+                tags=["P1"],
+                guardrails="No third-party deps",
+            )
+            self.assertTrue(r2["ok"], r2)
+            text = cli.roadmap.read_text(encoding="utf-8")
+            self.assertIn("- **Story:** As a dev, I want structured editing", text)
+            self.assertIn("- **Files:** `src/a.py`, `src/b.py`", text)
+            self.assertIn("### ST-02 — Updated heading [P1]", text)
+            self.assertIn("- **Guardrails:** No third-party deps", text)
+            parsed = {it.id: it for it in parser.parse_roadmap(cli.roadmap)}
+            self.assertEqual(parsed["ST-01"].title, "Updated checkbox")
+            self.assertEqual(parsed["ST-02"].title, "Updated heading")
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

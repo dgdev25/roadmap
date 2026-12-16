@@ -1379,12 +1379,18 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     return
                 raw_tags = incoming.get("tags")
                 raw_deps = incoming.get("depends")
+                raw_files = incoming.get("files")
                 res = update_roadmap_ticket(
                     roadmap_path,
                     tid,
                     title=incoming.get("title") if "title" in incoming else None,
                     tags=raw_tags if isinstance(raw_tags, list) else None,
                     depends=raw_deps if isinstance(raw_deps, list) else None,
+                    story=str(incoming.get("story")) if "story" in incoming and incoming.get("story") is not None else None,
+                    technical_context=str(incoming.get("technical_context")) if "technical_context" in incoming and incoming.get("technical_context") is not None else None,
+                    files=[str(x) for x in raw_files] if isinstance(raw_files, list) else None,
+                    verify=str(incoming.get("verify")) if "verify" in incoming and incoming.get("verify") is not None else None,
+                    guardrails=str(incoming.get("guardrails")) if "guardrails" in incoming and incoming.get("guardrails") is not None else None,
                 )
                 if not res.get("ok"):
                     self._send_json(400, res)
