@@ -2383,7 +2383,9 @@ function seedStaleSelection(report) {
   }
 }
 
+let _staleFocusBefore = null;
 function openStaleModal(report) {
+  _staleFocusBefore = document.activeElement;
   if (report) {
     staleReport = report;
     seedStaleSelection(report);
@@ -2397,6 +2399,10 @@ function openStaleModal(report) {
 function closeStaleModal() {
   staleOpen = false;
   document.getElementById("stale-backdrop").classList.remove("open");
+  if (_staleFocusBefore && _staleFocusBefore !== document.body && typeof _staleFocusBefore.focus === "function" && document.body.contains(_staleFocusBefore)) {
+    _staleFocusBefore.focus();
+  }
+  _staleFocusBefore = null;
 }
 
 async function runStaleCheck(mode = "deterministic") {
@@ -2798,10 +2804,15 @@ function renderEnrichModalBody() {
 }
 
 let enrichReturnTicketId = null;
+let _enrichFocusBefore = null;
 
 function closeEnrichModal() {
   enrichOpen = false;
   document.getElementById("enrich-backdrop").classList.remove("open");
+  if (_enrichFocusBefore && _enrichFocusBefore !== document.body && typeof _enrichFocusBefore.focus === "function" && document.body.contains(_enrichFocusBefore)) {
+    _enrichFocusBefore.focus();
+  }
+  _enrichFocusBefore = null;
 }
 
 async function openEnrichModal(preselectIds = null) {
@@ -2809,6 +2820,7 @@ async function openEnrichModal(preselectIds = null) {
     showToast("Start the local board server (roadmap.py serve) to enrich tickets.");
     return;
   }
+  _enrichFocusBefore = document.activeElement;
   enrichOpen = true;
   enrichReturnTicketId = null;
   enrichStep = 1;
@@ -7015,22 +7027,31 @@ document.addEventListener("keydown", (e) => {
     const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : "";
     const editable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable);
     if (!editable) {
+      const dismissTools = () => {
+        const tm = document.getElementById("tools-menu");
+        const tb = document.getElementById("tools-btn");
+        if (tm) tm.classList.remove("open");
+        if (tb) tb.setAttribute("aria-expanded", "false");
+      };
       if (e.key === "/") {
         e.preventDefault();
+        dismissTools();
         const s = document.getElementById("search");
         if (s) s.focus();
         return;
       }
       if (e.key === "n") {
         e.preventDefault();
+        dismissTools();
         openAddTicketModal();
         return;
       }
-      if (e.key === "1") { setViewMode("board"); return; }
-      if (e.key === "2") { setViewMode("lanes"); return; }
-      if (e.key === "3") { setViewMode("map"); return; }
+      if (e.key === "1") { dismissTools(); setViewMode("board"); return; }
+      if (e.key === "2") { dismissTools(); setViewMode("lanes"); return; }
+      if (e.key === "3") { dismissTools(); setViewMode("map"); return; }
       if (e.key === "a") {
         e.preventDefault();
+        dismissTools();
         openAuditModal();
         return;
       }
