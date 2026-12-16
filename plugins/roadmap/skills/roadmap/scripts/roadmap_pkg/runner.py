@@ -1303,6 +1303,8 @@ def _run_ticket_pipeline(
     item = next((i for i in items if i.id.upper() == item_id.upper()), None)
     if not item:
         return 2
+    if item.waiting_on:
+        return 1
     cfg = load_config(roadmap_path)
     _detect_fn = resolve_override("detect_installed_clis", detect_installed_clis)
     roles = effective_roles(cfg, _detect_fn())
@@ -1802,7 +1804,7 @@ def spawn_agent_for_ticket(
 def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -> dict | None:
     items = parse_roadmap(roadmap_path)
     item = next((i for i in items if i.id.upper() == item_id.upper()), None)
-    if not item:
+    if not item or item.waiting_on:
         return None
     if item.status != "in_progress":
         with roadmap_lock(roadmap_path):

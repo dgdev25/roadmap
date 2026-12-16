@@ -361,6 +361,19 @@ class AuditRun4SecurityTests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_resume_and_run_ticket_pipeline_enforce_waiting_on(self) -> None:
+        from _support import RoadmapCli
+
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `DP-01` Prereq\n- [ ] `DP-02` Dependent [depends: DP-01]\n")
+            with mock.patch.dict("os.environ", {"ROADMAP_STATE_DIR": cli.env["ROADMAP_STATE_DIR"]}):
+                self.assertIsNone(runner.resume_ticket(cli.roadmap, "DP-02", "approve", ""))
+                self.assertEqual(runner._run_ticket_pipeline(cli.roadmap, "DP-02"), 1)
+                self.assertIn("- [ ] `DP-02` Dependent [depends: DP-01]", cli.roadmap.read_text(encoding="utf-8"))
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
