@@ -1,8 +1,8 @@
 {
   "name": "roadmap-marketplace",
   "owner": {
-    "name": "pacphi",
-    "url": "https://github.com/pacphi"
+    "name": "dgdev25",
+    "url": "https://github.com/dgdev25"
   },
   "description": "Plugin marketplace for /roadmap: a live, dependency-sorted Kanban board, multi-CLI agent pipeline, and codebase auditor driven by ROADMAP.md.",
   "metadata": {

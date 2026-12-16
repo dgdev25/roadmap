@@ -1,6 +1,6 @@
 # Roadmap Skill
 
-[![CI](https://github.com/pacphi/roadmap/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pacphi/roadmap/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI](https://github.com/dgdev25/roadmap/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dgdev25/roadmap/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 A zero-dependency skill that turns any repository's `ROADMAP.md` into a live, dependency-sorted Kanban board. It runs tickets in parallel across several coding CLIs, and includes a built-in codebase auditor and a workspace for reviewing each run's git commits. It is delivered as a **Claude Code plugin marketplace** and can also be installed into **Codex**, **AGY** and **Grok**.
 
@@ -52,7 +52,7 @@ See [Features](docs/features.md) for the full tour and animated previews.
 In Claude Code:
 
 ```text
-/plugin marketplace add pacphi/roadmap
+/plugin marketplace add dgdev25/roadmap
 /plugin install roadmap@roadmap-marketplace
 ```
 
@@ -81,7 +81,7 @@ If you're contributing with a coding agent, [AGENTS.md](AGENTS.md) has the repos
 
 ## Credits
 
-`/roadmap` was created by [Lyle De Groot](https://github.com/dgdev25). This repository is a fork of the original project, [dgdev25/roadmap](https://github.com/dgdev25/roadmap), which it extends with plugin-marketplace packaging, cross-platform installers, `doctor`, and the test and CI suites.
+`/roadmap` was created by [Lyle De Groot](https://github.com/dgdev25). Special thanks to [Chris Phillipson](https://github.com/pacphi) for contributing the Claude Code plugin-marketplace packaging, cross-platform installers, `doctor`, and the test and CI suites.
 
 ## License
 

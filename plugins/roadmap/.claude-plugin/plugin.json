@@ -4,11 +4,11 @@
   "version": "1.0.0",
   "description": "Turn any repository's ROADMAP.md into a live, dependency-sorted Kanban board with a Planner -> Builder -> Tester agent pipeline, git worktree isolation, a read-only codebase auditor, and a commit review workspace.",
   "author": {
-    "name": "pacphi",
-    "url": "https://github.com/pacphi"
+    "name": "dgdev25",
+    "url": "https://github.com/dgdev25"
   },
-  "homepage": "https://github.com/pacphi/roadmap",
-  "repository": "https://github.com/pacphi/roadmap",
+  "homepage": "https://github.com/dgdev25/roadmap",
+  "repository": "https://github.com/dgdev25/roadmap",
   "license": "MIT",
   "keywords": ["roadmap", "kanban", "project-management", "agents", "audit", "worktrees"]
 }

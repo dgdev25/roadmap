@@ -19,7 +19,7 @@ This repository is a Claude Code **plugin marketplace** (`roadmap-marketplace`) 
 **Inside Claude Code:**
 
 ```text
-/plugin marketplace add pacphi/roadmap
+/plugin marketplace add dgdev25/roadmap
 /plugin install roadmap@roadmap-marketplace
 ```
 
@@ -28,7 +28,7 @@ Then run `/reload-plugins` (or restart Claude Code). The skill is available as `
 **From a terminal (Linux, macOS, Windows):**
 
 ```bash
-claude plugin marketplace add pacphi/roadmap
+claude plugin marketplace add dgdev25/roadmap
 ```
 
 ```bash
@@ -38,7 +38,7 @@ claude plugin install roadmap@roadmap-marketplace
 Options:
 
 - **Scope:** `--scope user` (the default) installs for you in every project. `--scope project` records the plugin in the repo's `.claude/settings.json`, so teammates are prompted to install it. `--scope local` applies to this checkout only.
-- **A specific branch or tag:** `claude plugin marketplace add pacphi/roadmap#v1.0.0`.
+- **A specific branch or tag:** `claude plugin marketplace add dgdev25/roadmap#v1.0.0`.
 - **A local clone (for development):** `claude plugin marketplace add ./path/to/roadmap`.
 
 Verify:
@@ -58,7 +58,7 @@ If the `claude` CLI is on your PATH, the installers also register the marketplac
 **Linux & macOS:**
 
 ```bash
-git clone https://github.com/pacphi/roadmap.git
+git clone https://github.com/dgdev25/roadmap.git
 ```
 
 ```bash
@@ -68,7 +68,7 @@ cd roadmap && ./install.sh
 **Windows (PowerShell 7 or Windows PowerShell 5.1):**
 
 ```powershell
-git clone https://github.com/pacphi/roadmap.git
+git clone https://github.com/dgdev25/roadmap.git
 cd roadmap
 .\install.ps1
 ```

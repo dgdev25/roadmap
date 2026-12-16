@@ -112,5 +112,5 @@ When a new release line ships, add it and drop the oldest in all of these places
 ## Releasing a new plugin version
 
 1. Bump `version` in both `plugins/roadmap/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`. They must match, and `tests/test_plugin_manifest.py` checks that.
-2. Merge to `main`, then tag the release (for example `v1.1.0`) so users can pin it with `claude plugin marketplace add pacphi/roadmap#v1.1.0`.
+2. Merge to `main`, then tag the release (for example `v1.1.0`) so users can pin it with `claude plugin marketplace add dgdev25/roadmap#v1.1.0`.
 3. Users pick it up with `claude plugin marketplace update` and `claude plugin update`; see [Upgrade](installation.md#upgrade).
