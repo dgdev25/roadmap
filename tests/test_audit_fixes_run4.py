@@ -206,6 +206,27 @@ class AuditRun4SecurityTests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_compute_analytics_excludes_parked_from_active_backlog(self) -> None:
+        from _support import RoadmapCli
+        from roadmap_pkg import analytics, parser
+
+        cli = RoadmapCli()
+        try:
+            cli.write(
+                "# Roadmap\n\n## Core\n"
+                "- [x] `RM-01` Shipped (2026-12-16)\n"
+                "- [p] `RM-02` Deferred scoping idea\n"
+                "- [-] `RM-03` Archived item\n"
+            )
+            items = parser.parse_roadmap(cli.roadmap)
+            data = analytics.compute_analytics(cli.roadmap, items, {}, {})
+            prog_kpi = next(k for k in data["kpis"] if k["lbl"] == "Roadmap Progress")
+            self.assertEqual(prog_kpi["val"], "100%")
+            self.assertEqual(prog_kpi["unit"], "1 / 1")
+            self.assertIn("1 parked", prog_kpi["sub"])
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

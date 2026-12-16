@@ -272,7 +272,8 @@ def compute_analytics(
     today = datetime.date.today()
     hist = load_history(roadmap_path)
 
-    active_items = [i for i in items if i.status != "archived"]
+    active_items = [i for i in items if i.status not in ("archived", "parked")]
+    parked_count = sum(1 for i in items if i.status == "parked")
     total = len(active_items)
     done_items = [i for i in active_items if i.status == "done"]
     open_items = [i for i in active_items if i.status != "done"]
@@ -397,7 +398,10 @@ def compute_analytics(
             "unit": f"{len(done_items)} / {total}",
             "badge": f"{len(in_prog_items)} active",
             "bCls": "b-brand",
-            "sub": f"{len(blocked_items)} blocked · {len(open_items) - len(in_prog_items) - len(blocked_items)} queued",
+            "sub": (
+                f"{len(blocked_items)} blocked · {len(open_items) - len(in_prog_items) - len(blocked_items)} queued"
+                + (f" · {parked_count} parked" if parked_count else "")
+            ),
         },
         {
             "lbl": "Median Cycle Time",
