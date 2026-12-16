@@ -30,6 +30,23 @@ See [Features](docs/features.md) for the full tour and animated previews.
 | **Run Commits & Analytics** | Dedicated `/commits` workspace to inspect unmerged worktree commits and `/analytics` for throughput, cycle times, and completion trends. |
 | **Cross-Platform `doctor`** | Checks Python 3.13+, Git 2.20+, and installed coding CLIs on macOS, Linux, and Windows. |
 
+## Screenshots
+
+### Interactive Dependency Map
+<img src="docs/mockups/dependency-map-mockup.svg" alt="Dependency Map Preview" width="100%" />
+
+### SSE Live Streaming Console
+<img src="docs/mockups/live-console-mockup.svg" alt="Live Streaming Console" width="100%" />
+
+### Agent Pipeline Roles (`Planner → Builder → Tester`) & Git Worktree Isolation
+<img src="docs/mockups/agent-roles-mockup.svg" alt="Agent Roles Configuration" width="100%" />
+
+### Standalone Codebase Audit & Compact Findings Importer
+<img src="docs/mockups/audit-findings-mockup.svg" alt="Standalone Codebase Audit Findings Preview" width="100%" />
+
+### Dedicated Run Commits & Diffs (`/commits`)
+<img src="docs/mockups/run-commits-mockup.svg" alt="Run Commits Workspace Preview" width="100%" />
+
 ## Toggles & Automation Controls
 
 | Toggle | Default | Where | What it controls |
