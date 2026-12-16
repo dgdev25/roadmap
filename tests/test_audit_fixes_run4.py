@@ -338,6 +338,29 @@ class AuditRun4SecurityTests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_cli_run_rejects_done_and_rolls_back_on_failed_detach_spawn(self) -> None:
+        from _support import RoadmapCli
+        import roadmap as rm
+
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [x] `RN-01` Already done\n- [ ] `RN-02` Todo task\n")
+            with mock.patch.dict("os.environ", {"ROADMAP_STATE_DIR": cli.env["ROADMAP_STATE_DIR"]}):
+                with mock.patch.object(sys, "argv", ["roadmap.py", "run", "RN-01", str(cli.roadmap)]):
+                    rc_done = rm.main()
+                self.assertEqual(rc_done, 1)
+                self.assertIn("- [x] `RN-01` Already done", cli.roadmap.read_text(encoding="utf-8"))
+
+                with (
+                    mock.patch.object(sys, "argv", ["roadmap.py", "run", "RN-02", "--detach", str(cli.roadmap)]),
+                    mock.patch.object(rm, "spawn_agent_for_ticket", return_value=None),
+                ):
+                    rc_fail = rm.main()
+                self.assertEqual(rc_fail, 1)
+                self.assertIn("- [ ] `RN-02` Todo task", cli.roadmap.read_text(encoding="utf-8"))
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

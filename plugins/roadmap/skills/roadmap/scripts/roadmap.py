@@ -576,26 +576,51 @@ def main() -> int:
         if item is None:
             print(f"Ticket '{args.id}' not found in {roadmap_path}", file=sys.stderr)
             return 2
+        if item.status in ("done", "archived"):
+            print(f"Cannot start {item.id}: ticket is already {item.status}.", file=sys.stderr)
+            return 1
+        if active_run_info(roadmap_path, item_id=item.id):
+            print(f"Ticket {item.id} already has an active pipeline running.", file=sys.stderr)
+            return 1
         if item.waiting_on:
             print(
                 f"Cannot start {item.id}: waiting on prerequisite(s) {', '.join(item.waiting_on)}",
                 file=sys.stderr,
             )
             return 1
+        prev_status = item.status
         req_stage = getattr(args, "start_stage", None)
         fresh = bool(getattr(args, "fresh", False))
-        if not fresh and not req_stage and item.status in ("in_progress", "blocked"):
+        if not fresh and not req_stage and prev_status in ("in_progress", "blocked"):
             req_stage = last_stopped_stage(roadmap_path, item.id)
-        if item.status != "in_progress":
+        if prev_status != "in_progress":
             with roadmap_lock(roadmap_path):
                 set_item_status(roadmap_path, item.id, "in_progress", None, None)
         if getattr(args, "detach", False):
-            info = spawn_agent_for_ticket(roadmap_path, item, start_stage=req_stage)
+            info = spawn_agent_for_ticket(
+                roadmap_path,
+                item,
+                append_log=bool(req_stage or prev_status == "blocked"),
+                start_stage=req_stage,
+            )
             if not info:
+                if prev_status != "in_progress":
+                    with roadmap_lock(roadmap_path):
+                        set_item_status(roadmap_path, item.id, prev_status, None, None)
                 print(f"Could not spawn agent pipeline for {item.id}.", file=sys.stderr)
                 return 1
+            try:
+                rr = roadmap_path.resolve().parent
+                write_board_atomic(rr / ".roadmap" / "board.html", render_board_html(parse_roadmap(roadmap_path), rr.name, roadmap_path))
+            except Exception:
+                pass
             print(f"Spawned {info['agent']} (PID {info['pid']}) for {item.id}")
             return 0
+        try:
+            rr = roadmap_path.resolve().parent
+            write_board_atomic(rr / ".roadmap" / "board.html", render_board_html(parse_roadmap(roadmap_path), rr.name, roadmap_path))
+        except Exception:
+            pass
         return run_ticket_pipeline(
             roadmap_path,
             item.id,

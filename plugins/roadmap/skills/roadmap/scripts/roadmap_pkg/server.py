@@ -1532,8 +1532,9 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 start_stage: str | None = req_stage or None
                 if not fresh and not start_stage and item.status in ("in_progress", "blocked"):
                     start_stage = last_stopped_stage(roadmap_path, item.id)
+                prev_status = item.status
                 skip_planner = (not fresh and was_blocked and not start_stage) or bool(incoming.get("skip_planner", False))
-                if item.status != "in_progress":
+                if prev_status != "in_progress":
                     with roadmap_lock(roadmap_path):
                         set_item_status(roadmap_path, item.id, "in_progress", None, None)
                 if was_blocked:
@@ -1598,6 +1599,9 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         append_log=was_blocked,
                         skip_planner=skip_planner,
                     )
+                if not run_info and prev_status != "in_progress":
+                    with roadmap_lock(roadmap_path):
+                        set_item_status(roadmap_path, item.id, prev_status, None, None)
                 regenerate()
                 self._send_json(200, {
                     "ok": True,
