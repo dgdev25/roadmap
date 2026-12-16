@@ -5250,14 +5250,14 @@ function openModal(id, preferredTab) {
           panel.style.cssText = "margin:10px 0 12px;padding:12px;border:1px solid var(--ink-border);border-radius:var(--radius);background:var(--surface-2);display:grid;gap:8px;";
           panel.innerHTML = `
             <div style="font-weight:700;font-size:12.5px;color:var(--ink);">Edit Ticket ${esc(it.id)}</div>
-            <input type="text" id="ie-title" class="search" style="width:100%;" value="${esc(it.title || "")}" placeholder="Ticket title" required />
+            <input type="text" id="ie-title" class="search-input" style="width:100%;" value="${esc(it.title || "")}" placeholder="Ticket title" required />
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <input type="text" id="ie-tags" class="search" style="width:100%;" value="${esc((it.tags || []).join(", "))}" placeholder="Tags (comma-separated)" />
-              <input type="text" id="ie-deps" class="search" style="width:100%;" value="${esc((it.depends_on || []).join(", "))}" placeholder="Depends on (comma-separated IDs)" />
+              <input type="text" id="ie-tags" class="search-input" style="width:100%;" value="${esc((it.tags || []).join(", "))}" placeholder="Tags (comma-separated)" />
+              <input type="text" id="ie-deps" class="search-input" style="width:100%;" value="${esc((it.depends_on || []).join(", "))}" placeholder="Depends on (comma-separated IDs)" />
             </div>
             <div style="display:flex;justify-content:flex-end;gap:8px;">
               <button type="button" class="btn" id="ie-cancel">Cancel</button>
-              <button type="submit" class="btn btn-brand" id="ie-save">Save Changes</button>
+              <button type="submit" class="btn btn-primary" id="ie-save">Save Changes</button>
             </div>
           `;
           const mBody = document.getElementById("m-body");
