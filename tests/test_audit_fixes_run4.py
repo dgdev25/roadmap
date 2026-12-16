@@ -252,6 +252,20 @@ class AuditRun4SecurityTests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_resolve_default_branch_rejects_leading_dash(self) -> None:
+        with (
+            mock.patch.object(audit, "is_git_repo", return_value=True),
+            mock.patch.object(audit, "_git_output", return_value="origin/-f"),
+            mock.patch.object(
+                audit.subprocess,
+                "run",
+                side_effect=lambda cmd, *a, **kw: subprocess.CompletedProcess(
+                    cmd, 0 if cmd[-1] == "refs/heads/main" else 1
+                ),
+            ),
+        ):
+            self.assertEqual(audit._resolve_default_branch(Path.cwd()), "main")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -924,7 +924,7 @@ def _resolve_default_branch(repo_root: Path) -> str | None:
     sym = _git_output(repo_root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).strip()
     if sym.startswith("origin/"):
         cand = sym[len("origin/"):].strip()
-        if cand:
+        if cand and not cand.startswith("-") and not any(ch.isspace() for ch in cand):
             chk = subprocess.run(
                 [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{cand}"],
                 check=False,
@@ -1057,7 +1057,7 @@ def merge_and_push_audit_branch(
         if m_res.returncode != 0:
             subprocess.run([git_exe(), "-C", str(repo_root), "merge", "--abort"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             restore_branch = cur_branch if cur_branch and cur_branch != "HEAD" else default_branch
-            if restore_branch and restore_branch != default_branch:
+            if restore_branch and restore_branch != default_branch and not restore_branch.startswith("-"):
                 subprocess.run([git_exe(), "-C", str(repo_root), "checkout", restore_branch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             err = (m_res.stderr or m_res.stdout or "merge conflict").strip()
             return {"ok": False, "error": f"Merge conflict integrating {target_branch} into {default_branch} (aborted): {err}"}
@@ -1090,7 +1090,7 @@ def merge_and_push_audit_branch(
     if push and has_origin:
         try:
             p_res = subprocess.run(
-                [git_exe(), "-C", str(repo_root), "push", "origin", default_branch],
+                [git_exe(), "-C", str(repo_root), "push", "origin", f"refs/heads/{default_branch}"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True, encoding="utf-8", errors="replace",
