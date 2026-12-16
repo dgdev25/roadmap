@@ -748,6 +748,9 @@ function renderContent(run) {
       e.stopPropagation();
       copyText(btn.dataset.copySha, `Copied SHA ${btn.dataset.copySha}`);
     };
+    btn.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+    };
   });
   area.querySelectorAll(".commit-row").forEach((r) => {
     const toggleCommit = () => {
@@ -762,6 +765,7 @@ function renderContent(run) {
     };
     r.onclick = toggleCommit;
     r.onkeydown = (e) => {
+      if (e.target !== r && e.target.closest("button, a, input")) return;
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         toggleCommit();
