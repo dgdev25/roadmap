@@ -6941,6 +6941,10 @@ if (audRunSeqBtn) {
 let addTicketOpen = false;
 let _addTicketFocusBefore = null;
 function openAddTicketModal() {
+  if (location.protocol !== "http:" && location.protocol !== "https:") {
+    showToast("Start the local board server (roadmap.py serve) to add tickets.");
+    return;
+  }
   _addTicketFocusBefore = document.activeElement;
   addTicketOpen = true;
   const dl = document.getElementById("add-t-epic-list");
@@ -6997,14 +7001,14 @@ function closeAddTicketModal() {
       try {
         const { ok, data } = await BoardApi.postJson("/api/tickets/add", { title, epic, depends, tags, parked, notes });
         if (!ok || !data || !data.ok) {
-          showToast((data && data.error) || "Could not create ticket.");
+          showToast((data && data.error) || "Could not create ticket.", "danger");
           return;
         }
         closeAddTicketModal();
         showToast(`Created ${data.id}: ${data.title}`);
         await pollBoardState(true);
       } catch (err) {
-        showToast("Network error while creating ticket.");
+        showToast("Network error while creating ticket.", "danger");
       } finally {
         if (submitBtn) submitBtn.disabled = false;
       }
