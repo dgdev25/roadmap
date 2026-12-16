@@ -13,31 +13,22 @@ from pathlib import Path
 
 from . import ROADMAP_SCRIPT, SKILL_ROOT, resolve_override
 from .cli_models import (
-    git_exe,
     _sanitize_model_id,
     command_for_cli,
-    detect_installed_clis,
+    detect_installed_clis,  # noqa: F401
     effective_audit_config,
-    effective_models,
     effective_roles,
     failover_candidates,
+    git_exe,
 )
 from .git_ops import (
     _is_safe_worktree_path,
     is_git_repo,
-    worktree_branch_for,
-    worktree_path_for,
 )
 from .parser import (
-    CHECKBOX_RE,
     RoadmapItem,
     _clean_display_title,
-    _extract_blocked_block,
-    _extract_completed_block,
-    _extract_structured_sections,
     _split_file_loc_list,
-    analyze_dependencies,
-    derive_project_prefix,
     next_ticket_prefix_and_num,
     parse_roadmap,
     set_item_status,
@@ -759,13 +750,16 @@ def import_audit_findings_to_roadmap(
                 nid = f"{prefix}-{max_num:0{pad}d}"
                 new_ids.append(nid)
                 clean_title, title_locs = _clean_display_title(f["title"])
-                out.append(f"- [ ] `{nid}` [{f['sev']} {f['category']}]{audit_date_tag} {clean_title}")
+                clean_title = re.sub(r"\[[^\]]*\]", "", clean_title).replace("\r", " ").replace("\n", " ").strip()
+                clean_cat = re.sub(r"[\[\]\r\n]+", "", str(f.get("category") or "")).strip() or "Bug"
+                clean_sev = re.sub(r"[^A-Za-z0-9]+", "", str(f.get("sev") or "P2")) or "P2"
+                out.append(f"- [ ] `{nid}` [{clean_sev} {clean_cat}]{audit_date_tag} {clean_title}")
                 if f.get("story"):
-                    out.append(f"  - **Story:** {f['story']}")
+                    out.append(f"  - **Story:** {re.sub(r'[\r\n]+', ' ', str(f['story'])).strip()}")
                 if f.get("what"):
-                    out.append(f"  - **Technical Context:** {f['what']}")
+                    out.append(f"  - **Technical Context:** {re.sub(r'[\r\n]+', ' ', str(f['what'])).strip()}")
                 if f.get("why"):
-                    out.append(f"  - Impact: {f['why']}")
+                    out.append(f"  - Impact: {re.sub(r'[\r\n]+', ' ', str(f['why'])).strip()}")
                 all_locs: list[str] = []
                 seen_locs: set[str] = set()
                 for loc_tok in _split_file_loc_list(f.get("location") or "") + title_locs:
@@ -775,9 +769,9 @@ def import_audit_findings_to_roadmap(
                 if all_locs:
                     out.append("  - **Files:** " + ", ".join(f"`{loc_tok}`" for loc_tok in all_locs))
                 if f.get("verify"):
-                    out.append(f"  - **Verify:** {f['verify']}")
+                    out.append(f"  - **Verify:** {re.sub(r'[\r\n]+', ' ', str(f['verify'])).strip()}")
                 if f.get("guardrails"):
-                    out.append(f"  - **Guardrails:** {f['guardrails']}")
+                    out.append(f"  - **Guardrails:** {re.sub(r'[\r\n]+', ' ', str(f['guardrails'])).strip()}")
             return out
 
         if now_selected:
@@ -787,7 +781,7 @@ def import_audit_findings_to_roadmap(
             next_block = format_findings(next_selected, "Codebase Audit Remediation — P2/P3")
             _insert_block_before_heading(lines, next_block, r"^##\s+(Later|Shipped)\b")
 
-        write_text_atomic(roadmap_path, "\n".join(lines) + "\n")
+        write_text_atomic(roadmap_path, "\n".join(lines) + "\n", allowed_root=roadmap_path.resolve().parent)
     # Auto-wire safe file/module dependency edges so imported tickets respect build order
     if auto_resequence:
         resequence_backlog_dependencies(roadmap_path)
@@ -921,7 +915,7 @@ def _resolve_default_branch(repo_root: Path) -> str | None:
     sym = _git_output(repo_root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).strip()
     if sym.startswith("origin/"):
         cand = sym[len("origin/"):].strip()
-        if cand:
+        if cand and not cand.startswith("-") and not any(ch.isspace() for ch in cand):
             chk = subprocess.run(
                 [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{cand}"],
                 check=False,
@@ -1054,7 +1048,7 @@ def merge_and_push_audit_branch(
         if m_res.returncode != 0:
             subprocess.run([git_exe(), "-C", str(repo_root), "merge", "--abort"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             restore_branch = cur_branch if cur_branch and cur_branch != "HEAD" else default_branch
-            if restore_branch and restore_branch != default_branch:
+            if restore_branch and restore_branch != default_branch and not restore_branch.startswith("-"):
                 subprocess.run([git_exe(), "-C", str(repo_root), "checkout", restore_branch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             err = (m_res.stderr or m_res.stdout or "merge conflict").strip()
             return {"ok": False, "error": f"Merge conflict integrating {target_branch} into {default_branch} (aborted): {err}"}
@@ -1087,7 +1081,7 @@ def merge_and_push_audit_branch(
     if push and has_origin:
         try:
             p_res = subprocess.run(
-                [git_exe(), "-C", str(repo_root), "push", "origin", default_branch],
+                [git_exe(), "-C", str(repo_root), "push", "origin", f"refs/heads/{default_branch}"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True, encoding="utf-8", errors="replace",
@@ -1273,8 +1267,10 @@ def run_audit_task(
                                 actual_cli,
                                 lf,
                                 stage_label=f"Audit Pass {pass_num}/{total_passes}: {actual_cli}",
+                                stage_timeout=stage_timeout,
                                 heartbeat_sec=hb_sec,
                                 captured_lines=pass_captured,
+                                max_captured_lines=10000 if norm_mode == "readonly" else 40,
                             )
                         finally:
                             if timer is not None:

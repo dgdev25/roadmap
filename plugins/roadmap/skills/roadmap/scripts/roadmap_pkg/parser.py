@@ -819,6 +819,11 @@ def add_roadmap_ticket(
     tags: list[str] | None = None,
     parked: bool = False,
     notes: str | None = None,
+    story: str | None = None,
+    technical_context: str | None = None,
+    files: list[str] | None = None,
+    verify: str | None = None,
+    guardrails: str | None = None,
 ) -> dict:
     """Atomically append a new ticket to ROADMAP.md with a consistent prefix and minimal diff."""
     clean_title = re.sub(r"\s+", " ", (title or "").replace("\r", " ").replace("\n", " ")).strip()
@@ -855,6 +860,18 @@ def add_roadmap_ticket(
             parts.append(f"[depends: {', '.join(clean_deps)}]")
 
         ticket_lines = [" ".join(parts)]
+        if story and str(story).strip():
+            ticket_lines.append(f"  - **Story:** {re.sub(r'[\\r\\n]+', ' ', str(story)).strip()}")
+        if technical_context and str(technical_context).strip():
+            ticket_lines.append(f"  - **Technical Context:** {re.sub(r'[\\r\\n]+', ' ', str(technical_context)).strip()}")
+        if files:
+            clean_files = [re.sub(r"[`\r\n]+", "", str(f)).strip() for f in files if str(f).strip()]
+            if clean_files:
+                ticket_lines.append("  - **Files:** " + ", ".join(f"`{f}`" for f in clean_files))
+        if verify and str(verify).strip():
+            ticket_lines.append(f"  - **Verify:** {re.sub(r'[\\r\\n]+', ' ', str(verify)).strip()}")
+        if guardrails and str(guardrails).strip():
+            ticket_lines.append(f"  - **Guardrails:** {re.sub(r'[\\r\\n]+', ' ', str(guardrails)).strip()}")
         if clean_notes:
             ticket_lines.append(f"  - {clean_notes}")
         ticket_block = "\n".join(ticket_lines)
@@ -911,8 +928,13 @@ def update_roadmap_ticket(
     title: str | None = None,
     tags: list[str] | None = None,
     depends: list[str] | None = None,
+    story: str | None = None,
+    technical_context: str | None = None,
+    files: list[str] | None = None,
+    verify: str | None = None,
+    guardrails: str | None = None,
 ) -> dict:
-    """Atomically update an existing ticket's title, tags, and/or [depends:] while preserving all other lines byte-for-byte."""
+    """Atomically update an existing ticket's title, tags, [depends:], and optional structured fields."""
     if roadmap_path.is_symlink():
         return {"ok": False, "error": "Refusing to modify symlinked ROADMAP.md"}
     target_u = (item_id or "").strip().upper()
@@ -933,16 +955,9 @@ def update_roadmap_ticket(
         orig_line = lines[idx]
 
         cm = CHECKBOX_RE.match(orig_line)
-        if not cm:
-            return {"ok": False, "error": f"Inline editing is only supported for checkbox tickets ('{item.id}')."}
-
-        indent, marker, body = cm.group(1), cm.group(2), cm.group(3)
-        # Preserve optional backticked ID prefix on the line
-        id_m = re.match(rf"^(`?){re.escape(item.id)}(`?)(\s+)", body)
-        if id_m:
-            id_prefix = f"{id_m.group(1)}{item.id}{id_m.group(2)}{id_m.group(3)}"
-        else:
-            id_prefix = f"`{item.id}` "
+        hm = None if cm else STORY_HEADING_RE.match(orig_line)
+        if not cm and not hm:
+            return {"ok": False, "error": f"Unsupported ticket format for inline editing ('{item.id}')."}
 
         new_title = item.title if title is None else re.sub(r"\s+", " ", str(title).replace("\r", " ").replace("\n", " ")).strip()
         new_title = re.sub(r"[\[\]]+", "", new_title).strip()
@@ -963,12 +978,70 @@ def update_roadmap_ticket(
             if tok and tok != item.id.upper() and tok not in clean_deps:
                 clean_deps.append(tok)
 
-        parts = [f"{indent}- [{marker}] {id_prefix}{new_title}"]
+        if cm:
+            indent, marker, body = cm.group(1), cm.group(2), cm.group(3)
+            id_m = re.match(rf"^(`?){re.escape(item.id)}(`?)(\s+)", body)
+            if id_m:
+                id_prefix = f"{id_m.group(1)}{item.id}{id_m.group(2)}{id_m.group(3)}"
+            else:
+                id_prefix = f"`{item.id}` "
+            parts = [f"{indent}[{marker}] {id_prefix}{new_title}"]
+            bullet_prefix = "  - "
+        else:
+            assert hm is not None
+            hashes = hm.group(1)
+            parts = [f"{hashes} {hm.group(2)} — {new_title}"]
+            bullet_prefix = "- "
+
         for t in clean_tags:
             parts.append(f"[{t}]")
         if clean_deps:
             parts.append(f"[depends: {', '.join(clean_deps)}]")
         lines[idx] = " ".join(parts)
+
+        # Optionally update or insert structured detail bullets directly below the ticket line
+        field_updates: list[tuple[str, str | None]] = []
+        if story is not None:
+            field_updates.append(("Story", re.sub(r"[\r\n]+", " ", str(story)).strip()))
+        if technical_context is not None:
+            field_updates.append(("Technical Context", re.sub(r"[\r\n]+", " ", str(technical_context)).strip()))
+        if files is not None:
+            clean_files = [re.sub(r"[`\r\n]+", "", str(f)).strip() for f in files if str(f).strip()]
+            field_updates.append(("Files", ", ".join(f"`{f}`" for f in clean_files)))
+        if verify is not None:
+            field_updates.append(("Verify", re.sub(r"[\r\n]+", " ", str(verify)).strip()))
+        if guardrails is not None:
+            field_updates.append(("Guardrails", re.sub(r"[\r\n]+", " ", str(guardrails)).strip()))
+
+        if field_updates:
+            end_idx = idx + 1
+            while end_idx < len(lines):
+                ln = lines[end_idx]
+                if not ln.strip():
+                    if hm:
+                        end_idx += 1
+                        continue
+                    break
+                if CHECKBOX_RE.match(ln) or STORY_HEADING_RE.match(ln) or re.match(r"^#{1,6}\s+", ln):
+                    break
+                if cm and not ln.startswith(("  ", "\t")):
+                    break
+                end_idx += 1
+            block = lines[idx + 1 : end_idx]
+            for label, val in field_updates:
+                pat = re.compile(rf"^\s*-\s+\*\*{re.escape(label)}:\*\*\s*(.*)$", re.IGNORECASE)
+                replaced = False
+                for bi, bln in enumerate(block):
+                    if pat.match(bln):
+                        if val:
+                            block[bi] = f"{bullet_prefix}**{label}:** {val}"
+                        else:
+                            block.pop(bi)
+                        replaced = True
+                        break
+                if not replaced and val:
+                    block.append(f"{bullet_prefix}**{label}:** {val}")
+            lines[idx + 1 : end_idx] = block
 
         new_text = "\n".join(lines) + ("\n" if raw.endswith("\n") else "")
         write_text_atomic(roadmap_path, new_text, allowed_root=roadmap_path.resolve().parent)

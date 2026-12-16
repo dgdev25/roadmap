@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil  # noqa: F401
 import subprocess  # noqa: F401
 import sys
@@ -269,6 +270,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_agents.add_argument("--check-stale-on-startup", dest="check_stale_on_startup", choices=["on", "off"], default=None, help="Run fast deterministic stale-ticket check when the board server starts (default: off)")
     p_agents.add_argument("--auto-start-chain", dest="auto_start_chain", choices=["on", "off"], default=None, help="Automatically start the next ready ticket in the same dependency chain when a ticket finishes (default: off)")
     p_agents.add_argument("--timeout", type=int, default=None, help="Per-stage timeout in seconds (0 disables, max 86400, default: 1800)")
+    p_agents.add_argument("--max-cost-usd", dest="max_cost_usd", type=float, default=None, help="Optional per-ticket USD spend cap across stages (0 disables, default: 0)")
     p_agents.add_argument("--max-parallel", type=int, default=None, help="Max concurrent ticket worktree pipelines (default: 1)")
     p_agents.add_argument("--audit-cli", dest="audit_cli", default=None, help="Default CLI for Audit Repo runs (claude|codex|agy|grok)")
     p_agents.add_argument("--audit-model", dest="audit_model", default=None, help="Default model ID for Audit Repo runs (or 'default')")
@@ -282,6 +284,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_run_pub.add_argument("--fresh", action="store_true", help="Start from Planner instead of resuming the last stopped stage")
     p_run_pub.add_argument("--start-stage", dest="start_stage", choices=["planner", "builder", "tester"], default=None, help="Start pipeline at a specific stage")
     p_run_pub.add_argument("file", nargs="?", default="ROADMAP.md")
+
+    p_resume = sub.add_parser("resume", aliases=["approve"], help="Approve or send revision feedback on a paused ticket gate and resume its pipeline")
+    p_resume.add_argument("id", help="Ticket ID (e.g. RM-001)")
+    p_resume.add_argument("--action", choices=["approve", "feedback"], default="approve", help="Gate action (default: approve)")
+    p_resume.add_argument("--message", default="", help="Optional approval note or revision feedback")
+    p_resume.add_argument("file", nargs="?", default="ROADMAP.md")
+
+    p_comment = sub.add_parser("comment", help="Append an owner comment to a ticket (injected into agent prompts)")
+    p_comment.add_argument("id", help="Ticket ID (e.g. RM-001)")
+    p_comment.add_argument("body", help="Comment text")
+    p_comment.add_argument("--author", default="Owner", help="Author name (default: Owner)")
+    p_comment.add_argument("--json", action="store_true", help="Print the created comment as JSON")
+    p_comment.add_argument("file", nargs="?", default="ROADMAP.md")
+
+    p_edit = sub.add_parser("edit", help="Edit a ticket's title, tags, or dependencies in ROADMAP.md")
+    p_edit.add_argument("id", help="Ticket ID (e.g. RM-001)")
+    p_edit.add_argument("--title", default=None, help="New ticket title")
+    p_edit.add_argument("--tag", action="append", default=None, help="Replace tags (repeatable)")
+    p_edit.add_argument("--depends", action="append", default=None, help="Replace dependencies (repeatable or comma-separated)")
+    p_edit.add_argument("--json", action="store_true", help="Print the updated ticket as JSON")
+    p_edit.add_argument("file", nargs="?", default="ROADMAP.md")
 
     p_run = sub.add_parser("_run-ticket", help=argparse.SUPPRESS)
     p_run.add_argument("id")
@@ -351,6 +374,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--auto-import", dest="auto_import", action="store_true", default=False, help="Auto-import audit findings into ROADMAP.md")
     p_audit.add_argument("--auto-sequence", dest="auto_sequence", action="store_true", default=False, help="Auto-sequence imported audit findings")
     p_audit.add_argument("--focus", default="", help="Optional focus area or subdirectory for the audit")
+    p_audit.add_argument("--list", dest="list_reports", action="store_true", default=False, help="List existing audit reports under docs/audits/ without starting a new run")
+    p_audit.add_argument("--import", dest="import_nums", default=None, help="Comma-separated finding numbers from the latest (or --report-file) audit report to import into ROADMAP.md")
+    p_audit.add_argument("--report-file", dest="report_file", default=None, help="Specific audit report path (relative to repo) for --import")
+    p_audit.add_argument("--merge-branch", dest="merge_branch", default=None, help="Merge an existing audit/run-* branch into the default branch (combine with --merge-push to push)")
     p_audit.add_argument("--json", action="store_true", help="Print a JSON summary after the audit completes")
 
     p_doctor = sub.add_parser("doctor", help="Check prerequisites (Python, git, agent CLIs) and recommend OS-specific installs")
@@ -492,8 +519,9 @@ def main() -> int:
                     return 2
                 roles[role] = v
                 changed = True
+        cfg_updates: dict = {}
         if changed:
-            save_config(roadmap_path, {"roles": roles})
+            cfg_updates["roles"] = roles
         models_cfg = effective_models(cfg)
         models_changed = False
         for role in ("planner", "builder", "tester"):
@@ -502,26 +530,28 @@ def main() -> int:
                 models_cfg[role] = _sanitize_model_id(mval)
                 models_changed = True
         if models_changed:
-            save_config(roadmap_path, {"models": models_cfg})
+            cfg_updates["models"] = models_cfg
         if getattr(args, "worktrees", None) is not None:
-            save_config(roadmap_path, {"worktrees": args.worktrees == "on"})
+            cfg_updates["worktrees"] = args.worktrees == "on"
         if getattr(args, "plan_approval", None) is not None:
-            save_config(roadmap_path, {"plan_approval": args.plan_approval == "on"})
+            cfg_updates["plan_approval"] = args.plan_approval == "on"
         if getattr(args, "mockup_first", None) is not None:
-            save_config(roadmap_path, {"mockup_first": args.mockup_first == "on"})
+            cfg_updates["mockup_first"] = args.mockup_first == "on"
         if getattr(args, "auto_push", None) is not None:
-            save_config(roadmap_path, {"auto_push": args.auto_push == "on"})
+            cfg_updates["auto_push"] = args.auto_push == "on"
         if getattr(args, "auto_failover", None) is not None:
-            save_config(roadmap_path, {"auto_failover": args.auto_failover == "on"})
+            cfg_updates["auto_failover"] = args.auto_failover == "on"
         if getattr(args, "auto_start_chain", None) is not None:
-            save_config(roadmap_path, {"auto_start_chain": args.auto_start_chain == "on"})
+            cfg_updates["auto_start_chain"] = args.auto_start_chain == "on"
         if getattr(args, "check_stale_on_startup", None) is not None:
-            save_config(roadmap_path, {"check_stale_on_startup": args.check_stale_on_startup == "on"})
+            cfg_updates["check_stale_on_startup"] = args.check_stale_on_startup == "on"
         if getattr(args, "timeout", None) is not None:
-            save_config(roadmap_path, {"stage_timeout_sec": max(0, min(86400, int(args.timeout)))})
+            cfg_updates["stage_timeout_sec"] = max(0, min(86400, int(args.timeout)))
+        if getattr(args, "max_cost_usd", None) is not None:
+            cfg_updates["max_cost_usd"] = round(max(0.0, float(args.max_cost_usd)), 4)
         if getattr(args, "max_parallel", None) is not None:
-            save_config(roadmap_path, {"max_parallel": clamp_max_parallel(args.max_parallel)})
-        audit_cfg = effective_audit_config(load_config(roadmap_path), installed)
+            cfg_updates["max_parallel"] = clamp_max_parallel(args.max_parallel)
+        audit_cfg = effective_audit_config(cfg, installed)
         audit_changed = False
         if getattr(args, "audit_cli", None) is not None:
             ac = str(args.audit_cli).strip().lower()
@@ -540,8 +570,8 @@ def main() -> int:
             audit_cfg["depth"] = str(args.audit_depth).strip().lower()
             audit_changed = True
         if audit_changed:
-            save_config(roadmap_path, {"audit": audit_cfg})
-        saved_cfg = load_config(roadmap_path)
+            cfg_updates["audit"] = audit_cfg
+        saved_cfg = save_config(roadmap_path, cfg_updates) if cfg_updates else cfg
         wt_on = saved_cfg.get("worktrees", True)
         pa_on = saved_cfg.get("plan_approval", False)
         mf_on = saved_cfg.get("mockup_first", True)
@@ -576,31 +606,100 @@ def main() -> int:
         if item is None:
             print(f"Ticket '{args.id}' not found in {roadmap_path}", file=sys.stderr)
             return 2
+        if item.status in ("done", "archived"):
+            print(f"Cannot start {item.id}: ticket is already {item.status}.", file=sys.stderr)
+            return 1
+        if active_run_info(roadmap_path, item_id=item.id):
+            print(f"Ticket {item.id} already has an active pipeline running.", file=sys.stderr)
+            return 1
         if item.waiting_on:
             print(
                 f"Cannot start {item.id}: waiting on prerequisite(s) {', '.join(item.waiting_on)}",
                 file=sys.stderr,
             )
             return 1
+        prev_status = item.status
         req_stage = getattr(args, "start_stage", None)
         fresh = bool(getattr(args, "fresh", False))
-        if not fresh and not req_stage and item.status in ("in_progress", "blocked"):
+        if not fresh and not req_stage and prev_status in ("in_progress", "blocked"):
             req_stage = last_stopped_stage(roadmap_path, item.id)
-        if item.status != "in_progress":
+        if prev_status != "in_progress":
             with roadmap_lock(roadmap_path):
                 set_item_status(roadmap_path, item.id, "in_progress", None, None)
         if getattr(args, "detach", False):
-            info = spawn_agent_for_ticket(roadmap_path, item, start_stage=req_stage)
+            info = spawn_agent_for_ticket(
+                roadmap_path,
+                item,
+                append_log=bool(req_stage or prev_status == "blocked"),
+                start_stage=req_stage,
+            )
             if not info:
+                if prev_status != "in_progress":
+                    with roadmap_lock(roadmap_path):
+                        set_item_status(roadmap_path, item.id, prev_status, None, None)
                 print(f"Could not spawn agent pipeline for {item.id}.", file=sys.stderr)
                 return 1
+            try:
+                rr = roadmap_path.resolve().parent
+                write_board_atomic(rr / ".roadmap" / "board.html", render_board_html(parse_roadmap(roadmap_path), rr.name, roadmap_path))
+            except Exception:
+                pass
             print(f"Spawned {info['agent']} (PID {info['pid']}) for {item.id}")
             return 0
+        try:
+            rr = roadmap_path.resolve().parent
+            write_board_atomic(rr / ".roadmap" / "board.html", render_board_html(parse_roadmap(roadmap_path), rr.name, roadmap_path))
+        except Exception:
+            pass
         return run_ticket_pipeline(
             roadmap_path,
             item.id,
             start_stage=req_stage,
         )
+    elif cmd in ("resume", "approve"):
+        action = "approve" if cmd == "approve" else getattr(args, "action", "approve")
+        info = resume_ticket(roadmap_path, args.id.strip(), action, getattr(args, "message", "") or "")
+        if not info:
+            print(f"Could not resume {args.id} (not found, blocked on dependencies, or no CLI available).", file=sys.stderr)
+            return 1
+        print(f"Resumed {info['id']} ({action}) via {info['agent']} (PID {info['pid']})")
+        return 0
+    elif cmd == "comment":
+        items = parse_roadmap(roadmap_path)
+        item = next((i for i in items if i.id.upper() == args.id.strip().upper()), None)
+        if item is None:
+            print(f"Ticket '{args.id}' not found in {roadmap_path}", file=sys.stderr)
+            return 2
+        try:
+            entry = add_ticket_comment(roadmap_path, item.id, args.body, author=getattr(args, "author", "Owner") or "Owner")
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if getattr(args, "json", False):
+            print(json.dumps(entry, indent=2))
+        else:
+            print(f"Added comment to {item.id}: {entry['body']}")
+        return 0
+    elif cmd == "edit":
+        raw_deps = getattr(args, "depends", None)
+        deps_arg = None
+        if raw_deps is not None:
+            deps_arg = [tok.strip() for chunk in raw_deps for tok in re.split(r"[\s,]+", str(chunk)) if tok.strip()]
+        res = update_roadmap_ticket(
+            roadmap_path,
+            args.id.strip(),
+            title=getattr(args, "title", None),
+            tags=getattr(args, "tag", None),
+            depends=deps_arg,
+        )
+        if not res.get("ok"):
+            print(res.get("error", "Could not edit ticket."), file=sys.stderr)
+            return 1
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"Updated {res['id']}: {res['title']}")
+        return 0
     elif cmd == "_run-ticket":
         return run_ticket_pipeline(
             roadmap_path,
@@ -609,6 +708,43 @@ def main() -> int:
             start_stage=getattr(args, "start_stage", None),
         )
     elif cmd in ("_run-audit", "audit"):
+        if cmd == "audit" and getattr(args, "list_reports", False):
+            reports = list_audit_reports(roadmap_path)
+            if getattr(args, "json", False):
+                print(json.dumps({"ok": True, "reports": reports}, indent=2))
+            elif not reports:
+                print("No audit reports found under docs/audits/.")
+            else:
+                for r in reports:
+                    print(f"{r['file']}  (open: {r.get('open', 0)}, done: {r.get('done', 0)})")
+            return 0
+        if cmd == "audit" and getattr(args, "import_nums", None) is not None:
+            nums = [int(tok) for tok in re.split(r"[\s,]+", str(args.import_nums)) if tok.strip().isdigit()]
+            if not nums:
+                print("No valid finding numbers supplied to --import.", file=sys.stderr)
+                return 2
+            added = import_audit_findings_to_roadmap(roadmap_path, nums, rel_file=getattr(args, "report_file", None))
+            if getattr(args, "json", False):
+                print(json.dumps({"ok": bool(added), "added": added, "count": len(added)}, indent=2))
+            elif not added:
+                print("No matching open audit findings imported.", file=sys.stderr)
+                return 1
+            else:
+                print(f"Imported {len(added)} finding(s): {', '.join(added)}")
+            return 0 if added else 1
+        if cmd == "audit" and getattr(args, "merge_branch", None):
+            res = merge_and_push_audit_branch(
+                roadmap_path,
+                branch=str(args.merge_branch).strip(),
+                push=bool(getattr(args, "auto_merge_push", False)),
+            )
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+            elif res.get("ok"):
+                print(res.get("message") or f"Merged {args.merge_branch}")
+            else:
+                print(res.get("error") or "Audit branch merge failed.", file=sys.stderr)
+            return 0 if res.get("ok") else 1
         sc = [s.strip().lower() for s in str(getattr(args, "scope", "bugs,refactor")).split(",") if s.strip()]
         rc = run_audit_task(
             roadmap_path,

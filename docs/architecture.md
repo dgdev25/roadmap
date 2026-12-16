@@ -36,6 +36,7 @@ There are no external packages and no database. `scripts/roadmap.py` is a thin C
 | `scripts/roadmap_pkg/cli_models.py` | Installed CLI detection, dynamic model discovery, and command builders |
 | `scripts/roadmap_pkg/runner.py` | Multi-stage ticket pipeline, comments, mockups, approval gates, and the detached board server |
 | `scripts/roadmap_pkg/audit.py` | Standalone read-only audit runner, markdown parser, and ROADMAP importer |
+| `scripts/roadmap_pkg/backlog_ops.py` | Dependency resequencing, stale-ticket detection, and LLM ticket enrichment |
 | `scripts/roadmap_pkg/server.py` | Local Kanban + SSE + `/commits` + `/analytics` HTTP server |
 | `scripts/roadmap_pkg/analytics.py` | Velocity, burndown, epic, and churn analytics for `/analytics` |
 | `scripts/roadmap_pkg/doctor.py` | Prerequisite detection and OS-aware install recommendations |

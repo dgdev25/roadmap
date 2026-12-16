@@ -59,6 +59,7 @@ from .cli_models import (
 from .analytics import compute_analytics
 from .commits import get_commit_diff, list_run_commits, summarize_run_commits
 from .git_ops import (
+    _is_safe_worktree_path,
     auto_commit_and_push_roadmap,
     ensure_roadmap_gitignored,
     git_short_head,
@@ -94,6 +95,7 @@ from .runner import (
     find_ticket_mockups,
     last_stopped_stage,
     list_worktrees_status,
+    load_comment_counts,
     load_pending_chain,
     load_run_statuses,
     load_ticket_comments,
@@ -230,6 +232,7 @@ def build_board_state(
 ) -> tuple[list[dict], dict, str]:
     hist = load_history(roadmap_path)
     run_statuses = load_run_statuses(roadmap_path)
+    comment_counts = load_comment_counts(roadmap_path)
     enriched = []
     for it in items:
         epic_id, epic_label = _epic_slug_and_label(it.section)
@@ -266,7 +269,7 @@ def build_board_state(
         row["blocked_reason"] = blk_reason
         row["blocked_resolve"] = blk_resolve
         row["branch"] = worktree_branch_for(it.id)
-        row["comment_count"] = sum(1 for c in load_ticket_comments(roadmap_path, it.id) if c.get("kind") == "comment")
+        row["comment_count"] = comment_counts.get(it.id.upper(), 0)
         row["completed_sha"] = _extract_completed_sha(comp_sum)
         row["completed_at"] = hist.get(it.id.upper()) or _extract_completed_date(comp_sum)
         row["run_status"] = run_statuses.get(it.id.upper())
@@ -496,6 +499,24 @@ class _BoardHTTPServer(ThreadingHTTPServer):
         self.server_port = port
 
 
+def _merge_ticket_worktree_if_present(repo_root: Path, item_id: str) -> tuple[bool, str, str]:
+    """Merge and clean up a ticket's worktree branch if it exists. Returns (ok, merged_branch, error)."""
+    branch_name = worktree_branch_for(item_id)
+    had_branch = is_git_repo(repo_root) and (
+        worktree_path_for(repo_root, item_id).exists()
+        or subprocess.run(
+            [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+            check=False,
+        ).returncode == 0
+    )
+    if not had_branch:
+        return True, "", ""
+    merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, item_id, auto_commit=True)
+    if not merged_ok:
+        return False, "", merge_err
+    return True, branch_name, ""
+
+
 def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     if roadmap_path.is_symlink():
         print(f"Refusing to serve symlinked ROADMAP.md: {roadmap_path}", file=sys.stderr)
@@ -509,6 +530,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     restart_requested = threading.Event()
 
     last_written_fp: list[str | None] = [None]
+    last_state_ref: list[tuple[list[dict], dict] | None] = [None]
     startup_stale_ref: list[dict | None] = [None]
     audit_html_cache: dict[str, tuple[tuple[int, int], bytes, str]] = {}
     audit_html_lock = threading.Lock()
@@ -528,6 +550,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             startup_stale=startup_stale_ref[0],
         )
         fp = meta.get("fingerprint")
+        last_state_ref[0] = (enriched, meta)
         state = (enriched, meta, now_str)
         if force_write or fp != last_written_fp[0] or not board_path.exists():
             static_html = render_board_html(
@@ -875,7 +898,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 source = "none"
                 if is_git_repo(repo_root):
                     wt = worktree_path_for(repo_root, tid)
-                    if wt.exists() and not wt.is_symlink():
+                    if wt.exists() and _is_safe_worktree_path(repo_root, wt):
                         source = f"worktree:{worktree_branch_for(tid)}"
                         st = subprocess.run([git_exe(), "-C", str(wt), "diff", "--stat", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
                         log_diff = subprocess.run([git_exe(), "-C", str(repo_root), "diff", "--stat", f"HEAD...{worktree_branch_for(tid)}"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
@@ -1011,9 +1034,12 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 payload, ok = self._read_json_body(4096)
                 tid = str((payload or {}).get("id", "")).strip()
                 req_branch = str((payload or {}).get("branch", "")).strip()
+                mark_done = bool((payload or {}).get("mark_done", False))
+                done_summary = str((payload or {}).get("summary", "")).strip() or "Merged worktree branch from /commits."
                 if not ok or not tid or not re.match(r"^[A-Za-z0-9._-]+$", tid):
                     self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
                     return
+                marked_done = False
                 if req_branch.startswith("audit/run-") or tid.upper().startswith("AUDIT-RUN-"):
                     audit_branch = req_branch if req_branch.startswith("audit/run-") else ("audit/run-" + tid[len("AUDIT-RUN-"):].lower())
                     res = merge_and_push_audit_branch(roadmap_path, branch=audit_branch, push=False)
@@ -1023,11 +1049,17 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 else:
                     with roadmap_lock(roadmap_path):
                         merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, tid)
-                    if not merged_ok:
-                        self._send_json(409, {"ok": False, "error": merge_err})
-                        return
+                        if not merged_ok:
+                            self._send_json(409, {"ok": False, "error": merge_err})
+                            return
+                        if mark_done:
+                            try:
+                                marked_done = bool(set_item_status(roadmap_path, tid, "done", git_short_head(repo_root), done_summary))
+                            except RuntimeError as exc:
+                                self._send_json(409, {"ok": False, "error": str(exc)})
+                                return
                 regenerate()
-                self._send_json(200, {"ok": True, "id": tid, "head": git_short_head(repo_root)})
+                self._send_json(200, {"ok": True, "id": tid, "head": git_short_head(repo_root), "marked_done": marked_done})
             elif path == "/api/agents":
                 incoming, _ = self._read_json_body(4096, allow_empty=True)
                 incoming = incoming or {}
@@ -1068,6 +1100,11 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     except (TypeError, ValueError):
                         t_val = 1800
                     updates["stage_timeout_sec"] = max(0, min(86400, t_val))
+                if "max_cost_usd" in incoming:
+                    try:
+                        updates["max_cost_usd"] = round(max(0.0, float(incoming.get("max_cost_usd"))), 4)
+                    except (TypeError, ValueError):
+                        pass
                 if isinstance(incoming.get("audit"), dict):
                     ac = effective_audit_config(cfg, installed)
                     ain = incoming["audit"]
@@ -1106,6 +1143,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 if not ok or incoming is None:
                     self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
                     return
+                raw_files = incoming.get("files")
                 res = add_roadmap_ticket(
                     roadmap_path,
                     str(incoming.get("title") or ""),
@@ -1114,20 +1152,29 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     tags=incoming.get("tags") if isinstance(incoming.get("tags"), list) else ([str(incoming.get("tags"))] if incoming.get("tags") else []),
                     parked=bool(incoming.get("parked", False)),
                     notes=str(incoming.get("notes") or "").strip() or None,
+                    story=str(incoming.get("story") or "").strip() or None,
+                    technical_context=str(incoming.get("technical_context") or "").strip() or None,
+                    files=[str(x) for x in raw_files] if isinstance(raw_files, list) else None,
+                    verify=str(incoming.get("verify") or "").strip() or None,
+                    guardrails=str(incoming.get("guardrails") or "").strip() or None,
                 )
                 if not res.get("ok"):
                     self._send_json(400, res)
                     return
                 regenerate()
-                items = parse_roadmap(roadmap_path)
-                enriched, meta, _ = build_board_state(
-                    items,
-                    repo_root.name,
-                    roadmap_path,
-                    api_token=None,
-                    startup_stale=startup_stale_ref[0],
-                )
-                meta.pop("api_token", None)
+                if last_state_ref[0] is not None:
+                    enriched, meta = last_state_ref[0]
+                    meta = {k: v for k, v in meta.items() if k != "api_token"}
+                else:
+                    items = parse_roadmap(roadmap_path)
+                    enriched, meta, _ = build_board_state(
+                        items,
+                        repo_root.name,
+                        roadmap_path,
+                        api_token=None,
+                        startup_stale=startup_stale_ref[0],
+                    )
+                    meta.pop("api_token", None)
                 self._send_json(200, {**res, "state": {"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")}})
             elif path == "/api/worktrees/prune":
                 incoming, _ = self._read_json_body(2048, allow_empty=True)
@@ -1209,19 +1256,10 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                             continue
                         if match_it.status == "done":
                             continue
-                        branch_name = worktree_branch_for(match_it.id)
-                        had_branch = is_git_repo(repo_root) and (
-                            worktree_path_for(repo_root, match_it.id).exists()
-                            or subprocess.run(
-                                [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
-                                check=False,
-                            ).returncode == 0
-                        )
-                        if had_branch:
-                            merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, match_it.id, auto_commit=True)
-                            if not merged_ok:
-                                errors.append({"id": match_it.id, "error": merge_err})
-                                continue
+                        merged_ok, _mb, merge_err = _merge_ticket_worktree_if_present(repo_root, match_it.id)
+                        if not merged_ok:
+                            errors.append({"id": match_it.id, "error": merge_err})
+                            continue
                         resolved_sha = sha or (git_short_head(repo_root) if is_git_repo(repo_root) else None)
                         try:
                             updated = set_item_status(
@@ -1282,7 +1320,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     mode=str(incoming.get("mode", "readonly")).strip().lower() or "readonly",
                     max_passes=incoming.get("max_passes"),
                     auto_merge_push=bool(incoming.get("auto_merge_push", False)),
-                    auto_import=bool(incoming.get("auto_import", True)),
+                    auto_import=bool(incoming.get("auto_import", False)),
                     auto_sequence=bool(incoming.get("auto_sequence", False)),
                 )
                 if not run_info:
@@ -1361,12 +1399,18 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     return
                 raw_tags = incoming.get("tags")
                 raw_deps = incoming.get("depends")
+                raw_files = incoming.get("files")
                 res = update_roadmap_ticket(
                     roadmap_path,
                     tid,
                     title=incoming.get("title") if "title" in incoming else None,
                     tags=raw_tags if isinstance(raw_tags, list) else None,
                     depends=raw_deps if isinstance(raw_deps, list) else None,
+                    story=str(incoming.get("story")) if "story" in incoming and incoming.get("story") is not None else None,
+                    technical_context=str(incoming.get("technical_context")) if "technical_context" in incoming and incoming.get("technical_context") is not None else None,
+                    files=[str(x) for x in raw_files] if isinstance(raw_files, list) else None,
+                    verify=str(incoming.get("verify")) if "verify" in incoming and incoming.get("verify") is not None else None,
+                    guardrails=str(incoming.get("guardrails")) if "guardrails" in incoming and incoming.get("guardrails") is not None else None,
                 )
                 if not res.get("ok"):
                     self._send_json(400, res)
@@ -1429,20 +1473,10 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 resolved_sha = None
                 with roadmap_lock(roadmap_path):
                     if new_status == "done":
-                        branch_name = worktree_branch_for(match_it.id)
-                        had_branch = is_git_repo(repo_root) and (
-                            worktree_path_for(repo_root, match_it.id).exists()
-                            or subprocess.run(
-                                [git_exe(), "-C", str(repo_root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
-                                check=False,
-                            ).returncode == 0
-                        )
-                        if had_branch:
-                            merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, match_it.id, auto_commit=True)
-                            if not merged_ok:
-                                self._send_json(409, {"ok": False, "error": merge_err})
-                                return
-                            merged_branch = branch_name
+                        merged_ok, merged_branch, merge_err = _merge_ticket_worktree_if_present(repo_root, match_it.id)
+                        if not merged_ok:
+                            self._send_json(409, {"ok": False, "error": merge_err})
+                            return
                         resolved_sha = git_short_head(repo_root) if is_git_repo(repo_root) else None
                     try:
                         updated = set_item_status(
@@ -1531,8 +1565,9 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 start_stage: str | None = req_stage or None
                 if not fresh and not start_stage and item.status in ("in_progress", "blocked"):
                     start_stage = last_stopped_stage(roadmap_path, item.id)
+                prev_status = item.status
                 skip_planner = (not fresh and was_blocked and not start_stage) or bool(incoming.get("skip_planner", False))
-                if item.status != "in_progress":
+                if prev_status != "in_progress":
                     with roadmap_lock(roadmap_path):
                         set_item_status(roadmap_path, item.id, "in_progress", None, None)
                 if was_blocked:
@@ -1597,6 +1632,9 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                         append_log=was_blocked,
                         skip_planner=skip_planner,
                     )
+                if not run_info and prev_status != "in_progress":
+                    with roadmap_lock(roadmap_path):
+                        set_item_status(roadmap_path, item.id, prev_status, None, None)
                 regenerate()
                 self._send_json(200, {
                     "ok": True,

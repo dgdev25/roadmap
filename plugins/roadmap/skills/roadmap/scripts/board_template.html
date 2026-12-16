@@ -679,6 +679,8 @@
   }
   .card[data-status="done"]        { border-left-color: var(--green); }
   .card[data-status="blocked"]     { border-left-color: var(--red); }
+  .card.dragging { opacity: .45; }
+  .col.drag-over { outline: 2px dashed var(--brand); outline-offset: -3px; }
   .card:hover {
     background: var(--surface);
     border-color: var(--brand);
@@ -950,7 +952,6 @@
     padding: 13px 20px; border-top: 1px solid var(--ink-border);
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
   }
-  .btn-agents { border-color: var(--brand); background: var(--brand-light); color: var(--brand); }
   .agents-modal { width: min(980px, 100%); }
   .section-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-muted); margin-bottom: 8px; }
   .detected-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: var(--ink-bg); border: 1px solid var(--ink-border); border-radius: var(--radius); padding: 10px 14px; }
@@ -1223,7 +1224,6 @@
   .map-tray-grid[hidden] { display: none; }
   .btn-enrich { border-color: rgba(139, 92, 246, .45); background: var(--park-bg); color: var(--park); }
   .btn-enrich:hover:not(:disabled) { border-color: var(--park); color: var(--ink); }
-  .enrich-pill { font-family: var(--mono); font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--surface); color: var(--park); border: 1px solid rgba(139, 92, 246, .35); }
   .enrich-modal { width: min(820px, 95vw); max-height: 88vh; display: flex; flex-direction: column; }
   .enrich-stepper { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }
   .enrich-step { font-size: 11px; font-weight: 700; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--ink-border); color: var(--ink-muted); background: var(--surface-2, var(--surface)); }
@@ -1482,7 +1482,7 @@
     </div>
     <div class="ag-tabs" role="tablist">
       <button type="button" class="ag-tab active" role="tab" aria-selected="true" data-agtab="pipeline">Ticket Pipeline <span class="ag-tab-pill">3 stages</span></button>
-      <button type="button" class="ag-tab" role="tab" aria-selected="false" data-agtab="automation">Automation &amp; Gates <span class="ag-tab-pill">4 toggles</span></button>
+      <button type="button" class="ag-tab" role="tab" aria-selected="false" data-agtab="automation">Automation &amp; Gates <span class="ag-tab-pill">7 toggles</span></button>
       <button type="button" class="ag-tab" role="tab" aria-selected="false" data-agtab="audit">Standalone Audit <span class="ag-tab-pill">Optional</span></button>
     </div>
     <div class="modal-body" style="min-height:360px;align-content:start;">
@@ -1655,9 +1655,11 @@
               <div id="ag-wt-summary" style="font-size:11.5px;color:var(--ink-muted);line-height:1.45;">
                 Inspect and prune completed or orphaned <code>.roadmap/worktrees/*</code> checkouts.
               </div>
+              <div id="ag-wt-list" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;"></div>
             </div>
-            <div style="display:flex;gap:6px;flex-shrink:0;">
+            <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;">
               <button type="button" class="btn" id="ag-wt-prune-btn">Prune Orphans</button>
+              <button type="button" class="btn btn-danger" id="ag-wt-force-btn" style="display:none;" title="Force-remove dirty inactive orphan worktrees">Force Prune</button>
             </div>
           </div>
         </div>
@@ -1774,9 +1776,20 @@
           <span>Notes (optional)</span>
           <input id="add-t-notes" type="text" placeholder="Short context or acceptance note" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:7px 9px;font-size:12.5px;" />
         </label>
+        <details style="font-size:12px;color:var(--ink-2);">
+          <summary style="cursor:pointer;font-weight:600;margin-bottom:6px;">Structured fields (optional — avoids needing Enrich)</summary>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px;">
+            <input id="add-t-story" type="text" placeholder="Story: As a ..., I want ... so I can ..." style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:7px 9px;font-size:12.5px;" />
+            <input id="add-t-context" type="text" placeholder="Technical Context" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:7px 9px;font-size:12.5px;" />
+            <input id="add-t-files" type="text" placeholder="Files (comma-separated paths)" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:7px 9px;font-size:12.5px;" />
+            <input id="add-t-verify" type="text" placeholder="Verify command / acceptance check" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:7px 9px;font-size:12.5px;" />
+            <input id="add-t-guardrails" type="text" placeholder="Guardrails / constraints" style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--ink);padding:7px 9px;font-size:12.5px;" />
+          </div>
+        </details>
       </div>
       <div class="modal-footer" style="justify-content:flex-end;gap:8px;">
         <button class="btn" id="add-ticket-cancel" type="button">Cancel</button>
+        <button class="btn" id="add-ticket-enrich-submit" type="button" title="Create ticket and immediately open Enrich draft">✦ Create &amp; Enrich</button>
         <button class="btn btn-primary" id="add-ticket-submit" type="submit">Create Ticket</button>
       </div>
     </form>
@@ -1846,7 +1859,7 @@
         </div>
         <div id="aud-readonly-note" style="font-size:11.5px;color:var(--ink-muted);background:var(--ink-bg);border:1px solid var(--ink-border);border-radius:var(--radius-sm);padding:8px 10px;line-height:1.45;display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
           <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--ink);font-weight:600;">
-            <input type="checkbox" id="aud-auto-import" checked />
+            <input type="checkbox" id="aud-auto-import" />
             <span>Auto-add all open findings to Kanban board as tickets</span>
           </label>
           <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--ink);font-weight:600;">
@@ -1895,8 +1908,8 @@
 
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div class="modal-tabs" role="tablist">
-          <button type="button" class="modal-tab active" data-audtab="console" id="aud-tab-console">Live SSE Console</button>
-          <button type="button" class="modal-tab" data-audtab="findings" id="aud-tab-findings">Audit Results (0)</button>
+          <button type="button" class="modal-tab active" role="tab" aria-selected="true" data-audtab="console" id="aud-tab-console">Live SSE Console</button>
+          <button type="button" class="modal-tab" role="tab" aria-selected="false" data-audtab="findings" id="aud-tab-findings">Audit Results (0)</button>
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
           <select class="stage-sel" id="aud-report-sel" style="display:none;width:auto;max-width:260px;font-family:var(--mono);font-size:11.5px;padding:4px 8px;" aria-label="Select audit report"></select>
@@ -2381,7 +2394,9 @@ function seedStaleSelection(report) {
   }
 }
 
+let _staleFocusBefore = null;
 function openStaleModal(report) {
+  _staleFocusBefore = document.activeElement;
   if (report) {
     staleReport = report;
     seedStaleSelection(report);
@@ -2395,6 +2410,10 @@ function openStaleModal(report) {
 function closeStaleModal() {
   staleOpen = false;
   document.getElementById("stale-backdrop").classList.remove("open");
+  if (_staleFocusBefore && _staleFocusBefore !== document.body && typeof _staleFocusBefore.focus === "function" && document.body.contains(_staleFocusBefore)) {
+    _staleFocusBefore.focus();
+  }
+  _staleFocusBefore = null;
 }
 
 async function runStaleCheck(mode = "deterministic") {
@@ -2796,10 +2815,15 @@ function renderEnrichModalBody() {
 }
 
 let enrichReturnTicketId = null;
+let _enrichFocusBefore = null;
 
 function closeEnrichModal() {
   enrichOpen = false;
   document.getElementById("enrich-backdrop").classList.remove("open");
+  if (_enrichFocusBefore && _enrichFocusBefore !== document.body && typeof _enrichFocusBefore.focus === "function" && document.body.contains(_enrichFocusBefore)) {
+    _enrichFocusBefore.focus();
+  }
+  _enrichFocusBefore = null;
 }
 
 async function openEnrichModal(preselectIds = null) {
@@ -2807,6 +2831,7 @@ async function openEnrichModal(preselectIds = null) {
     showToast("Start the local board server (roadmap.py serve) to enrich tickets.");
     return;
   }
+  _enrichFocusBefore = document.activeElement;
   enrichOpen = true;
   enrichReturnTicketId = null;
   enrichStep = 1;
@@ -3039,7 +3064,7 @@ async function applyEnrichDrafts({ runNow = false } = {}) {
       await new Promise((r) => setTimeout(r, 450));
       while (Date.now() < deadline) {
         try {
-          const r = await fetch("/api/state", { cache: "no-store" });
+          const r = await fetch("/health", { cache: "no-store" });
           if (r.ok) {
             location.reload();
             return;
@@ -3264,6 +3289,17 @@ function makeCard(it) {
   };
 
   const activeRun = activeRunFor(it.id);
+  if ((location.protocol === "http:" || location.protocol === "https:") && !activeRun) {
+    card.draggable = true;
+    card.addEventListener("dragstart", (e) => {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", it.id);
+      card.classList.add("dragging");
+    });
+    card.addEventListener("dragend", () => {
+      card.classList.remove("dragging");
+    });
+  }
   const activeStageLbl = activeRun
     ? (activeRun.stage ? `Stage ${activeRun.stage_index || 1}/${activeRun.stage_total || 1} · ${activeRun.stage}: ${activeRun.agent}` : `Agent: ${activeRun.agent} (running)`)
     : "";
@@ -3393,6 +3429,48 @@ function render() {
         + (col.key === "done" ? " col-done" : "")
         + (collapsed ? " col-collapsed" : "");
       sec.dataset.colKey = col.key;
+      if (location.protocol === "http:" || location.protocol === "https:") {
+        sec.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          sec.classList.add("drag-over");
+        });
+        sec.addEventListener("dragleave", (e) => {
+          if (!sec.contains(e.relatedTarget)) sec.classList.remove("drag-over");
+        });
+        sec.addEventListener("drop", async (e) => {
+          e.preventDefault();
+          sec.classList.remove("drag-over");
+          const tid = (e.dataTransfer.getData("text/plain") || "").trim();
+          if (!tid) return;
+          const dragged = ITEMS.find((x) => x.id === tid);
+          if (!dragged || dragged.status === col.key) return;
+          if (activeRunFor(tid)) {
+            showToast(`Cannot move ${tid} while an agent pipeline is running.`, "danger");
+            return;
+          }
+          const payload = { status: col.key };
+          if (col.key === "blocked") {
+            const reason = window.prompt(`Why is ${tid} blocked?`, dragged.blocked_reason || "");
+            if (!reason || !reason.trim()) return;
+            const resolve = window.prompt(`What will unblock ${tid}?`, dragged.blocked_resolve || "");
+            if (!resolve || !resolve.trim()) return;
+            payload.reason = reason.trim();
+            payload.resolve = resolve.trim();
+          }
+          try {
+            const { ok, data } = await BoardApi.postJson(`/api/ticket/${encodeURIComponent(tid)}/status`, payload);
+            if (!ok || !data || !data.ok) {
+              showToast((data && data.error) || `Could not move ${tid} to ${col.label}.`, "danger");
+              return;
+            }
+            showToast(`Moved ${tid} → ${col.label}`);
+            await pollBoardState(true);
+          } catch (_) {
+            showToast(`Network error moving ${tid}.`, "danger");
+          }
+        });
+      }
       if (col.collapsible) {
         const rail = document.createElement("div");
         rail.className = "col-rail";
@@ -4788,6 +4866,24 @@ function openModal(id, preferredTab) {
           <div class="section-lbl" style="margin:0;">Agent Pipeline</div>
           <div class="jira-stages" id="m-side-stages">${sideStagesHtml}</div>
         </div>
+        ${(() => {
+          if (!rs) return "";
+          const durs = rs.stage_durations && typeof rs.stage_durations === "object" ? Object.entries(rs.stage_durations) : [];
+          const usage = rs.stage_usage && typeof rs.stage_usage === "object" ? Object.values(rs.stage_usage) : [];
+          const totTok = usage.reduce((acc, u) => acc + Number((u && u.input_tokens) || 0) + Number((u && u.output_tokens) || 0), 0);
+          const totCost = Number(rs.total_cost_usd || 0);
+          if (!durs.length && !totTok && !(totCost > 0)) return "";
+          const fmtSec = (s) => (s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.round(s)}s`);
+          const durTxt = durs.map(([k, v]) => `${k[0].toUpperCase()}:${fmtSec(Number(v || 0))}`).join(" · ");
+          const tokTxt = totTok >= 1000 ? `${(totTok / 1000).toFixed(1)}k` : (totTok ? String(totTok) : "");
+          const costTxt = totCost > 0 ? (totCost < 0.01 ? `$${totCost.toFixed(4)}` : `$${totCost.toFixed(2)}`) : "";
+          return `<div class="jira-side-sec" id="m-side-telemetry">
+            <div class="section-lbl" style="margin:0;">Run Telemetry</div>
+            ${durTxt ? `<div class="jira-kv"><span class="jira-kv-k">Stages</span><span class="jira-kv-v mono">${esc(durTxt)}</span></div>` : ""}
+            ${tokTxt ? `<div class="jira-kv"><span class="jira-kv-k">Tokens</span><span class="jira-kv-v mono">${esc(tokTxt)}</span></div>` : ""}
+            ${costTxt ? `<div class="jira-kv"><span class="jira-kv-k">Cost</span><span class="jira-kv-v mono">${esc(costTxt)}</span></div>` : ""}
+          </div>`;
+        })()}
         <div class="jira-side-sec">
           <div class="section-lbl" style="margin:0;">Details</div>
           <div class="jira-kv"><span class="jira-kv-k">Epic</span><span class="jira-kv-v">${esc(it.epicLabel)}</span></div>
@@ -5147,17 +5243,23 @@ function openModal(id, preferredTab) {
           return;
         }
         showModalErr("");
-        const res = await fetch(`/api/ticket/${encodeURIComponent(targetIt.id)}/start`, {
-          method: "POST", headers: apiHeaders(), body: JSON.stringify({}),
-        });
-        const d = await res.json().catch(() => ({}));
-        const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
-        const okMsg = d.started
-          ? (d.resumed_from ? `Resumed ${targetIt.id} from ${d.resumed_from} (${d.agent})` : `Started ${targetIt.id} (${d.stage}: ${d.agent})`)
-          : `Marked ${targetIt.id} In Progress`;
-        showToast(res.ok ? okMsg : errMsg);
-        if (!res.ok) showModalErr(errMsg);
-        if (res.ok) { await pollBoardState(true); openModal(targetIt.id, d.started ? "agent" : undefined); }
+        try {
+          const res = await fetch(`/api/ticket/${encodeURIComponent(targetIt.id)}/start`, {
+            method: "POST", headers: apiHeaders(), body: JSON.stringify({}),
+          });
+          const d = await res.json().catch(() => ({}));
+          const errMsg = d.error || `Could not start ticket (HTTP ${res.status}).`;
+          const okMsg = d.started
+            ? (d.resumed_from ? `Resumed ${targetIt.id} from ${d.resumed_from} (${d.agent})` : `Started ${targetIt.id} (${d.stage}: ${d.agent})`)
+            : `Marked ${targetIt.id} In Progress`;
+          showToast(res.ok ? okMsg : errMsg, res.ok ? undefined : "danger");
+          if (!res.ok) showModalErr(errMsg);
+          if (res.ok) { await pollBoardState(true); openModal(targetIt.id, d.started ? "agent" : undefined); }
+        } catch (err) {
+          const msg = `Could not reach server to start ${targetIt.id}: ${err && err.message ? err.message : "network error"}`;
+          showModalErr(msg);
+          showToast(msg, "danger");
+        }
       };
 
       if (it.status === "archived") {
@@ -5248,16 +5350,28 @@ function openModal(id, preferredTab) {
           const panel = document.createElement("form");
           panel.id = "inline-edit-panel";
           panel.style.cssText = "margin:10px 0 12px;padding:12px;border:1px solid var(--ink-border);border-radius:var(--radius);background:var(--surface-2);display:grid;gap:8px;";
+          const curCtx = Array.isArray(it.technical_context) ? it.technical_context.join("; ") : (it.technical_context || "");
+          const curFiles = Array.isArray(it.files) ? it.files.join(", ") : "";
           panel.innerHTML = `
             <div style="font-weight:700;font-size:12.5px;color:var(--ink);">Edit Ticket ${esc(it.id)}</div>
-            <input type="text" id="ie-title" class="search" style="width:100%;" value="${esc(it.title || "")}" placeholder="Ticket title" required />
+            <input type="text" id="ie-title" class="search-input" style="width:100%;" value="${esc(it.title || "")}" placeholder="Ticket title" required />
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <input type="text" id="ie-tags" class="search" style="width:100%;" value="${esc((it.tags || []).join(", "))}" placeholder="Tags (comma-separated)" />
-              <input type="text" id="ie-deps" class="search" style="width:100%;" value="${esc((it.depends_on || []).join(", "))}" placeholder="Depends on (comma-separated IDs)" />
+              <input type="text" id="ie-tags" class="search-input" style="width:100%;" value="${esc((it.tags || []).join(", "))}" placeholder="Tags (comma-separated)" />
+              <input type="text" id="ie-deps" class="search-input" style="width:100%;" value="${esc((it.depends_on || []).join(", "))}" placeholder="Depends on (comma-separated IDs)" />
             </div>
+            <details style="font-size:11.5px;color:var(--ink-muted);">
+              <summary style="cursor:pointer;font-weight:600;color:var(--ink-2);margin-bottom:6px;">Structured fields (Story, Context, Files, Verify, Guardrails)</summary>
+              <div style="display:grid;gap:6px;margin-top:6px;">
+                <input type="text" id="ie-story" class="search-input" style="width:100%;" value="${esc(it.story || "")}" placeholder="Story (As a ..., I want ... so I can ...)" />
+                <input type="text" id="ie-context" class="search-input" style="width:100%;" value="${esc(curCtx)}" placeholder="Technical Context" />
+                <input type="text" id="ie-files" class="search-input" style="width:100%;" value="${esc(curFiles)}" placeholder="Files (comma-separated paths)" />
+                <input type="text" id="ie-verify" class="search-input" style="width:100%;" value="${esc(it.verify || "")}" placeholder="Verify command / acceptance check" />
+                <input type="text" id="ie-guardrails" class="search-input" style="width:100%;" value="${esc(it.guardrails || "")}" placeholder="Guardrails / constraints" />
+              </div>
+            </details>
             <div style="display:flex;justify-content:flex-end;gap:8px;">
               <button type="button" class="btn" id="ie-cancel">Cancel</button>
-              <button type="submit" class="btn btn-brand" id="ie-save">Save Changes</button>
+              <button type="submit" class="btn btn-primary" id="ie-save">Save Changes</button>
             </div>
           `;
           const mBody = document.getElementById("m-body");
@@ -5272,11 +5386,20 @@ function openModal(id, preferredTab) {
             if (!newTitle) return;
             const newTags = (panel.querySelector("#ie-tags").value || "").split(",").map((s) => s.trim()).filter(Boolean);
             const newDeps = (panel.querySelector("#ie-deps").value || "").split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+            const payload = { title: newTitle, tags: newTags, depends: newDeps };
+            const sVal = (panel.querySelector("#ie-story")?.value || "").trim();
+            const cVal = (panel.querySelector("#ie-context")?.value || "").trim();
+            const fRaw = (panel.querySelector("#ie-files")?.value || "").trim();
+            const vVal = (panel.querySelector("#ie-verify")?.value || "").trim();
+            const gVal = (panel.querySelector("#ie-guardrails")?.value || "").trim();
+            if (sVal !== (it.story || "").trim()) payload.story = sVal;
+            if (cVal !== curCtx.trim()) payload.technical_context = cVal;
+            if (fRaw !== curFiles.trim()) payload.files = fRaw ? fRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
+            if (vVal !== (it.verify || "").trim()) payload.verify = vVal;
+            if (gVal !== (it.guardrails || "").trim()) payload.guardrails = gVal;
             saveBtn.disabled = true;
             try {
-              const { ok, data } = await BoardApi.postJson(`/api/ticket/${encodeURIComponent(it.id)}/edit`, {
-                title: newTitle, tags: newTags, depends: newDeps,
-              });
+              const { ok, data } = await BoardApi.postJson(`/api/ticket/${encodeURIComponent(it.id)}/edit`, payload);
               if (!ok || !data || !data.ok) {
                 showToast((data && data.error) || "Could not update ticket.", "danger");
                 return;
@@ -5676,40 +5799,70 @@ function closeAgentsModal() {
 
 async function refreshWorktreesSummary() {
   const sumEl = document.getElementById("ag-wt-summary");
+  const listEl = document.getElementById("ag-wt-list");
+  const forceBtn = document.getElementById("ag-wt-force-btn");
   if (!sumEl || (location.protocol !== "http:" && location.protocol !== "https:")) return;
   try {
     const r = await fetch("/api/worktrees", { cache: "no-store" });
-    if (!r.ok) return;
+    if (!r.ok) {
+      sumEl.textContent = `Could not inspect worktrees (HTTP ${r.status}).`;
+      if (listEl) listEl.innerHTML = "";
+      if (forceBtn) forceBtn.style.display = "none";
+      return;
+    }
     const d = await r.json();
     const list = Array.isArray(d.worktrees) ? d.worktrees : [];
     if (!list.length) {
       sumEl.textContent = "No active or orphaned worktrees under .roadmap/worktrees/.";
+      if (listEl) listEl.innerHTML = "";
+      if (forceBtn) forceBtn.style.display = "none";
     } else {
       const act = list.filter((w) => w.active).length;
       const dirty = list.filter((w) => w.dirty).length;
+      const dirtyOrphans = list.filter((w) => !w.active && w.dirty).length;
       sumEl.textContent = `${list.length} worktree(s) on disk (${act} active${dirty ? `, ${dirty} dirty` : ""}).`;
+      if (listEl) {
+        listEl.innerHTML = list.map((w) => {
+          const stateTxt = w.active ? "active" : (w.dirty ? "dirty" : "clean");
+          const color = w.active ? "var(--brand)" : (w.dirty ? "var(--amber)" : "var(--ink-muted)");
+          return `<span class="tag" style="font-size:11px;border-color:${color};color:${color};">${esc(w.id || w.name || "?")} · ${stateTxt}</span>`;
+        }).join("");
+      }
+      if (forceBtn) forceBtn.style.display = dirtyOrphans > 0 ? "" : "none";
     }
-  } catch (_) {}
+  } catch (_) {
+    sumEl.textContent = "Could not reach server to inspect worktrees.";
+    if (listEl) listEl.innerHTML = "";
+    if (forceBtn) forceBtn.style.display = "none";
+  }
+}
+async function runWorktreePrune(force) {
+  const pruneBtn = document.getElementById("ag-wt-prune-btn");
+  const forceBtn = document.getElementById("ag-wt-force-btn");
+  if (force && !window.confirm("Force-prune dirty inactive orphan worktrees? Uncommitted changes in those worktrees will be discarded.")) {
+    return;
+  }
+  if (pruneBtn) pruneBtn.disabled = true;
+  if (forceBtn) forceBtn.disabled = true;
+  try {
+    const { ok, data } = await BoardApi.postJson("/api/worktrees/prune", { force: Boolean(force) });
+    if (ok && data && data.ok) {
+      showToast(data.count ? `Pruned ${data.count} worktree(s): ${data.removed.join(", ")}` : (force ? "No inactive orphan worktrees to prune." : "No clean orphan worktrees to prune."));
+      await refreshWorktreesSummary();
+    } else {
+      showToast((data && data.error) || "Could not prune worktrees.", "danger");
+    }
+  } catch (_) {
+    showToast("Network error pruning worktrees.", "danger");
+  } finally {
+    if (pruneBtn) pruneBtn.disabled = false;
+    if (forceBtn) forceBtn.disabled = false;
+  }
 }
 const agWtPruneBtn = document.getElementById("ag-wt-prune-btn");
-if (agWtPruneBtn) {
-  agWtPruneBtn.onclick = async () => {
-    agWtPruneBtn.disabled = true;
-    try {
-      const { ok, data } = await BoardApi.postJson("/api/worktrees/prune", { force: false });
-      if (ok && data && data.ok) {
-        showToast(data.count ? `Pruned ${data.count} worktree(s): ${data.removed.join(", ")}` : "No clean orphan worktrees to prune.");
-        await refreshWorktreesSummary();
-      } else {
-        showToast((data && data.error) || "Could not prune worktrees.", "danger");
-      }
-    } catch (_) {
-      showToast("Network error pruning worktrees.", "danger");
-    } finally {
-      agWtPruneBtn.disabled = false;
-    }
-  };
-}
+if (agWtPruneBtn) agWtPruneBtn.onclick = () => runWorktreePrune(false);
+const agWtForceBtn = document.getElementById("ag-wt-force-btn");
+if (agWtForceBtn) agWtForceBtn.onclick = () => runWorktreePrune(true);
 document.getElementById("agents-btn").onclick = () => { refreshWorktreesSummary(); openAgentsModal(); };
 document.getElementById("ag-close").onclick = closeAgentsModal;
 document.getElementById("ag-cancel").onclick = closeAgentsModal;
@@ -5760,7 +5913,10 @@ document.getElementById("ag-auto-chain-btn").onclick = () => {
 document.querySelectorAll("[data-agtab]").forEach((tab) => {
   tab.onclick = () => {
     const k = tab.dataset.agtab;
-    document.querySelectorAll("[data-agtab]").forEach((x) => x.classList.toggle("active", x === tab));
+    document.querySelectorAll("[data-agtab]").forEach((x) => {
+      x.classList.toggle("active", x === tab);
+      x.setAttribute("aria-selected", x === tab ? "true" : "false");
+    });
     ["pipeline", "automation", "audit"].forEach((p) => {
       const el = document.getElementById(`ag-pane-${p}`);
       if (el) el.classList.toggle("active", p === k);
@@ -5988,8 +6144,12 @@ function scheduleAuditLogDraw() {
 }
 
 function switchAuditTab(tab) {
-  document.getElementById("aud-tab-console").classList.toggle("active", tab === "console");
-  document.getElementById("aud-tab-findings").classList.toggle("active", tab === "findings");
+  const cTab = document.getElementById("aud-tab-console");
+  const fTab = document.getElementById("aud-tab-findings");
+  cTab.classList.toggle("active", tab === "console");
+  cTab.setAttribute("aria-selected", tab === "console" ? "true" : "false");
+  fTab.classList.toggle("active", tab === "findings");
+  fTab.setAttribute("aria-selected", tab === "findings" ? "true" : "false");
   document.getElementById("aud-pane-console").style.display = tab === "console" ? "block" : "none";
   document.getElementById("aud-pane-findings").style.display = tab === "findings" ? "grid" : "none";
 }
@@ -6756,10 +6916,9 @@ async function deleteAuditReportsUI(payload, confirmMsg) {
         applyAuditPayload(d.latest, false);
         if (!d.latest.exists) {
           auditLines = [];
-  auditRenderedCount = 0;
-  const logBodyEl = document.getElementById("aud-log-body");
-  if (logBodyEl) logBodyEl.innerHTML = "";
           auditRenderedCount = 0;
+          const logBodyEl = document.getElementById("aud-log-body");
+          if (logBodyEl) logBodyEl.innerHTML = "";
           auditPhase = -1;
           drawAuditLog();
           renderAuditStepper();
@@ -6775,8 +6934,7 @@ async function deleteAuditReportsUI(payload, confirmMsg) {
     showToast("Network error deleting audit report.", "danger");
   } finally {
     auditDeleteInFlight = false;
-    if (delBtn) delBtn.disabled = false;
-    if (delAllBtn) delAllBtn.disabled = false;
+    syncAuditDeleteButtons(Boolean(auditMeta && auditMeta.active));
   }
 }
 document.getElementById("aud-delete-btn").onclick = async () => {
@@ -6886,6 +7044,10 @@ if (audRunSeqBtn) {
 let addTicketOpen = false;
 let _addTicketFocusBefore = null;
 function openAddTicketModal() {
+  if (location.protocol !== "http:" && location.protocol !== "https:") {
+    showToast("Start the local board server (roadmap.py serve) to add tickets.");
+    return;
+  }
   _addTicketFocusBefore = document.activeElement;
   addTicketOpen = true;
   const dl = document.getElementById("add-t-epic-list");
@@ -6903,6 +7065,10 @@ function openAddTicketModal() {
   if (tagsEl) tagsEl.value = "";
   const notesEl = document.getElementById("add-t-notes");
   if (notesEl) notesEl.value = "";
+  ["add-t-story", "add-t-context", "add-t-files", "add-t-verify", "add-t-guardrails"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
   const parkedEl = document.getElementById("add-t-parked");
   if (parkedEl) parkedEl.checked = false;
   document.getElementById("add-ticket-backdrop").classList.add("open");
@@ -6911,7 +7077,8 @@ function openAddTicketModal() {
 function closeAddTicketModal() {
   addTicketOpen = false;
   document.getElementById("add-ticket-backdrop").classList.remove("open");
-  if (_addTicketFocusBefore && typeof _addTicketFocusBefore.focus === "function") _addTicketFocusBefore.focus();
+  if (document.activeElement && typeof document.activeElement.blur === "function") document.activeElement.blur();
+  if (_addTicketFocusBefore && _addTicketFocusBefore !== document.body && typeof _addTicketFocusBefore.focus === "function") _addTicketFocusBefore.focus();
   _addTicketFocusBefore = null;
 }
 (function wireAddTicketModal() {
@@ -6924,35 +7091,56 @@ function closeAddTicketModal() {
   const bd = document.getElementById("add-ticket-backdrop");
   if (bd) bd.addEventListener("click", (e) => { if (e.target.id === "add-ticket-backdrop") closeAddTicketModal(); });
   const form = document.getElementById("add-ticket-form");
+  const submitAddTicket = async (enrichAfter) => {
+    const submitBtn = document.getElementById("add-ticket-submit");
+    const enrichBtn = document.getElementById("add-ticket-enrich-submit");
+    const title = (document.getElementById("add-t-title")?.value || "").trim();
+    if (!title) return;
+    const epic = (document.getElementById("add-t-epic")?.value || "").trim();
+    const depsRaw = (document.getElementById("add-t-depends")?.value || "").trim();
+    const tagsRaw = (document.getElementById("add-t-tags")?.value || "").trim();
+    const notes = (document.getElementById("add-t-notes")?.value || "").trim();
+    const story = (document.getElementById("add-t-story")?.value || "").trim();
+    const technical_context = (document.getElementById("add-t-context")?.value || "").trim();
+    const filesRaw = (document.getElementById("add-t-files")?.value || "").trim();
+    const verify = (document.getElementById("add-t-verify")?.value || "").trim();
+    const guardrails = (document.getElementById("add-t-guardrails")?.value || "").trim();
+    const parked = Boolean(document.getElementById("add-t-parked")?.checked);
+    const depends = depsRaw ? depsRaw.split(/[\s,]+/).filter(Boolean) : [];
+    const tags = tagsRaw ? tagsRaw.split(",").map((t) => t.trim()).filter(Boolean) : [];
+    const files = filesRaw ? filesRaw.split(",").map((f) => f.trim()).filter(Boolean) : [];
+    if (submitBtn) submitBtn.disabled = true;
+    if (enrichBtn) enrichBtn.disabled = true;
+    try {
+      const { ok, data } = await BoardApi.postJson("/api/tickets/add", {
+        title, epic, depends, tags, parked, notes, story, technical_context, files, verify, guardrails,
+      });
+      if (!ok || !data || !data.ok) {
+        showToast((data && data.error) || "Could not create ticket.", "danger");
+        return;
+      }
+      closeAddTicketModal();
+      showToast(`Created ${data.id}: ${data.title}`);
+      await pollBoardState(true);
+      if (enrichAfter && data.id) {
+        await runEnrichDraft([data.id]);
+      }
+    } catch (err) {
+      showToast("Network error while creating ticket.", "danger");
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+      if (enrichBtn) enrichBtn.disabled = false;
+    }
+  };
   if (form) {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const submitBtn = document.getElementById("add-ticket-submit");
-      const title = (document.getElementById("add-t-title")?.value || "").trim();
-      if (!title) return;
-      const epic = (document.getElementById("add-t-epic")?.value || "").trim();
-      const depsRaw = (document.getElementById("add-t-depends")?.value || "").trim();
-      const tagsRaw = (document.getElementById("add-t-tags")?.value || "").trim();
-      const notes = (document.getElementById("add-t-notes")?.value || "").trim();
-      const parked = Boolean(document.getElementById("add-t-parked")?.checked);
-      const depends = depsRaw ? depsRaw.split(/[\s,]+/).filter(Boolean) : [];
-      const tags = tagsRaw ? tagsRaw.split(",").map((t) => t.trim()).filter(Boolean) : [];
-      if (submitBtn) submitBtn.disabled = true;
-      try {
-        const { ok, data } = await BoardApi.postJson("/api/tickets/add", { title, epic, depends, tags, parked, notes });
-        if (!ok || !data || !data.ok) {
-          showToast((data && data.error) || "Could not create ticket.");
-          return;
-        }
-        closeAddTicketModal();
-        showToast(`Created ${data.id}: ${data.title}`);
-        await pollBoardState(true);
-      } catch (err) {
-        showToast("Network error while creating ticket.");
-      } finally {
-        if (submitBtn) submitBtn.disabled = false;
-      }
+      await submitAddTicket(false);
     });
+  }
+  const enrichSubmitBtn = document.getElementById("add-ticket-enrich-submit");
+  if (enrichSubmitBtn) {
+    enrichSubmitBtn.addEventListener("click", () => submitAddTicket(true));
   }
 })();
 
@@ -6971,22 +7159,31 @@ document.addEventListener("keydown", (e) => {
     const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : "";
     const editable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable);
     if (!editable) {
+      const dismissTools = () => {
+        const tm = document.getElementById("tools-menu");
+        const tb = document.getElementById("tools-btn");
+        if (tm) tm.classList.remove("open");
+        if (tb) tb.setAttribute("aria-expanded", "false");
+      };
       if (e.key === "/") {
         e.preventDefault();
+        dismissTools();
         const s = document.getElementById("search");
         if (s) s.focus();
         return;
       }
       if (e.key === "n") {
         e.preventDefault();
+        dismissTools();
         openAddTicketModal();
         return;
       }
-      if (e.key === "1") { setViewMode("board"); return; }
-      if (e.key === "2") { setViewMode("swim"); return; }
-      if (e.key === "3") { setViewMode("map"); return; }
+      if (e.key === "1") { dismissTools(); setViewMode("board"); return; }
+      if (e.key === "2") { dismissTools(); setViewMode("lanes"); return; }
+      if (e.key === "3") { dismissTools(); setViewMode("map"); return; }
       if (e.key === "a") {
         e.preventDefault();
+        dismissTools();
         openAuditModal();
         return;
       }

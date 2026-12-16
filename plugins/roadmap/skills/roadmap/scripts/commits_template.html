@@ -637,7 +637,8 @@ function renderAll() {
       </div>
       <div class="rh-actions">
         <a class="btn" href="${ticketHref}">${openLabel}</a>
-        ${run.unmerged ? `<button type="button" class="btn btn-primary" id="merge-run-btn">Merge to Main</button>` : ""}
+        ${run.unmerged ? `<button type="button" class="btn" id="merge-run-btn">Merge to Main</button>` : ""}
+        ${run.unmerged && !isAuditRun ? `<button type="button" class="btn btn-primary" id="merge-done-btn" title="Merge branch to main and mark ticket Done in ROADMAP.md">Merge &amp; Mark Done</button>` : ""}
       </div>
     </div>
     <div class="rh-row2">
@@ -654,42 +655,47 @@ function renderAll() {
   const cpBtn = document.getElementById("copy-branch-btn");
   if (cpBtn) cpBtn.onclick = () => copyText(run.branch, `Copied ${run.branch}`);
   const mBtn = document.getElementById("merge-run-btn");
-  if (mBtn) {
+  const mdBtn = document.getElementById("merge-done-btn");
+  const wireMergeBtn = (btnEl, markDone) => {
+    if (!btnEl) return;
     if (mergingRunId === run.id) {
-      mBtn.disabled = true;
-      mBtn.textContent = "Merging...";
+      btnEl.disabled = true;
+      btnEl.textContent = "Merging...";
     }
-    mBtn.onclick = async () => {
+    btnEl.onclick = async () => {
       if (mergingRunId) return;
       mergingRunId = run.id;
-      mBtn.disabled = true;
-      mBtn.textContent = "Merging...";
+      if (mBtn) mBtn.disabled = true;
+      if (mdBtn) mdBtn.disabled = true;
+      btnEl.textContent = "Merging...";
       try {
         const resp = await fetch("/api/commits/merge", {
           method: "POST",
           headers: apiHeaders(),
-          body: JSON.stringify({ id: run.id, branch: run.branch || "" }),
+          body: JSON.stringify({ id: run.id, branch: run.branch || "", mark_done: markDone }),
         });
         const data = await resp.json();
         if (!resp.ok || !data.ok) {
           toast(data.error || "Merge failed");
           mergingRunId = null;
-          mBtn.disabled = false;
-          mBtn.textContent = "Merge to Main";
+          if (mBtn) { mBtn.disabled = false; mBtn.textContent = "Merge to Main"; }
+          if (mdBtn) { mdBtn.disabled = false; mdBtn.textContent = "Merge & Mark Done"; }
           return;
         }
         mergingRunId = null;
         lastCommitsSig = "";
-        toast(`Merged ${run.id} into main`);
+        toast(data.marked_done ? `Merged ${run.id} & marked Done` : `Merged ${run.id} into main`);
         await fetchCommits(true);
       } catch (_) {
         mergingRunId = null;
         toast("Network error while merging");
-        mBtn.disabled = false;
-        mBtn.textContent = "Merge to Main";
+        if (mBtn) { mBtn.disabled = false; mBtn.textContent = "Merge to Main"; }
+        if (mdBtn) { mdBtn.disabled = false; mdBtn.textContent = "Merge & Mark Done"; }
       }
     };
-  }
+  };
+  wireMergeBtn(mBtn, false);
+  wireMergeBtn(mdBtn, true);
 
   document.getElementById("cnt-commits").textContent = String(run.commit_count);
   document.getElementById("cnt-files").textContent = String(run.file_count);
@@ -748,6 +754,9 @@ function renderContent(run) {
       e.stopPropagation();
       copyText(btn.dataset.copySha, `Copied SHA ${btn.dataset.copySha}`);
     };
+    btn.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+    };
   });
   area.querySelectorAll(".commit-row").forEach((r) => {
     const toggleCommit = () => {
@@ -762,6 +771,7 @@ function renderContent(run) {
     };
     r.onclick = toggleCommit;
     r.onkeydown = (e) => {
+      if (e.target !== r && e.target.closest("button, a, input")) return;
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         toggleCommit();
@@ -788,7 +798,10 @@ async function fetchCommits(force = false) {
     }
     const data = await r.json();
     const nextRuns = Array.isArray(data.runs) ? data.runs : [];
-    const sig = JSON.stringify({ is_git: data.is_git, base_branch: data.base_branch, head_sha: data.head_sha, runs: nextRuns });
+    const sig = JSON.stringify(
+      { is_git: data.is_git, base_branch: data.base_branch, head_sha: data.head_sha, runs: nextRuns },
+      (k, v) => (k === "time_rel" ? undefined : v),
+    );
     if (!force && sig === lastCommitsSig) return;
     lastCommitsSig = sig;
     RUNS = nextRuns;
@@ -847,12 +860,28 @@ setInterval(() => { if (liveEnabled && !document.hidden) fetchCommits(); }, 5000
 document.getElementById("restart-btn").onclick = async () => {
   const btn = document.getElementById("restart-btn");
   const lbl = document.getElementById("restart-lbl");
+  try {
+    const sr = await fetch("/api/state", { cache: "no-store" });
+    if (sr.ok) {
+      const sd = await sr.json();
+      const runs = (sd && sd.meta && Array.isArray(sd.meta.active_runs)) ? sd.meta.active_runs : [];
+      const audRunning = Boolean(sd && sd.meta && sd.meta.audit_running);
+      if ((runs.length || audRunning) && !window.confirm("Active agent pipelines or an audit are currently running. Restarting the server will disconnect live streams. Continue?")) {
+        return;
+      }
+    }
+  } catch (_) {}
   btn.disabled = true;
   lbl.textContent = "Restarting...";
   try {
     const r = await fetch("/api/restart", { method: "POST", headers: apiHeaders(), body: "{}" });
     if (!r.ok) {
-      toast(`Restart failed (HTTP ${r.status})`);
+      const msg = r.status === 403
+        ? "Restart rejected (HTTP 403): session token mismatch — reload the page."
+        : r.status === 404
+        ? "Restart unavailable (HTTP 404): restart the server from the terminal."
+        : `Restart failed (HTTP ${r.status})`;
+      toast(msg);
       btn.disabled = false;
       lbl.textContent = "Restart Server";
       return;

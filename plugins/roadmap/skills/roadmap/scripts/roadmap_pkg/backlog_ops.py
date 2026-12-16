@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime
 import json
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -25,8 +24,8 @@ from .parser import (
     _clean_display_title,
     _extract_blocked_block,
     _extract_completed_block,
-    _extract_completed_sha,
     _extract_structured_sections,
+    _split_file_loc_list,
     analyze_dependencies,
     parse_roadmap,
 )

@@ -5,7 +5,7 @@ description: Manage a repository's ROADMAP.md with a live interactive Kanban boa
 
 # Roadmap Skill
 
-Standalone skill for turning any greenfield or brownfield repository's `ROADMAP.md` into a live, dependency-sorted Kanban board with automated multi-CLI execution (`claude`, `codex`, `agy`).
+Standalone skill for turning any greenfield or brownfield repository's `ROADMAP.md` into a live, dependency-sorted Kanban board with automated multi-CLI execution (`claude`, `codex`, `agy`, `grok`).
 
 ## Locating the bundled scripts
 

@@ -1603,11 +1603,27 @@ REPORT_JS = """\
     const initialHash = "__RENDER_HASH__";
     const liveJsName = "__LIVE_JS_NAME__";
     const scrollKey = "audit_scroll_" + location.pathname;
+    const uiStateKey = "audit_ui_state_" + location.pathname;
     try {
       const savedY = Number(sessionStorage.getItem(scrollKey) || "0");
       if (savedY > 0) {
         sessionStorage.removeItem(scrollKey);
         requestAnimationFrame(() => window.scrollTo(0, savedY));
+      }
+      const rawUi = sessionStorage.getItem(uiStateKey);
+      if (rawUi) {
+        sessionStorage.removeItem(uiStateKey);
+        const st = JSON.parse(rawUi);
+        if (st && typeof st.q === "string") {
+          const si = document.getElementById("search");
+          if (si) { si.value = st.q; si.dispatchEvent(new Event("input")); }
+        }
+        if (st && Array.isArray(st.sel)) {
+          st.sel.forEach((num) => {
+            const cb = document.querySelector(`.item-select[data-num="${num}"]`);
+            if (cb && !cb.checked) { cb.checked = true; cb.dispatchEvent(new Event("change")); }
+          });
+        }
       }
     } catch (_) {}
 
@@ -1616,11 +1632,17 @@ REPORT_JS = """\
     function triggerReload() {
       if (reloading) return;
       reloading = true;
-      try { sessionStorage.setItem(scrollKey, String(window.scrollY || 0)); } catch (_) {}
+      try {
+        sessionStorage.setItem(scrollKey, String(window.scrollY || 0));
+        const si = document.getElementById("search");
+        const sel = [...document.querySelectorAll(".item-select:checked")].map((c) => c.dataset.num).filter(Boolean);
+        sessionStorage.setItem(uiStateKey, JSON.stringify({ q: si ? si.value : "", sel }));
+      } catch (_) {}
       location.reload();
     }
 
     let httpInFlight = false;
+    let unchangedTicks = 0;
     async function pollHttp() {
       if (httpInFlight) return;
       httpInFlight = true;
@@ -1629,8 +1651,10 @@ REPORT_JS = """\
         if (!res.ok) return;
         const txt = await res.text();
         const m = txt.match(/<meta\\s+name="audit-render-hash"\\s+content="([^"]+)"/i);
-        if (m && m[1] && m[1] !== initialHash) triggerReload();
+        if (m && m[1] && m[1] !== initialHash) { triggerReload(); return; }
+        unchangedTicks += 1;
       } catch (_) {
+        unchangedTicks += 1;
       } finally {
         httpInFlight = false;
       }
@@ -1639,7 +1663,7 @@ REPORT_JS = """\
     function pollFile() {
       if (!liveJsName) return;
       const s = document.createElement("script");
-      s.src = liveJsName + "?t=" + Date.now();
+      s.src = encodeURIComponent(liveJsName) + "?t=" + Date.now();
       s.async = true;
       s.onload = () => {
         s.remove();
@@ -1654,11 +1678,20 @@ REPORT_JS = """\
     const isHttp = location.protocol === "http:" || location.protocol === "https:";
     const isFile = location.protocol === "file:";
     if (isHttp || (isFile && liveJsName)) {
-      setInterval(() => {
-        if (document.hidden || reloading) return;
-        if (isHttp) pollHttp();
-        else pollFile();
-      }, 1500);
+      const schedule = () => {
+        const delay = isHttp ? (unchangedTicks >= 30 ? 15000 : unchangedTicks >= 10 ? 5000 : 2000) : 1500;
+        setTimeout(() => {
+          if (!document.hidden && !reloading) {
+            if (isHttp) pollHttp();
+            else pollFile();
+          }
+          if (!reloading) schedule();
+        }, delay);
+      };
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) unchangedTicks = 0;
+      });
+      schedule();
     }
   })();
 """
@@ -1736,10 +1769,17 @@ def render_html(report: AuditReport, raw_markdown: str = "", *, live_js_name: st
     title_esc = html.escape(display_title)
 
     render_hash = hashlib.sha256((raw_markdown or "").encode("utf-8")).hexdigest()[:16]
+    validated_live_js = live_js_name if re.fullmatch(r"[A-Za-z0-9._-]+\.live\.js", live_js_name or "") else ""
+    safe_live_js_literal = (
+        json.dumps(validated_live_js)[1:-1]
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
     script_js = (
         REPORT_JS.replace("__TOTAL_FINDINGS__", str(total))
         .replace("__RENDER_HASH__", render_hash)
-        .replace("__LIVE_JS_NAME__", live_js_name.replace("\\", "\\\\").replace('"', '\\"'))
+        .replace("__LIVE_JS_NAME__", safe_live_js_literal)
     )
 
     return f"""<!DOCTYPE html>
@@ -2055,8 +2095,9 @@ def main(argv: list[str]) -> int:
         return 0
     live_js_path = out_path.with_suffix(".live.js")
     render_hash = hashlib.sha256((md_text or "").encode("utf-8")).hexdigest()[:16]
-    live_err = _write_html_safely(live_js_path, f'window.__auditLiveHash = "{render_hash}";\n')
-    safe_live_js_name = "" if live_err else live_js_path.name
+    live_name_ok = bool(re.fullmatch(r"[A-Za-z0-9._-]+\.live\.js", live_js_path.name))
+    live_err = None if not live_name_ok else _write_html_safely(live_js_path, f'window.__auditLiveHash = "{render_hash}";\n')
+    safe_live_js_name = live_js_path.name if (live_name_ok and not live_err) else ""
     err = _write_html_safely(
         out_path,
         render_html(report, raw_markdown=md_text, live_js_name=safe_live_js_name),
