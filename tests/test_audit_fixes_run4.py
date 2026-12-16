@@ -374,6 +374,62 @@ class AuditRun4SecurityTests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_run_stream_sse_and_audit_merge_push_endpoints(self) -> None:
+        import http.client
+        import json
+        import os
+        from _support import RoadmapCli
+        from test_audit_fixes_run3 import _start_test_server
+
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `SS-01` Stream test\n")
+            log_path = cli.repo / ".roadmap" / "runs" / "SS-01.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_path.write_text("line one\nline two\n", encoding="utf-8")
+            old = os.environ.get("ROADMAP_STATE_DIR")
+            os.environ["ROADMAP_STATE_DIR"] = cli.env["ROADMAP_STATE_DIR"]
+            try:
+                port, token, _, stop = _start_test_server(cli.roadmap)
+                try:
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+                    conn.request("GET", "/api/run-stream/SS-01", headers={"Host": f"127.0.0.1:{port}", "Sec-Fetch-Site": "same-origin"})
+                    resp = conn.getresponse()
+                    body = resp.read().decode("utf-8", errors="replace")
+                    conn.close()
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("text/event-stream", resp.getheader("Content-Type", ""))
+                    self.assertIn("line one", body)
+                    self.assertIn("event: done", body)
+
+                    conn2 = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+                    conn2.request(
+                        "POST",
+                        "/api/audit/merge-push",
+                        body=json.dumps({"branch": "audit/run-nonexistent", "push": False}).encode("utf-8"),
+                        headers={
+                            "Host": f"127.0.0.1:{port}",
+                            "Origin": f"http://127.0.0.1:{port}",
+                            "Sec-Fetch-Site": "same-origin",
+                            "Content-Type": "application/json",
+                            "X-Roadmap-Token": token,
+                        },
+                    )
+                    resp2 = conn2.getresponse()
+                    data2 = json.loads(resp2.read().decode("utf-8"))
+                    conn2.close()
+                    self.assertEqual(resp2.status, 400)
+                    self.assertFalse(data2.get("ok"))
+                finally:
+                    stop()
+            finally:
+                if old is None:
+                    os.environ.pop("ROADMAP_STATE_DIR", None)
+                else:
+                    os.environ["ROADMAP_STATE_DIR"] = old
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6954,7 +6954,8 @@ function openAddTicketModal() {
 function closeAddTicketModal() {
   addTicketOpen = false;
   document.getElementById("add-ticket-backdrop").classList.remove("open");
-  if (_addTicketFocusBefore && typeof _addTicketFocusBefore.focus === "function") _addTicketFocusBefore.focus();
+  if (document.activeElement && typeof document.activeElement.blur === "function") document.activeElement.blur();
+  if (_addTicketFocusBefore && _addTicketFocusBefore !== document.body && typeof _addTicketFocusBefore.focus === "function") _addTicketFocusBefore.focus();
   _addTicketFocusBefore = null;
 }
 (function wireAddTicketModal() {
