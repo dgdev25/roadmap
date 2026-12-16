@@ -615,12 +615,16 @@ def _requires_mockup_first(item: RoadmapItem, cfg: dict | None = None) -> bool:
     return any("mockup" in t.lower() for t in (item.tags or []))
 
 
+_APPROVED_LINE_RE = re.compile(r"^- \[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\] \[APPROVED\](?:\s|$)", re.MULTILINE)
+_PLAN_APPROVED_LINE_RE = re.compile(r"^- \[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\] \[PLAN APPROVED\](?:\s|$)", re.MULTILINE)
+
+
 def _has_human_approval(roadmap_path: Path, item_id: str) -> bool:
     fb_path = feedback_path_for(roadmap_path, item_id)
     if not fb_path.exists() or fb_path.is_symlink():
         return False
     try:
-        return "[APPROVED]" in fb_path.read_text(encoding="utf-8", errors="replace")
+        return bool(_APPROVED_LINE_RE.search(fb_path.read_text(encoding="utf-8", errors="replace")))
     except OSError:
         return False
 
@@ -667,7 +671,7 @@ def _has_plan_approval(roadmap_path: Path, item_id: str) -> bool:
     if not fb_path.exists() or fb_path.is_symlink():
         return False
     try:
-        return "[PLAN APPROVED]" in fb_path.read_text(encoding="utf-8", errors="replace")
+        return bool(_PLAN_APPROVED_LINE_RE.search(fb_path.read_text(encoding="utf-8", errors="replace")))
     except OSError:
         return False
 
@@ -1813,11 +1817,12 @@ def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -
     else:
         tag = "APPROVED" if action == "approve" else "FEEDBACK"
         note = message.strip() or ("Approved — proceed with full implementation and verification." if action == "approve" else "Please address requested changes and re-run.")
+    safe_note = re.sub(r"[\r\n]+", " ", note).strip()
     fb_path = feedback_path_for(roadmap_path, item.id)
     fb_path.parent.mkdir(parents=True, exist_ok=True)
     _ensure_safe_target(fb_path, fb_path.parent)
     with open(fb_path, "a", encoding="utf-8") as fh:
-        fh.write(f"- [{ts}] [{tag}] {note}\n")
+        fh.write(f"- [{ts}] [{tag}] {safe_note}\n")
     try:
         if message.strip():
             add_ticket_comment(roadmap_path, item.id, message.strip(), author="Owner", role="owner", kind="comment")

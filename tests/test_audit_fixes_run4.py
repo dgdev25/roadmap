@@ -227,6 +227,31 @@ class AuditRun4SecurityTests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_approval_checks_reject_unanchored_feedback_substring(self) -> None:
+        from _support import RoadmapCli
+
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [~] `AP-01` Gate test [UI: HTML Mockup First]\n")
+            with mock.patch.dict("os.environ", {"ROADMAP_STATE_DIR": cli.env["ROADMAP_STATE_DIR"]}):
+                fb = runner.feedback_path_for(cli.roadmap, "AP-01")
+                fb.parent.mkdir(parents=True, exist_ok=True)
+                fb.write_text(
+                    "- [2026-12-16T00:00:00Z] [PLAN FEEDBACK] Not [PLAN APPROVED] yet\n"
+                    "- [2026-12-16T00:00:01Z] [FEEDBACK] Not [APPROVED] yet\n",
+                    encoding="utf-8",
+                )
+                self.assertFalse(runner._has_plan_approval(cli.roadmap, "AP-01"))
+                self.assertFalse(runner._has_human_approval(cli.roadmap, "AP-01"))
+
+                with open(fb, "a", encoding="utf-8") as fh:
+                    fh.write("- [2026-12-16T00:00:02Z] [PLAN APPROVED] Looks good\n")
+                    fh.write("- [2026-12-16T00:00:03Z] [APPROVED] Ship it\n")
+                self.assertTrue(runner._has_plan_approval(cli.roadmap, "AP-01"))
+                self.assertTrue(runner._has_human_approval(cli.roadmap, "AP-01"))
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
