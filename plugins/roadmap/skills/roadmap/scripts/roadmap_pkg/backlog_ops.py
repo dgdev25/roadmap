@@ -27,6 +27,7 @@ from .parser import (
     _extract_completed_block,
     _extract_completed_sha,
     _extract_structured_sections,
+    _split_file_loc_list,
     analyze_dependencies,
     parse_roadmap,
 )

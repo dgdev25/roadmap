@@ -154,6 +154,30 @@ class AuditRun4SecurityTests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_draft_ticket_enrichments_accepts_string_files_field(self) -> None:
+        from _support import RoadmapCli
+        from roadmap_pkg import backlog_ops
+
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Now\n- [ ] `EN-01` Thin ticket\n")
+            fake_payload = {
+                "enriched": [
+                    {
+                        "id": "EN-01",
+                        "title": "Enriched ticket",
+                        "files": "src/a.py:10, src/b.py:20",
+                        "story": "As a user...",
+                    }
+                ]
+            }
+            with mock.patch.object(backlog_ops, "_run_planner_llm_json", return_value=(fake_payload, None)):
+                res = backlog_ops.draft_ticket_enrichments(cli.roadmap, ["EN-01"])
+            self.assertTrue(res.get("ok"), res)
+            self.assertEqual(res["drafts"][0]["files"], ["src/a.py:10", "src/b.py:20"])
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()
