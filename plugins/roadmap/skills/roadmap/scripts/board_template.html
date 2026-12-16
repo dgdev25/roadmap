@@ -6762,10 +6762,9 @@ async function deleteAuditReportsUI(payload, confirmMsg) {
         applyAuditPayload(d.latest, false);
         if (!d.latest.exists) {
           auditLines = [];
-  auditRenderedCount = 0;
-  const logBodyEl = document.getElementById("aud-log-body");
-  if (logBodyEl) logBodyEl.innerHTML = "";
           auditRenderedCount = 0;
+          const logBodyEl = document.getElementById("aud-log-body");
+          if (logBodyEl) logBodyEl.innerHTML = "";
           auditPhase = -1;
           drawAuditLog();
           renderAuditStepper();
@@ -6781,8 +6780,7 @@ async function deleteAuditReportsUI(payload, confirmMsg) {
     showToast("Network error deleting audit report.", "danger");
   } finally {
     auditDeleteInFlight = false;
-    if (delBtn) delBtn.disabled = false;
-    if (delAllBtn) delAllBtn.disabled = false;
+    syncAuditDeleteButtons(Boolean(auditMeta && auditMeta.active));
   }
 }
 document.getElementById("aud-delete-btn").onclick = async () => {
