@@ -563,6 +563,27 @@ def load_ticket_comments(roadmap_path: Path, item_id: str) -> list[dict]:
     return []
 
 
+def load_comment_counts(roadmap_path: Path) -> dict[str, int]:
+    """Bulk-scan existing *-comments.json files once per board state build instead of O(N) per-ticket stat/reads."""
+    rdir = user_state_dir_for(roadmap_path) / "runs"
+    if not rdir.exists() or rdir.is_symlink():
+        return {}
+    counts: dict[str, int] = {}
+    for cp in rdir.glob("*-comments.json"):
+        if cp.is_symlink() or not _is_safe_contained_path(cp, rdir):
+            continue
+        stem = cp.name[:-len("-comments.json")].upper()
+        if not stem:
+            continue
+        try:
+            data = json.loads(cp.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(data, list):
+                counts[stem] = sum(1 for c in data if isinstance(c, dict) and c.get("body") and c.get("kind") == "comment")
+        except Exception:
+            continue
+    return counts
+
+
 def add_ticket_comment(
     roadmap_path: Path,
     item_id: str,

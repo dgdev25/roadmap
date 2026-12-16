@@ -95,6 +95,7 @@ from .runner import (
     find_ticket_mockups,
     last_stopped_stage,
     list_worktrees_status,
+    load_comment_counts,
     load_pending_chain,
     load_run_statuses,
     load_ticket_comments,
@@ -231,6 +232,7 @@ def build_board_state(
 ) -> tuple[list[dict], dict, str]:
     hist = load_history(roadmap_path)
     run_statuses = load_run_statuses(roadmap_path)
+    comment_counts = load_comment_counts(roadmap_path)
     enriched = []
     for it in items:
         epic_id, epic_label = _epic_slug_and_label(it.section)
@@ -267,7 +269,7 @@ def build_board_state(
         row["blocked_reason"] = blk_reason
         row["blocked_resolve"] = blk_resolve
         row["branch"] = worktree_branch_for(it.id)
-        row["comment_count"] = sum(1 for c in load_ticket_comments(roadmap_path, it.id) if c.get("kind") == "comment")
+        row["comment_count"] = comment_counts.get(it.id.upper(), 0)
         row["completed_sha"] = _extract_completed_sha(comp_sum)
         row["completed_at"] = hist.get(it.id.upper()) or _extract_completed_date(comp_sum)
         row["run_status"] = run_statuses.get(it.id.upper())
@@ -510,6 +512,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
     restart_requested = threading.Event()
 
     last_written_fp: list[str | None] = [None]
+    last_state_ref: list[tuple[list[dict], dict] | None] = [None]
     startup_stale_ref: list[dict | None] = [None]
     audit_html_cache: dict[str, tuple[tuple[int, int], bytes, str]] = {}
     audit_html_lock = threading.Lock()
@@ -529,6 +532,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
             startup_stale=startup_stale_ref[0],
         )
         fp = meta.get("fingerprint")
+        last_state_ref[0] = (enriched, meta)
         state = (enriched, meta, now_str)
         if force_write or fp != last_written_fp[0] or not board_path.exists():
             static_html = render_board_html(
@@ -1120,15 +1124,19 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     self._send_json(400, res)
                     return
                 regenerate()
-                items = parse_roadmap(roadmap_path)
-                enriched, meta, _ = build_board_state(
-                    items,
-                    repo_root.name,
-                    roadmap_path,
-                    api_token=None,
-                    startup_stale=startup_stale_ref[0],
-                )
-                meta.pop("api_token", None)
+                if last_state_ref[0] is not None:
+                    enriched, meta = last_state_ref[0]
+                    meta = {k: v for k, v in meta.items() if k != "api_token"}
+                else:
+                    items = parse_roadmap(roadmap_path)
+                    enriched, meta, _ = build_board_state(
+                        items,
+                        repo_root.name,
+                        roadmap_path,
+                        api_token=None,
+                        startup_stale=startup_stale_ref[0],
+                    )
+                    meta.pop("api_token", None)
                 self._send_json(200, {**res, "state": {"items": enriched, "meta": meta, "fingerprint": meta.get("fingerprint")}})
             elif path == "/api/worktrees/prune":
                 incoming, _ = self._read_json_body(2048, allow_empty=True)
