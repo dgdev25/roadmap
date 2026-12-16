@@ -1482,7 +1482,7 @@
     </div>
     <div class="ag-tabs" role="tablist">
       <button type="button" class="ag-tab active" role="tab" aria-selected="true" data-agtab="pipeline">Ticket Pipeline <span class="ag-tab-pill">3 stages</span></button>
-      <button type="button" class="ag-tab" role="tab" aria-selected="false" data-agtab="automation">Automation &amp; Gates <span class="ag-tab-pill">4 toggles</span></button>
+      <button type="button" class="ag-tab" role="tab" aria-selected="false" data-agtab="automation">Automation &amp; Gates <span class="ag-tab-pill">7 toggles</span></button>
       <button type="button" class="ag-tab" role="tab" aria-selected="false" data-agtab="audit">Standalone Audit <span class="ag-tab-pill">Optional</span></button>
     </div>
     <div class="modal-body" style="min-height:360px;align-content:start;">
@@ -1897,8 +1897,8 @@
 
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div class="modal-tabs" role="tablist">
-          <button type="button" class="modal-tab active" data-audtab="console" id="aud-tab-console">Live SSE Console</button>
-          <button type="button" class="modal-tab" data-audtab="findings" id="aud-tab-findings">Audit Results (0)</button>
+          <button type="button" class="modal-tab active" role="tab" aria-selected="true" data-audtab="console" id="aud-tab-console">Live SSE Console</button>
+          <button type="button" class="modal-tab" role="tab" aria-selected="false" data-audtab="findings" id="aud-tab-findings">Audit Results (0)</button>
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
           <select class="stage-sel" id="aud-report-sel" style="display:none;width:auto;max-width:260px;font-family:var(--mono);font-size:11.5px;padding:4px 8px;" aria-label="Select audit report"></select>
@@ -5798,7 +5798,10 @@ document.getElementById("ag-auto-chain-btn").onclick = () => {
 document.querySelectorAll("[data-agtab]").forEach((tab) => {
   tab.onclick = () => {
     const k = tab.dataset.agtab;
-    document.querySelectorAll("[data-agtab]").forEach((x) => x.classList.toggle("active", x === tab));
+    document.querySelectorAll("[data-agtab]").forEach((x) => {
+      x.classList.toggle("active", x === tab);
+      x.setAttribute("aria-selected", x === tab ? "true" : "false");
+    });
     ["pipeline", "automation", "audit"].forEach((p) => {
       const el = document.getElementById(`ag-pane-${p}`);
       if (el) el.classList.toggle("active", p === k);
@@ -6026,8 +6029,12 @@ function scheduleAuditLogDraw() {
 }
 
 function switchAuditTab(tab) {
-  document.getElementById("aud-tab-console").classList.toggle("active", tab === "console");
-  document.getElementById("aud-tab-findings").classList.toggle("active", tab === "findings");
+  const cTab = document.getElementById("aud-tab-console");
+  const fTab = document.getElementById("aud-tab-findings");
+  cTab.classList.toggle("active", tab === "console");
+  cTab.setAttribute("aria-selected", tab === "console" ? "true" : "false");
+  fTab.classList.toggle("active", tab === "findings");
+  fTab.setAttribute("aria-selected", tab === "findings" ? "true" : "false");
   document.getElementById("aud-pane-console").style.display = tab === "console" ? "block" : "none";
   document.getElementById("aud-pane-findings").style.display = tab === "findings" ? "grid" : "none";
 }
