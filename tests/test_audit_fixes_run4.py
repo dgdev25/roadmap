@@ -266,6 +266,50 @@ class AuditRun4SecurityTests(unittest.TestCase):
         ):
             self.assertEqual(audit._resolve_default_branch(Path.cwd()), "main")
 
+    def test_ticket_diff_rejects_parent_symlinked_worktrees_dir(self) -> None:
+        import http.client
+        import json
+        import os
+        import tempfile
+        from _support import RoadmapCli
+        from test_audit_fixes_run3 import _start_test_server
+
+        cli = RoadmapCli()
+        try:
+            cli.write("# Roadmap\n\n## Core\n- [ ] `RM-01` Task\n")
+            with tempfile.TemporaryDirectory() as sibling_parent:
+                sib = Path(sibling_parent) / "SIB-01"
+                sib.mkdir()
+                rm_dir = cli.repo / ".roadmap"
+                rm_dir.mkdir(exist_ok=True)
+                wt_link = rm_dir / "worktrees"
+                try:
+                    wt_link.symlink_to(sibling_parent, target_is_directory=True)
+                except OSError:
+                    self.skipTest("symlinks not supported")
+                old = os.environ.get("ROADMAP_STATE_DIR")
+                os.environ["ROADMAP_STATE_DIR"] = cli.env["ROADMAP_STATE_DIR"]
+                try:
+                    port, _token, _, stop = _start_test_server(cli.roadmap)
+                    try:
+                        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+                        conn.request("GET", "/api/ticket/SIB-01/diff", headers={"Host": f"127.0.0.1:{port}", "Sec-Fetch-Site": "same-origin"})
+                        resp = conn.getresponse()
+                        data = json.loads(resp.read().decode("utf-8"))
+                        conn.close()
+                        self.assertEqual(resp.status, 200)
+                        self.assertEqual(data["source"], "none")
+                        self.assertEqual(data["diff"], "")
+                    finally:
+                        stop()
+                finally:
+                    if old is None:
+                        os.environ.pop("ROADMAP_STATE_DIR", None)
+                    else:
+                        os.environ["ROADMAP_STATE_DIR"] = old
+        finally:
+            cli.close()
+
 
 if __name__ == "__main__":
     unittest.main()

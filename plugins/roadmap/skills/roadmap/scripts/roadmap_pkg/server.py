@@ -59,6 +59,7 @@ from .cli_models import (
 from .analytics import compute_analytics
 from .commits import get_commit_diff, list_run_commits, summarize_run_commits
 from .git_ops import (
+    _is_safe_worktree_path,
     auto_commit_and_push_roadmap,
     ensure_roadmap_gitignored,
     git_short_head,
@@ -875,7 +876,7 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 source = "none"
                 if is_git_repo(repo_root):
                     wt = worktree_path_for(repo_root, tid)
-                    if wt.exists() and not wt.is_symlink():
+                    if wt.exists() and _is_safe_worktree_path(repo_root, wt):
                         source = f"worktree:{worktree_branch_for(tid)}"
                         st = subprocess.run([git_exe(), "-C", str(wt), "diff", "--stat", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
                         log_diff = subprocess.run([git_exe(), "-C", str(repo_root), "diff", "--stat", f"HEAD...{worktree_branch_for(tid)}"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
