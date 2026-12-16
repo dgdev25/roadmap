@@ -3051,7 +3051,7 @@ async function applyEnrichDrafts({ runNow = false } = {}) {
       await new Promise((r) => setTimeout(r, 450));
       while (Date.now() < deadline) {
         try {
-          const r = await fetch("/api/state", { cache: "no-store" });
+          const r = await fetch("/health", { cache: "no-store" });
           if (r.ok) {
             location.reload();
             return;

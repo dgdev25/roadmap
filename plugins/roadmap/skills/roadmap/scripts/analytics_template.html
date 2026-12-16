@@ -643,12 +643,28 @@ setInterval(() => { if (liveEnabled && !document.hidden) fetchAnalytics(); }, 50
 document.getElementById("restart-btn").onclick = async () => {
   const btn = document.getElementById("restart-btn");
   const lbl = document.getElementById("restart-lbl");
+  try {
+    const sr = await fetch("/api/state", { cache: "no-store" });
+    if (sr.ok) {
+      const sd = await sr.json();
+      const runs = (sd && sd.meta && Array.isArray(sd.meta.active_runs)) ? sd.meta.active_runs : [];
+      const audRunning = Boolean(sd && sd.meta && sd.meta.audit_running);
+      if ((runs.length || audRunning) && !window.confirm("Active agent pipelines or an audit are currently running. Restarting the server will disconnect live streams. Continue?")) {
+        return;
+      }
+    }
+  } catch (_) {}
   btn.disabled = true;
   lbl.textContent = "Restarting...";
   try {
     const r = await fetch("/api/restart", { method: "POST", headers: apiHeaders(), body: "{}" });
     if (!r.ok) {
-      toast(`Restart failed (HTTP ${r.status})`);
+      const msg = r.status === 403
+        ? "Restart rejected (HTTP 403): session token mismatch — reload the page."
+        : r.status === 404
+        ? "Restart unavailable (HTTP 404): restart the server from the terminal."
+        : `Restart failed (HTTP ${r.status})`;
+      toast(msg);
       btn.disabled = false;
       lbl.textContent = "Restart Server";
       return;
