@@ -1034,9 +1034,12 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 payload, ok = self._read_json_body(4096)
                 tid = str((payload or {}).get("id", "")).strip()
                 req_branch = str((payload or {}).get("branch", "")).strip()
+                mark_done = bool((payload or {}).get("mark_done", False))
+                done_summary = str((payload or {}).get("summary", "")).strip() or "Merged worktree branch from /commits."
                 if not ok or not tid or not re.match(r"^[A-Za-z0-9._-]+$", tid):
                     self._send_json(400, {"ok": False, "error": "Invalid ticket ID"})
                     return
+                marked_done = False
                 if req_branch.startswith("audit/run-") or tid.upper().startswith("AUDIT-RUN-"):
                     audit_branch = req_branch if req_branch.startswith("audit/run-") else ("audit/run-" + tid[len("AUDIT-RUN-"):].lower())
                     res = merge_and_push_audit_branch(roadmap_path, branch=audit_branch, push=False)
@@ -1046,11 +1049,17 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 else:
                     with roadmap_lock(roadmap_path):
                         merged_ok, merge_err = merge_and_cleanup_worktree(repo_root, tid)
-                    if not merged_ok:
-                        self._send_json(409, {"ok": False, "error": merge_err})
-                        return
+                        if not merged_ok:
+                            self._send_json(409, {"ok": False, "error": merge_err})
+                            return
+                        if mark_done:
+                            try:
+                                marked_done = bool(set_item_status(roadmap_path, tid, "done", git_short_head(repo_root), done_summary))
+                            except RuntimeError as exc:
+                                self._send_json(409, {"ok": False, "error": str(exc)})
+                                return
                 regenerate()
-                self._send_json(200, {"ok": True, "id": tid, "head": git_short_head(repo_root)})
+                self._send_json(200, {"ok": True, "id": tid, "head": git_short_head(repo_root), "marked_done": marked_done})
             elif path == "/api/agents":
                 incoming, _ = self._read_json_body(4096, allow_empty=True)
                 incoming = incoming or {}
