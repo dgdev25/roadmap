@@ -1100,6 +1100,11 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                     except (TypeError, ValueError):
                         t_val = 1800
                     updates["stage_timeout_sec"] = max(0, min(86400, t_val))
+                if "max_cost_usd" in incoming:
+                    try:
+                        updates["max_cost_usd"] = round(max(0.0, float(incoming.get("max_cost_usd"))), 4)
+                    except (TypeError, ValueError):
+                        pass
                 if isinstance(incoming.get("audit"), dict):
                     ac = effective_audit_config(cfg, installed)
                     ain = incoming["audit"]

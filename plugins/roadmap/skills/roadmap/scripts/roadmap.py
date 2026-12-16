@@ -269,6 +269,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_agents.add_argument("--check-stale-on-startup", dest="check_stale_on_startup", choices=["on", "off"], default=None, help="Run fast deterministic stale-ticket check when the board server starts (default: off)")
     p_agents.add_argument("--auto-start-chain", dest="auto_start_chain", choices=["on", "off"], default=None, help="Automatically start the next ready ticket in the same dependency chain when a ticket finishes (default: off)")
     p_agents.add_argument("--timeout", type=int, default=None, help="Per-stage timeout in seconds (0 disables, max 86400, default: 1800)")
+    p_agents.add_argument("--max-cost-usd", dest="max_cost_usd", type=float, default=None, help="Optional per-ticket USD spend cap across stages (0 disables, default: 0)")
     p_agents.add_argument("--max-parallel", type=int, default=None, help="Max concurrent ticket worktree pipelines (default: 1)")
     p_agents.add_argument("--audit-cli", dest="audit_cli", default=None, help="Default CLI for Audit Repo runs (claude|codex|agy|grok)")
     p_agents.add_argument("--audit-model", dest="audit_model", default=None, help="Default model ID for Audit Repo runs (or 'default')")
@@ -541,6 +542,8 @@ def main() -> int:
             cfg_updates["check_stale_on_startup"] = args.check_stale_on_startup == "on"
         if getattr(args, "timeout", None) is not None:
             cfg_updates["stage_timeout_sec"] = max(0, min(86400, int(args.timeout)))
+        if getattr(args, "max_cost_usd", None) is not None:
+            cfg_updates["max_cost_usd"] = round(max(0.0, float(args.max_cost_usd)), 4)
         if getattr(args, "max_parallel", None) is not None:
             cfg_updates["max_parallel"] = clamp_max_parallel(args.max_parallel)
         audit_cfg = effective_audit_config(cfg, installed)

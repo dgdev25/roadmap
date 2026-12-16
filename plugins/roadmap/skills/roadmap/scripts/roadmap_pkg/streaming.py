@@ -235,7 +235,7 @@ def _extract_heavy_step_label(line: str) -> str | None:
 
 
 def _extract_stream_usage(raw_line: str) -> dict | None:
-    """Extract optional token usage and cost_usd from a claude/agy stream-json result event."""
+    """Extract optional token usage and cost_usd from claude/agy result or codex turn.completed JSON events."""
     stripped = raw_line.strip()
     if not stripped.startswith("{"):
         return None
@@ -245,7 +245,8 @@ def _extract_stream_usage(raw_line: str) -> dict | None:
         return None
     if not isinstance(ev, dict):
         return None
-    if ev.get("type") != "result" and ev.get("event") != "result":
+    etype = ev.get("type")
+    if etype not in ("result", "turn.completed") and ev.get("event") != "result":
         return None
     out: dict[str, object] = {}
     usage = ev.get("usage")
@@ -253,6 +254,8 @@ def _extract_stream_usage(raw_line: str) -> dict | None:
         for k in ("input_tokens", "output_tokens", "cache_read_input_tokens"):
             if isinstance(usage.get(k), (int, float)):
                 out[k] = int(usage[k])
+        if "cache_read_input_tokens" not in out and isinstance(usage.get("cached_input_tokens"), (int, float)):
+            out["cache_read_input_tokens"] = int(usage["cached_input_tokens"])
     cost = ev.get("total_cost_usd") if "total_cost_usd" in ev else ev.get("cost_usd")
     if isinstance(cost, (int, float)):
         out["cost_usd"] = round(max(0.0, float(cost)), 6)

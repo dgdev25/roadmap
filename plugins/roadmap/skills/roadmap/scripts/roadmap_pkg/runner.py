@@ -758,6 +758,8 @@ def _run_ticket_pipeline(
                 lf.write(f"=== Worktree: {work_cwd} (branch {wt_branch}) ===\n".encode("utf-8"))
                 lf.flush()
             last_stage_lines: list[str] = []
+            max_cost_usd = float(cfg.get("max_cost_usd", 0.0) or 0.0)
+            cumulative_cost_usd = 0.0
             last_stage_name = stages[-1][0]
             last_actual_cli = stages[-1][1]
             for idx, (stage_name, cli_name) in enumerate(stages):
@@ -767,6 +769,20 @@ def _run_ticket_pipeline(
                     )
                     lf.flush()
                     continue
+                if max_cost_usd > 0 and cumulative_cost_usd >= max_cost_usd:
+                    budget_msg = f"Ticket cost guardrail reached (${cumulative_cost_usd:.4f} >= ${max_cost_usd:.4f}) before {stage_name}."
+                    lf.write(f"\n=== {budget_msg} ===\n".encode("utf-8"))
+                    lf.flush()
+                    record_run_status(
+                        roadmap_path,
+                        item.id,
+                        "failed",
+                        stage=stage_name,
+                        exit_code=1,
+                        message=budget_msg,
+                        agent=cli_name,
+                    )
+                    return 1
                 if stage_name in ("builder", "tester") and cfg.get("plan_approval", False) and roles["planner"] != "none" and not _has_plan_approval(roadmap_path, item.id):
                     plan_q = _extract_plan_question(plan_path) or f"Approve this plan for {item.id} so {stage_name.title()} can proceed?"
                     lf.write(f"\n=== Paused before {stage_name.title()}: awaiting human plan approval for {item.id} ===\nQuestion: {plan_q}\n".encode("utf-8"))
@@ -875,6 +891,8 @@ def _run_ticket_pipeline(
                             fail_rc = rc
                             fail_reason = f"{stage_name.title()} exited with code {rc}"
                         else:
+                            if isinstance(stage_usage_captured.get("cost_usd"), (int, float)):
+                                cumulative_cost_usd += float(stage_usage_captured["cost_usd"])
                             record_run_status(
                                 roadmap_path,
                                 item.id,

@@ -506,6 +506,17 @@ class AuditRun4SecurityTests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_extract_stream_usage_supports_codex_turn_completed_and_max_cost_flag(self) -> None:
+        from roadmap_pkg import streaming
+        import roadmap as rm
+
+        codex_line = '{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":300,"output_tokens":450}}'
+        u = streaming._extract_stream_usage(codex_line)
+        self.assertEqual(u, {"input_tokens": 1200, "output_tokens": 450, "cache_read_input_tokens": 300})
+
+        ns = rm.parse_cli_args(rm.build_parser(), ["agents", "--max-cost-usd", "2.5"])
+        self.assertAlmostEqual(ns.max_cost_usd, 2.5)
+
 
 if __name__ == "__main__":
     unittest.main()
