@@ -430,6 +430,14 @@ class AuditRun4SecurityTests(unittest.TestCase):
         finally:
             cli.close()
 
+    def test_format_stream_line_handles_non_dict_nested_fields(self) -> None:
+        buf: list[str] = []
+        self.assertEqual(runner._format_stream_line("claude", '{"type":"assistant","message":"err"}', buf), [])
+        self.assertEqual(runner._format_stream_line("claude", '{"type":"user","message":{"content":"str"}}', buf), [])
+        self.assertEqual(runner._format_stream_line("agy", '{"event":"step_update","step_update":"bad"}', buf), [])
+        res = runner._format_stream_line("agy", '{"event":"result","result":"ok"}', buf)
+        self.assertEqual(len(res), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

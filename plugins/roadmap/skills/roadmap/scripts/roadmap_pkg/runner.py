@@ -901,8 +901,13 @@ def _format_stream_line(cli_name: str, raw_line: str, delta_buf: list[str]) -> l
     if etype == "system":
         return []
     if etype == "assistant":
-        msg = ev.get("message") or {}
-        for blk in msg.get("content") or []:
+        msg = ev.get("message")
+        if not isinstance(msg, dict):
+            return []
+        content = msg.get("content")
+        if not isinstance(content, list):
+            return []
+        for blk in content:
             if not isinstance(blk, dict):
                 continue
             btype = blk.get("type")
@@ -916,8 +921,13 @@ def _format_stream_line(cli_name: str, raw_line: str, delta_buf: list[str]) -> l
                         out.append(ln)
         return out
     if etype == "user":
-        msg = ev.get("message") or {}
-        for blk in msg.get("content") or []:
+        msg = ev.get("message")
+        if not isinstance(msg, dict):
+            return []
+        content = msg.get("content")
+        if not isinstance(content, list):
+            return []
+        for blk in content:
             if isinstance(blk, dict) and blk.get("type") == "tool_result" and blk.get("is_error"):
                 snippet = str(blk.get("content", ""))[:180].replace("\n", " ")
                 out.append(f"error: {snippet}")
@@ -936,7 +946,9 @@ def _format_stream_line(cli_name: str, raw_line: str, delta_buf: list[str]) -> l
     if aev == "init":
         return [f"[{cli_name}] session initialized"]
     if aev == "step_update":
-        su = ev.get("step_update") or {}
+        su = ev.get("step_update")
+        if not isinstance(su, dict):
+            return []
         stype = str(su.get("step_type", ""))
         state = str(su.get("state", ""))
         delta = su.get("text_delta")
@@ -968,7 +980,9 @@ def _format_stream_line(cli_name: str, raw_line: str, delta_buf: list[str]) -> l
             delta_buf.clear()
             if rem:
                 out.append(rem)
-        res = ev.get("result") or {}
+        res = ev.get("result")
+        if not isinstance(res, dict):
+            res = {}
         status = str(res.get("status", "DONE"))
         dur = res.get("duration_seconds")
         dur_s = f" ({dur:.1f}s)" if isinstance(dur, (int, float)) else ""
@@ -1190,7 +1204,11 @@ def _stream_process_output(
         now = time.monotonic()
         last_output_mono = now
         last_heartbeat_mono = now
-        for formatted in _format_stream_line(cli_name, item_q, delta_buf):
+        try:
+            formatted_lines = _format_stream_line(cli_name, item_q, delta_buf)
+        except Exception:
+            formatted_lines = [item_q.rstrip("\r\n")]
+        for formatted in formatted_lines:
             _emit(formatted, record_tail=True)
             step_lbl = _extract_heavy_step_label(formatted)
             if step_lbl:
