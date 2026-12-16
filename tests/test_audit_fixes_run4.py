@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import subprocess
 import sys
 import unittest
@@ -11,7 +12,7 @@ from unittest import mock
 from _support import SCRIPT_PATH
 
 sys.path.insert(0, str(SCRIPT_PATH.parent))
-from roadmap_pkg import commits, runner  # noqa: E402
+from roadmap_pkg import audit, commits, runner  # noqa: E402
 
 
 class AuditRun4SecurityTests(unittest.TestCase):
@@ -49,6 +50,48 @@ class AuditRun4SecurityTests(unittest.TestCase):
 
         self.assertTrue(ok)
         self.assertEqual(calls, [[r"C:\Windows\System32\taskkill.exe", "/PID", "4321", "/T", "/F"]])
+
+    def test_stream_process_output_preserves_long_readonly_audit_report(self) -> None:
+        report_lines = [
+            "<<<AUDIT_REPORT_START>>>",
+            "# Codebase Audit — demo — 2026-12-16",
+            "",
+            "## Bugs",
+        ]
+        for i in range(1, 20):
+            report_lines.extend([
+                f"- [ ] **[{i}] [P2] Bug** — Finding {i}",
+                f"      Detail line for finding {i}.",
+                f"      Impact line for finding {i}.",
+                f"      📍 src/file_{i}.py:{i}",
+            ])
+        report_lines.append("<<<AUDIT_REPORT_END>>>")
+        payload = ("\n".join(report_lines) + "\n").encode("utf-8")
+
+        class FakeProc:
+            pid = 99999
+            stdout = io.BytesIO(payload)
+
+            def wait(self) -> int:
+                return 0
+
+        captured: list[str] = []
+        sink = io.BytesIO()
+        rc = runner._stream_process_output(
+            FakeProc(),  # type: ignore[arg-type]
+            "codex",
+            sink,
+            stage_label="Audit Pass 1/1: codex",
+            captured_lines=captured,
+            max_captured_lines=10000,
+        )
+        self.assertEqual(rc, 0)
+        self.assertGreater(len(captured), 60)
+        extracted = audit._extract_readonly_audit_markdown(captured)
+        self.assertIsNotNone(extracted)
+        assert extracted is not None
+        self.assertIn("# Codebase Audit — demo — 2026-12-16", extracted)
+        self.assertIn("Finding 19", extracted)
 
 
 if __name__ == "__main__":

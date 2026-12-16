@@ -1275,6 +1275,7 @@ def run_audit_task(
                                 stage_label=f"Audit Pass {pass_num}/{total_passes}: {actual_cli}",
                                 heartbeat_sec=hb_sec,
                                 captured_lines=pass_captured,
+                                max_captured_lines=10000 if norm_mode == "readonly" else 40,
                             )
                         finally:
                             if timer is not None:

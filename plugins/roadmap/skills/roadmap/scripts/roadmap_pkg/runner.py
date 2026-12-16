@@ -1070,6 +1070,7 @@ def _stream_process_output(
     stage_timeout: int = 0,
     heartbeat_sec: float = 30.0,
     captured_lines: list[str] | None = None,
+    max_captured_lines: int = 40,
     usage_out: dict | None = None,
 ) -> int:
     """Stream agent stdout with heartbeats, heavy-step milestones, and timeout warnings."""
@@ -1090,8 +1091,8 @@ def _stream_process_output(
     def _emit(line_txt: str, *, record_tail: bool = True) -> None:
         if record_tail and captured_lines is not None:
             captured_lines.append(line_txt)
-            if len(captured_lines) > 40:
-                del captured_lines[:-40]
+            if max_captured_lines > 0 and len(captured_lines) > max_captured_lines:
+                del captured_lines[:-max_captured_lines]
         lf.write((line_txt + "\n").encode("utf-8"))
         lf.flush()
 
