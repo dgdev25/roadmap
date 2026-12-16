@@ -15,6 +15,7 @@ from . import ROADMAP_SCRIPT, SKILL_ROOT, resolve_override
 from .cli_models import (
     _sanitize_model_id,
     command_for_cli,
+    detect_installed_clis,  # noqa: F401
     effective_audit_config,
     effective_roles,
     failover_candidates,
