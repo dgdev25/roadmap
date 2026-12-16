@@ -65,22 +65,16 @@ class ReadmeLandingPageTests(unittest.TestCase):
     def setUp(self) -> None:
         self.readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
 
-    def test_badges_sit_under_the_title(self) -> None:
+    def test_readme_has_title_and_license_link(self) -> None:
         lines = [ln for ln in self.readme.splitlines() if ln.strip()]
         self.assertTrue(lines[0].startswith("# "))
-        badges = lines[1]
-        self.assertIn("actions/workflows/ci.yml/badge.svg", badges)
-        self.assertIn("License", badges)
-        workflow = re.search(r"actions/workflows/([\w.-]+)/badge\.svg", badges).group(1)
-        self.assertTrue((REPO_ROOT / ".github" / "workflows" / workflow).is_file())
-        self.assertIn("](LICENSE)", badges)
+        self.assertIn("](LICENSE)", self.readme)
         self.assertTrue((REPO_ROOT / "LICENSE").is_file())
 
     def test_readme_credits_the_original_author(self) -> None:
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("## Credits", readme)
         self.assertIn("[Lyle De Groot](https://github.com/dgdev25)", readme)
-        self.assertIn("https://github.com/dgdev25/roadmap", readme)
 
     def test_readme_links_every_docs_page(self) -> None:
         index = (REPO_ROOT / "docs" / "README.md").read_text(encoding="utf-8")

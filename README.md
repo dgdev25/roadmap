@@ -1,7 +1,5 @@
 # Roadmap Skill
 
-[![CI](https://github.com/dgdev25/roadmap/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dgdev25/roadmap/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-
 A zero-dependency skill that turns any repository's `ROADMAP.md` into a live, dependency-sorted Kanban board. It runs tickets in parallel across several coding CLIs, and includes a built-in codebase auditor and a workspace for reviewing each run's git commits. It is delivered as a **Claude Code plugin marketplace** and can also be installed into **Codex**, **AGY** and **Grok**.
 
 <img src="docs/mockups/kanban-board-preview.svg" alt="Kanban board preview" width="100%" />
