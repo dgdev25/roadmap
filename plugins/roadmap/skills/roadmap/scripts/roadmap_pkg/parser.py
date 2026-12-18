@@ -659,7 +659,10 @@ def _split_file_loc_list(raw: str) -> list[str]:
     cleaned = raw.strip().strip("`").strip()
     if not cleaned:
         return []
-    parts = re.split(r"\s*;\s*|\s*,\s*(?=`?(?:\./)?[A-Za-z0-9_.-]+/)", cleaned)
+    parts = re.split(
+        r"\s*;\s*|\s*,\s*(?=`|(?:\./)?[A-Za-z0-9_.-]+/|(?:\./)?[A-Za-z_][A-Za-z0-9_.-]*\.[A-Za-z][A-Za-z0-9]{0,9}\b|\.[A-Za-z][A-Za-z0-9_.-]*\b|(?:Dockerfile|Makefile|Justfile|Procfile|Vagrantfile)\b)",
+        cleaned,
+    )
     out: list[str] = []
     for p in parts:
         tok = p.strip().strip("`").strip()

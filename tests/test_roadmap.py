@@ -3074,6 +3074,31 @@ class ArchivedTicketTests(unittest.TestCase):
         self.assertTrue(audit_runs[0]["unmerged"])
         self.assertEqual(audit_runs[0]["commit_count"], 1)
 
+    def test_split_file_loc_list_handles_root_files_and_line_anchors(self) -> None:
+        from roadmap_pkg.parser import _split_file_loc_list
+
+        raw = (
+            "`Cargo.toml`, `crates/verinull-crypto/Cargo.toml`, "
+            "`crates/verinull-crypto/tests/hpke_capsule_props.rs`, "
+            "`TECHNICAL_IMPLEMENTATION_PLAN.md:144`, `TECHNICAL_IMPLEMENTATION_PLAN.md:226`, `ROADMAP.md:10`"
+        )
+        self.assertEqual(
+            _split_file_loc_list(raw),
+            [
+                "Cargo.toml",
+                "crates/verinull-crypto/Cargo.toml",
+                "crates/verinull-crypto/tests/hpke_capsule_props.rs",
+                "TECHNICAL_IMPLEMENTATION_PLAN.md:144",
+                "TECHNICAL_IMPLEMENTATION_PLAN.md:226",
+                "ROADMAP.md:10",
+            ],
+        )
+        # Multi-line anchor on a single file must NOT split at `,213`
+        self.assertEqual(
+            _split_file_loc_list("src/server.ts:49,213, Cargo.toml, .gitignore, Dockerfile"),
+            ["src/server.ts:49,213", "Cargo.toml", ".gitignore", "Dockerfile"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -169,6 +169,16 @@ test.describe("Ticket modal", () => {
     const runBtn = page.locator("#m-actions button.btn-approve");
     await expect(runBtn).toHaveText("Run");
     await expect(page.locator("#m-actions button", { hasText: /Enrich/ })).toHaveCount(0);
+
+    // Verify & Guardrails render as stacked horizontal accordions that expand on click.
+    const verifyAcc = page.locator("#m-body details.acc-verify");
+    const guardAcc = page.locator("#m-body details.acc-guard");
+    await expect(verifyAcc).toBeVisible();
+    await expect(guardAcc).toBeVisible();
+    await verifyAcc.locator("summary").click();
+    await expect(verifyAcc.locator(".acc-cmd-block")).toContainText("Run Playwright security spec.");
+    await guardAcc.locator("summary").click();
+    await expect(guardAcc.locator(".acc-prose")).toContainText("Do not allow unsafe-inline.");
     expect(pageErrors).toEqual([]);
   });
 });
