@@ -135,11 +135,11 @@ test.describe("Ticket modal", () => {
               id: "AA-07",
               title: "Harden CSP headers",
               status_check: "open",
-              story: "Enforce nonce-based CSP headers on all board endpoints.",
-              technical_context: ["Send per-response nonces on inline script and style tags."],
-              files: ["plugins/roadmap/skills/roadmap/scripts/roadmap_pkg/server.py"],
-              verify: "Run Playwright security spec.",
-              guardrails: "Do not allow unsafe-inline.",
+              story: "As a security engineer, I want nonce-based CSP headers on all board endpoints so I can prevent inline script injection across every local dashboard route.",
+              technical_context: ["Send per-response nonces on inline script and style tags across /, /commits, and /analytics while keeping style-src-attr scoped cleanly."],
+              files: ["plugins/roadmap/skills/roadmap/scripts/roadmap_pkg/server.py", "Cargo.toml", "TECHNICAL_IMPLEMENTATION_PLAN.md:144", "ROADMAP.md:10"],
+              verify: "Run Playwright security spec && cargo fmt --all -- --check && cargo clippy -p verinull-crypto --all-targets -- -D warnings && cargo test --workspace --all-targets",
+              guardrails: "Do not allow unsafe-inline in script-src or style-src-elem, keep #![forbid(unsafe_code)] intact across every crate, and never break existing public APIs.",
               criteria: ["Zero CSP violations on board load"],
             },
           ],
@@ -155,16 +155,20 @@ test.describe("Ticket modal", () => {
     await expect(page.locator("#m-actions button.btn-approve")).toHaveCount(0);
     await expect(page.locator("#m-actions button", { hasText: "Done" })).toHaveClass(/btn-done-soft/);
 
-    // Clicking Enrich immediately launches /api/enrich/draft and opens the Enrich review modal.
+    // Clicking Enrich immediately launches /api/enrich/draft and opens the Enrich review modal without horizontal overflow.
     await enrichBtn.click();
     await expect(page.locator("#enrich-backdrop")).toHaveClass(/open/);
-    await expect(page.locator("#enrich-body")).toContainText("Enforce nonce-based CSP headers");
+    await expect(page.locator("#enrich-body")).toContainText("nonce-based CSP headers");
+    const enrichOverflow = await page.locator("#enrich-body").evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(enrichOverflow).toBeLessThanOrEqual(0);
 
     // Saving the enrichment writes ROADMAP.md and automatically reopens AA-07 with only a green "Run" button.
     await page.locator("#enrich-apply").click();
     await expect(page.locator("#enrich-backdrop")).not.toHaveClass(/open/);
     await expect(page.locator("#modal-backdrop")).toHaveClass(/open/);
     await expect(page.locator("#m-title")).toContainText("Harden CSP headers");
+    const modalOverflow = await page.locator("#m-body").evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(modalOverflow).toBeLessThanOrEqual(0);
 
     const runBtn = page.locator("#m-actions button.btn-approve");
     await expect(runBtn).toHaveText("Run");
@@ -176,9 +180,9 @@ test.describe("Ticket modal", () => {
     await expect(verifyAcc).toBeVisible();
     await expect(guardAcc).toBeVisible();
     await verifyAcc.locator("summary").click();
-    await expect(verifyAcc.locator(".acc-cmd-block")).toContainText("Run Playwright security spec.");
+    await expect(verifyAcc.locator(".acc-cmd-block")).toContainText("Run Playwright security spec");
     await guardAcc.locator("summary").click();
-    await expect(guardAcc.locator(".acc-prose")).toContainText("Do not allow unsafe-inline.");
+    await expect(guardAcc.locator(".acc-prose")).toContainText("Do not allow unsafe-inline");
     expect(pageErrors).toEqual([]);
   });
 });

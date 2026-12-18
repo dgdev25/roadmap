@@ -842,11 +842,12 @@
     padding: 16px 20px; border-bottom: 1px solid var(--ink-border);
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
   }
-  .modal-body { padding: 18px 20px; overflow-y: auto; display: grid; gap: 14px; }
+  .modal-body { padding: 18px 20px; overflow-y: auto; overflow-x: hidden; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .modal-body > * { min-width: 0; }
   .modal-title { font-size: 17px; font-weight: 700; color: var(--ink); line-height: 1.3; }
   .modal-box {
     background: var(--ink-bg); border: 1px solid var(--ink-border);
-    border-radius: var(--radius); padding: 13px 15px; display: grid; gap: 8px; font-size: 13.5px;
+    border-radius: var(--radius); padding: 13px 15px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; font-size: 13.5px; min-width: 0;
   }
   .modal-box ul { padding-left: 18px; display: grid; gap: 6px; }
   .dep-chip {
@@ -1170,7 +1171,7 @@
   .stale-banner-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); flex-shrink: 0; }
   .stale-banner-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
   .stale-modal { width: min(760px, 95vw); max-height: 88vh; display: flex; flex-direction: column; }
-  .stale-list { display: flex; flex-direction: column; gap: 9px; }
+  .stale-list { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
   .stale-card { border: 1px solid var(--ink-border); border-radius: var(--radius-sm); background: var(--surface-2, var(--surface)); padding: 11px 13px; display: flex; gap: 11px; align-items: flex-start; }
   .stale-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
   .stale-card-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
@@ -1186,33 +1187,33 @@
   .box-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .box-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-muted); }
   .story-card { background: linear-gradient(135deg, var(--brand-light), transparent 85%), var(--surface-2, var(--surface)); border-color: rgba(76, 154, 255, .30); border-left: 3px solid var(--brand); }
-  .story-text { font-size: 14px; line-height: 1.55; color: var(--ink); }
+  .story-text { font-size: 14px; line-height: 1.55; color: var(--ink); overflow-wrap: anywhere; }
   .story-kw { color: var(--brand); font-weight: 700; }
-  .tech-prose { font-size: 13px; line-height: 1.6; color: var(--ink-2); }
+  .tech-prose { font-size: 13px; line-height: 1.6; color: var(--ink-2); overflow-wrap: anywhere; }
   .repro-strip { padding: 8px 11px; border-radius: var(--radius-sm); background: var(--ink-bg); border: 1px dashed var(--ink-border); font-size: 12px; color: var(--ink-muted); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
   .repro-lbl { font-family: var(--mono); font-size: 10.5px; font-weight: 700; text-transform: uppercase; color: var(--amber); }
-  .file-chips { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 7px; border-top: 1px solid var(--ink-border); }
-  .file-chip { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11px; color: var(--ink-2); background: var(--surface); border: 1px solid var(--ink-border); padding: 3px 8px; border-radius: 5px; }
+  .file-chips { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 7px; border-top: 1px solid var(--ink-border); min-width: 0; }
+  .file-chip { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11px; color: var(--ink-2); background: var(--surface); border: 1px solid var(--ink-border); padding: 3px 8px; border-radius: 5px; max-width: 100%; overflow-wrap: anywhere; }
   .file-chip-line { color: var(--brand); font-weight: 700; padding-left: 5px; border-left: 1px solid var(--ink-border); }
   .files-subhead { display: flex; align-items: center; justify-content: space-between; padding-top: 9px; border-top: 1px solid var(--ink-border); font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); }
-  .signal-stack { display: flex; flex-direction: column; gap: 8px; }
-  .signal-acc-wrap { position: relative; }
-  .signal-acc { position: relative; background: var(--surface-2, var(--surface)); border: 1px solid var(--ink-border); border-radius: var(--radius); overflow: hidden; transition: border-color var(--t); }
+  .signal-stack { display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 100%; }
+  .signal-acc-wrap { position: relative; min-width: 0; max-width: 100%; }
+  .signal-acc { position: relative; background: var(--surface-2, var(--surface)); border: 1px solid var(--ink-border); border-radius: var(--radius); overflow: hidden; transition: border-color var(--t); min-width: 0; max-width: 100%; }
   .signal-acc.acc-verify { border-left: 3px solid var(--green); }
   .signal-acc.acc-verify[open] { border-color: rgba(134, 239, 172, .30); border-left: 3px solid var(--green); }
   .signal-acc.acc-verify > summary { padding-right: 68px; }
   .signal-acc.acc-guard { border-left: 3px solid var(--amber); }
   .signal-acc.acc-guard[open] { border-color: rgba(252, 211, 77, .32); border-left: 3px solid var(--amber); }
-  .signal-acc > summary { list-style: none; cursor: pointer; padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; user-select: none; }
+  .signal-acc > summary { list-style: none; cursor: pointer; padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; user-select: none; min-width: 0; max-width: 100%; overflow: hidden; }
   .signal-acc > summary::-webkit-details-marker { display: none; }
   .signal-acc > summary:hover { background: rgba(148, 163, 184, .05); }
-  .acc-left { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
+  .acc-left { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1 1 0%; overflow: hidden; }
   .acc-chevron { width: 16px; height: 16px; display: inline-grid; place-items: center; color: var(--ink-muted); font-size: 11px; transition: transform var(--t); flex-shrink: 0; }
   .signal-acc[open] .acc-chevron { transform: rotate(90deg); }
   .acc-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; white-space: nowrap; flex-shrink: 0; }
   .acc-verify .acc-title { color: var(--green); }
   .acc-guard .acc-title { color: var(--amber); }
-  .acc-preview { font-size: 12px; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .acc-preview { font-size: 12px; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 0%; width: 0; }
   .acc-preview.mono { font-family: var(--mono); font-size: 11.5px; }
   .signal-acc[open] .acc-preview { display: none; }
   .acc-right { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
@@ -1250,15 +1251,15 @@
   .map-tray-grid[hidden] { display: none; }
   .btn-enrich { border-color: rgba(139, 92, 246, .45); background: var(--park-bg); color: var(--park); }
   .btn-enrich:hover:not(:disabled) { border-color: var(--park); color: var(--ink); }
-  .enrich-modal { width: min(820px, 95vw); max-height: 88vh; display: flex; flex-direction: column; }
+  .enrich-modal { width: min(920px, 95vw); max-height: 88vh; display: flex; flex-direction: column; }
   .enrich-stepper { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }
   .enrich-step { font-size: 11px; font-weight: 700; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--ink-border); color: var(--ink-muted); background: var(--surface-2, var(--surface)); }
   .enrich-step.active { border-color: var(--park); background: var(--park-bg); color: var(--park); }
   .enrich-step.done { border-color: rgba(134, 239, 172, .40); background: var(--green-bg); color: var(--green); }
-  .enrich-draft { border: 1px solid rgba(139, 92, 246, .36); border-radius: var(--radius-sm); background: var(--surface-2, var(--surface)); overflow: hidden; }
-  .enrich-draft-head { padding: 9px 12px; border-bottom: 1px solid var(--ink-border); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; background: linear-gradient(90deg, var(--park-bg), transparent 70%); }
-  .enrich-draft-body { padding: 11px 13px; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
-  .enrich-before { font-size: 11.5px; color: var(--ink-muted); padding: 6px 9px; border-radius: var(--radius-sm); background: var(--ink-bg); border: 1px dashed var(--ink-border); }
+  .enrich-draft { border: 1px solid rgba(139, 92, 246, .36); border-radius: var(--radius-sm); background: var(--surface-2, var(--surface)); overflow: hidden; min-width: 0; max-width: 100%; }
+  .enrich-draft-head { padding: 9px 12px; border-bottom: 1px solid var(--ink-border); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; background: linear-gradient(90deg, var(--park-bg), transparent 70%); min-width: 0; }
+  .enrich-draft-body { padding: 11px 13px; display: flex; flex-direction: column; gap: 9px; font-size: 12.5px; min-width: 0; max-width: 100%; }
+  .enrich-before { font-size: 11.5px; color: var(--ink-muted); padding: 6px 9px; border-radius: var(--radius-sm); background: var(--ink-bg); border: 1px dashed var(--ink-border); overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -2112,6 +2113,13 @@ function renderFileChipHtml(fp) {
   }
   return `<span class="file-chip">${esc(clean)}</span>`;
 }
+function formatUserStoryHtml(raw) {
+  let h = formatInline(raw);
+  h = h.replace(/^(As an?\b)/i, '<span class="story-kw">$1</span>');
+  h = h.replace(/(,\s*)(I want\b)/i, '$1<span class="story-kw">$2</span>');
+  h = h.replace(/(\s+)(so (?:I can|that)\b)/i, '$1<span class="story-kw">$2</span>');
+  return h;
+}
 function renderSignalAccordionsHtml(verifyRaw, guardRaw) {
   const vTxt = String(verifyRaw || "").trim().replace(/^`+|`+$/g, "").trim();
   const gTxt = String(guardRaw || "").trim();
@@ -2829,8 +2837,15 @@ function renderEnrichModalBody() {
         ? `<span class="badge badge-amber">Obsolete / Stale</span>`
         : `<span class="badge badge-green">Draft Ready</span>`);
     const normDraftFiles = splitFileChipTokens(d.files || []);
-    const filesHtml = normDraftFiles.length
-      ? `<div class="file-chips" style="border-top:none;padding-top:0;">${normDraftFiles.map(renderFileChipHtml).join("")}</div>`
+    const draftTechText = Array.isArray(d.technical_context)
+      ? d.technical_context.filter(Boolean).join(" ")
+      : String(d.technical_context || "").trim();
+    const draftTechBox = (!isStale && (draftTechText || normDraftFiles.length))
+      ? `<div class="modal-box" style="padding:11px 13px;">
+          <div class="box-header"><span class="box-lbl">Technical Context</span>${normDraftFiles.length ? `<span class="badge badge-gray">${normDraftFiles.length} Affected ${normDraftFiles.length === 1 ? "File" : "Files"}</span>` : ""}</div>
+          ${draftTechText ? `<div class="tech-prose">${formatInline(draftTechText)}</div>` : ""}
+          ${normDraftFiles.length ? `<div class="files-subhead"><span>Affected Code &amp; Spec Locations</span></div><div class="file-chips" style="border-top:none;padding-top:0;">${normDraftFiles.map(renderFileChipHtml).join("")}</div>` : ""}
+        </div>`
       : "";
     const staleBox = isStale
       ? `<div class="modal-box" style="padding:9px 11px;border-color:rgba(252,211,77,.42);background:var(--amber-bg);">
@@ -2844,19 +2859,18 @@ function renderEnrichModalBody() {
     return `
       <div class="enrich-draft">
         <div class="enrich-draft-head">
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-            ${isStale ? "" : `<input type="checkbox" data-en-accept="${esc(uid)}" ${checked} style="width:15px;height:15px;" />`}
-            <span class="cid">${esc(d.id)}</span>
-            <span style="font-weight:700;font-size:13px;color:var(--ink);">${esc(isStale ? (d.before_title || d.title) : d.title)}</span>
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;min-width:0;flex:1;">
+            ${isStale ? "" : `<input type="checkbox" data-en-accept="${esc(uid)}" ${checked} style="width:15px;height:15px;flex-shrink:0;" />`}
+            <span class="cid" style="flex-shrink:0;">${esc(d.id)}</span>
+            <span style="font-weight:700;font-size:13px;color:var(--ink);overflow-wrap:anywhere;">${esc(isStale ? (d.before_title || d.title) : d.title)}</span>
           </label>
           ${statusBadge}
         </div>
         <div class="enrich-draft-body">
           ${staleBox}
           ${!isStale ? `<div class="enrich-before"><strong>Before:</strong> ${esc(d.before_title || d.title)}</div>` : ""}
-          ${!isStale && d.story ? `<div class="modal-box story-card" style="padding:9px 11px;"><div class="story-text" style="font-size:12.5px;">${formatInline(d.story)}</div></div>` : ""}
-          ${!isStale && d.technical_context ? `<div class="tech-prose"><strong>Technical Context:</strong> ${formatInline(d.technical_context)}</div>` : ""}
-          ${!isStale ? filesHtml : ""}
+          ${!isStale && d.story ? `<div class="modal-box story-card" style="padding:11px 13px;"><div class="box-header"><span class="box-lbl" style="color:var(--brand);">Summary</span><span class="badge badge-blue">User Story</span></div><div class="story-text" style="font-size:13px;">${formatUserStoryHtml(d.story)}</div></div>` : ""}
+          ${draftTechBox}
           ${!isStale && (d.verify || d.guardrails) ? renderSignalAccordionsHtml(d.verify, d.guardrails) : ""}
         </div>
       </div>
@@ -4874,13 +4888,6 @@ function openModal(id, preferredTab) {
             <div class="c-feed" id="m-comment-feed"><div style="font-size:12px;color:var(--ink-muted);padding-left:39px;">Loading comments...</div></div>
           </div>`
         : "";
-      const formatUserStoryHtml = (raw) => {
-        let h = formatInline(raw);
-        h = h.replace(/^(As an?\b)/i, '<span class="story-kw">$1</span>');
-        h = h.replace(/(,\s*)(I want\b)/i, '$1<span class="story-kw">$2</span>');
-        h = h.replace(/(\s+)(so (?:I can|that)\b)/i, '$1<span class="story-kw">$2</span>');
-        return h;
-      };
       const techLines = Array.isArray(it.technical_context) ? it.technical_context : [];
       const fileList = splitFileChipTokens(it.files);
       const reproTxt = (it.repro || "").trim();
