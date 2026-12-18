@@ -404,6 +404,72 @@ class WorktreeSafetyTests(unittest.TestCase):
         self.assertTrue((repo / ".roadmap" / ".gitignore").exists())
         self.assertIn(".roadmap/", (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8"))
 
+    def test_first_run_seeds_repo_gitignore_with_common_agent_folders(self) -> None:
+        repo = self._init_repo()
+        (repo / ".gitignore").write_text("node_modules/\n.claude-flow\n", encoding="utf-8")
+        roadmap.ensure_roadmap_gitignored(repo)
+        gi_text = (repo / ".gitignore").read_text(encoding="utf-8")
+        gi_lines = [ln.strip() for ln in gi_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        # Existing .claude-flow (without trailing slash) is recognized and not duplicated
+        self.assertIn(".claude-flow", gi_lines)
+        self.assertNotIn(".claude-flow/", gi_lines)
+        for expected in (
+            ".roadmap/",
+            ".swarm/",
+            ".skilvault/",
+            ".arc/",
+            ".superpowers/",
+            ".agentic-qe/",
+            ".playwright-mcp/",
+            "ruvector.db*",
+            "agentdb.rvf*",
+        ):
+            self.assertIn(expected, gi_lines)
+        # Verify git treats .claude-flow/ and .arc/ as ignored immediately
+        for d in (".claude-flow", ".arc", ".swarm", ".superpowers"):
+            (repo / d).mkdir(exist_ok=True)
+            (repo / d / "state.json").write_text("{}\n", encoding="utf-8")
+        st = subprocess.check_output(
+            ["git", "-C", str(repo), "status", "--porcelain", "--", ".claude-flow", ".arc", ".swarm", ".superpowers"],
+            text=True,
+        ).strip()
+        self.assertEqual(st, "")
+        # After first run, if user deliberately edits .gitignore to remove an entry, second run does not re-add it
+        edited = "\n".join(ln for ln in gi_text.splitlines() if ln.strip() != ".superpowers/") + "\n"
+        (repo / ".gitignore").write_text(edited, encoding="utf-8")
+        roadmap.ensure_roadmap_gitignored(repo)
+        self.assertNotIn(".superpowers/", (repo / ".gitignore").read_text(encoding="utf-8").splitlines())
+
+    def test_secondary_worktree_does_not_seed_dirty_gitignore(self) -> None:
+        repo = self._init_repo()
+        wt_info = roadmap.ensure_ticket_worktree(repo, "RM-01")
+        self.assertIsNotNone(wt_info)
+        assert wt_info is not None
+        wt_path, _ = wt_info
+        self.assertFalse((wt_path / ".gitignore").exists())
+        roadmap.ensure_roadmap_gitignored(wt_path)
+        self.assertFalse((wt_path / ".gitignore").exists())
+
+    def test_untracked_seeded_gitignore_does_not_block_worktree_gitignore_merge(self) -> None:
+        repo = self._init_repo()
+        # First-run seeding creates untracked .gitignore in main repo
+        roadmap.ensure_roadmap_gitignored(repo)
+        self.assertTrue((repo / ".gitignore").exists())
+        wt_info = roadmap.ensure_ticket_worktree(repo, "RM-01")
+        self.assertIsNotNone(wt_info)
+        assert wt_info is not None
+        wt_path, _ = wt_info
+        # Ticket branch creates and commits its own .gitignore (e.g. Cargo target/)
+        (wt_path / ".gitignore").write_text("target/\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(wt_path), "add", ".gitignore"], check=True)
+        subprocess.run(["git", "-C", str(wt_path), "commit", "-q", "-m", "chore: ignore target"], check=True)
+        ok, err = roadmap.merge_and_cleanup_worktree(repo, "RM-01")
+        self.assertTrue(ok, err)
+        merged_gi = (repo / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("target/", merged_gi)
+        self.assertIn(".claude-flow/", merged_gi)
+        self.assertIn(".roadmap/", merged_gi)
+
     def test_prune_orphan_worktrees_removes_done_only(self) -> None:
         repo = self._init_repo()
         wt_info = roadmap.ensure_ticket_worktree(repo, "RM-01")

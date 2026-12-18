@@ -17,7 +17,7 @@ Produce, maintain, and track the strategic, forward-looking plan for a project i
 
 ## Modes (choose based on the user's invocation)
 
-Run the bundled script located right beside this `WORKFLOW.md` (`scripts/roadmap.py` relative to this skill's directory — works identically in Claude Code, Codex, Grok, and Antigravity with zero hardcoded paths):
+Run the bundled script located right beside this `WORKFLOW.md` (`scripts/roadmap.py` relative to this skill's directory — works identically in Claude Code, Codex, Grok, and Antigravity with zero hardcoded paths; on first run in a Git repo it automatically seeds `.gitignore` and `.git/info/exclude` with `.roadmap/`, `.claude-flow/`, and common local agent runtime directories):
 
 - **`/roadmap` (or `/roadmap status` / `/roadmap board`)**:
   - If `ROADMAP.md` exists: run `python3 scripts/roadmap.py board ROADMAP.md --open` — this automatically starts (or reuses) the lightweight local board server on a free `127.0.0.1` port (no extra flags needed!), prints the terminal checklist, and opens the live interactive Kanban + Dependency Map in the browser with the **Auto-Start** toggle ready to click. If `board --open` ever fails to launch the detached server, fall back to running `python3 scripts/roadmap.py serve --open ROADMAP.md` as a background daemon — never hand back a static `file://` HTML path. Do **not** start coding unless the user asked to run.

@@ -61,6 +61,7 @@ from roadmap_pkg.storage import (  # noqa: E402,F401
     write_text_atomic,
 )
 from roadmap_pkg.git_ops import (  # noqa: E402,F401
+    COMMON_AGENT_GITIGNORE_PATTERNS,
     auto_commit_and_push_roadmap,
     check_ticket_branch_merged,
     ensure_roadmap_gitignored,
@@ -417,6 +418,7 @@ def main() -> int:
     if not roadmap_path.exists():
         print(f"ROADMAP.md not found at {roadmap_path.resolve()}", file=sys.stderr)
         return 1
+    ensure_roadmap_gitignored(roadmap_path.resolve().parent)
 
     if cmd == "add":
         res = add_roadmap_ticket(

@@ -20,7 +20,7 @@ If this is the first use on a machine, or any command fails because Python, git,
 ## Procedure
 
 1. Read `WORKFLOW.md` in this skill's directory for the full operating workflow (greenfield creation, brownfield adoption, ticket execution, and completion reporting).
-2. Always drive ticket state transitions and board rendering through `${CLAUDE_SKILL_DIR}/scripts/roadmap.py` (never hand-edit checkbox states when a script command exists):
+2. Always drive ticket state transitions and board rendering through `${CLAUDE_SKILL_DIR}/scripts/roadmap.py` (never hand-edit checkbox states when a script command exists; on first run in a Git repo, `roadmap.py` automatically seeds `.gitignore` and `.git/info/exclude` with `.roadmap/`, `.claude-flow/`, and common local agent runtime folders):
    - Show status & launch live board server: `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" board --open ROADMAP.md` (if `board --open` ever fails to spawn the background server, fall back to running `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" serve --open ROADMAP.md` as a background daemon — never hand back a static `file://` HTML path)
    - Add a new ticket atomically: `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" add "<title>" --epic "<section>" ROADMAP.md`
    - Configure agent roles, timeout & worktree isolation: `python3 "${CLAUDE_SKILL_DIR}/scripts/roadmap.py" agents --planner claude --builder codex --tester agy --worktrees on --timeout 1800 ROADMAP.md`
