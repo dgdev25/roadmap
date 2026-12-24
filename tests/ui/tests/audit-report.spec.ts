@@ -96,3 +96,27 @@ for (const theme of ["light", "dark"] as const) {
     expect(bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`)).toEqual([]);
   });
 }
+
+test("audit history shows earlier audits and opens them", async ({ page, board, pageErrors }) => {
+  const file = writeAudit(board.repo, audit("x", " "));
+  const older = path.join(path.dirname(file), "audit-2026-12-01.md");
+  writeFileSync(older, audit("x", "x", "x"), "utf8");
+  writeFileSync(path.join(path.dirname(file), "audit-2026-11-30.md"), "# Audit\n\n## Bugs\n\n- an older layout\n", "utf8");
+  render(older, board.repo);
+  render(file, board.repo);
+
+  await page.goto(new URL("/api/audit/html", board.url).href);
+  await expect(page.locator("#hbars a")).toHaveCount(3);
+  await expect(page.locator("#hsum")).toHaveText("3 audits, 4 of 5 findings fixed");
+  await expect(page.locator("#hbars a[href]")).toHaveCount(0); // the board does not serve the files beside it
+  expect((await new AxeBuilder({ page }).include(".hist").analyze()).violations).toEqual([]);
+
+  await page.goto(pathToFileURL(file.replace(/\.md$/, ".html")).href);
+  await page.locator("#hbars a").first().focus();
+  await expect(page.locator("#tip")).toContainText("could not be read");
+  await page.locator("#hbars a").nth(1).hover();
+  await expect(page.locator("#tip")).toContainText("3 found, 3 fixed, 0 not fixed");
+  await page.locator("#hbars a").nth(1).click();
+  await expect(page).toHaveURL(/audit-2026-12-01\.html$/);
+  expect(pageErrors).toEqual([]);
+});

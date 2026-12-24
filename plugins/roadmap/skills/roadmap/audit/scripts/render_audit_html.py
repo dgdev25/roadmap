@@ -48,6 +48,7 @@ EMPTY_SECTION_NOTES = ("none found", "excluded from this run by switch")
 FIELD_RE = re.compile(r"^(?:\*\*)?(ID|Verify):(?:\*\*)?\s*(.*)$", re.IGNORECASE)
 ID_RE = re.compile(r"[0-9a-f]{8}(?:-\d+)?")
 COMMIT_RE = re.compile(r"[0-9a-f]{7,64}")
+AUDIT_NAME_RE = re.compile(r"audit-(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.md")
 DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 
 
@@ -483,6 +484,23 @@ header p{margin:4px 0 0;color:var(--soft)}
 .resolved-since summary{cursor:pointer;font-weight:600}
 .resolved-since li{margin:8px 0;overflow-wrap:anywhere}
 .print-only{display:none}
+/* audit history: one bar per audit, beside the progress strip */
+:root{--h-fixed:#17734a;--h-open:#c98500}[data-theme=dark]{--h-fixed:#3f9d72;--h-open:#c98a12}
+.top2{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:20px}
+.top2 .progress{grid-template-columns:minmax(0,1fr);align-content:center}
+.hist{position:relative;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px 10px;min-width:0}
+.hist h2{margin:0;font-size:15px;font-weight:650;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.hist h2 span{font-weight:450;font-size:13px;color:var(--soft)}
+.hbars{display:flex;align-items:flex-end;height:74px;margin-top:8px;border-bottom:1px solid var(--line)}
+.hbars a{flex:1 1 0;max-width:26px;min-width:0;height:100%;padding:0 1px;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;border-radius:4px 4px 0 0}
+.hbars a:hover,.hbars a:focus-visible{background:var(--hover)}
+.hbars i{display:block;background:var(--h-fixed)}.hbars i:first-child{border-radius:3px 3px 0 0}.hbars i.o{background:var(--h-open)}
+.hbars i.none{background:none;border:1px dashed var(--soft);border-bottom:0;height:10px}
+.hbars a.now{outline:2px solid var(--ink)}
+.hfoot{display:flex;justify-content:space-between;gap:4px 10px;font-size:12.5px;color:var(--soft);margin-top:5px;flex-wrap:wrap}
+.key{display:flex;gap:12px}.key span::before{content:"";display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;background:var(--h-fixed)}.key .o::before{background:var(--h-open)}.key .n::before{background:none;border:1px dashed var(--soft)}
+.tip{position:absolute;z-index:4;top:calc(100% + 6px);left:8px;width:230px;background:#17202c;color:#fff;border-radius:9px;padding:10px 13px;font-size:13.5px;line-height:1.5;box-shadow:0 8px 28px rgba(15,25,40,.28);pointer-events:none}
+.tip b,.tip span{display:block}
 .offscreen{position:fixed;opacity:0}
 .empty{padding:36px;text-align:center;color:var(--soft);border:1px dashed var(--line);border-radius:10px}
 .sel{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#17202c;color:#fff;border-radius:12px;padding:9px 10px 9px 18px;display:flex;gap:10px;align-items:center;box-shadow:0 8px 28px rgba(15,25,40,.28);z-index:5;white-space:nowrap}
@@ -491,14 +509,14 @@ header p{margin:4px 0 0;color:var(--soft)}
 pre{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:0 0 60px}
 [hidden]{display:none!important}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-@media(max-width:1000px){.cols{grid-template-columns:1fr}.progress{grid-template-columns:1fr}
+@media(max-width:1000px){.top2{grid-template-columns:minmax(0,1fr)}.cols{grid-template-columns:1fr}.progress{grid-template-columns:1fr}
 .panel{display:none}.panel.show{display:block;position:fixed;inset:auto 0 0;top:auto;max-height:78vh;border-radius:16px 16px 0 0;z-index:6;box-shadow:0 -10px 40px rgba(15,25,40,.3)}.close{display:block;margin-left:auto}}
 @media(max-width:640px){.wrap{padding-inline:14px}.row{grid-template-columns:22px 24px 1fr auto;row-gap:4px}.row .title{grid-column:1/-1;grid-row:2}.pri{justify-self:start}.blocks{gap:2px}.bar input{width:100%}.tabs{width:100%;overflow-x:auto}.tabs button{white-space:nowrap;padding:8px}.counts{gap:0;justify-content:space-between}.count{padding:6px 5px}.progress{padding:12px}.bar select{flex:1 1 40%}}
 @media(prefers-reduced-motion:reduce){.row.working,.blocks .working,.state.working svg{animation:none}.row.working{box-shadow:0 0 0 4px rgba(var(--work-glow),.22)}}
 @media print {
 :root,[data-theme=dark]{color-scheme:light;--page:#fff;--card:#fff;--line:#c4cdd8;--ink:#17202c;--soft:#3f4c5c;--work:#1763d6;--work-bg:#fff;--ok:#17734a;--ok-bg:#fff;--skip:#8a5a00;--skip-bg:#fff}
 *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
-.bar,#selectionBar,.panel,header .btn,.row label,.empty .btn{display:none!important}
+.bar,.tip,#selectionBar,.panel,header .btn,.row label,.empty .btn{display:none!important}
 .cols{display:block;padding:0}
 .row{display:block;break-inside:avoid;margin-bottom:8px;animation:none!important;box-shadow:none!important}
 .row>.num,.row>.pri,.row>.state{display:inline-flex;margin-right:10px}
@@ -790,6 +808,43 @@ function restoreState() {
   return saved;
 }
 
+function drawHistory() {
+  const audits = report.history || [];
+  if (!byId("hbars")) return;
+  const day = iso => new Date(iso + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+  const sum = key => audits.reduce((total, audit) => total + audit[key], 0);
+  const most = Math.max(1, ...audits.map(audit => audit.found));
+  const last = audits[audits.length - 1];
+  byId("hsum").textContent = audits.length + " audits, " + sum("fixed") + " of " + sum("found") + " findings fixed";
+  byId("hfrom").textContent = "Since " + day(audits[0].date) + (audits[0].date.slice(0, 4) === last.date.slice(0, 4) ? "" : " " + audits[0].date.slice(0, 4));
+  if (audits.some(audit => audit.unread)) byId("hkey").append(el("span", { class: "n" }, "Couldn't read"));
+  const tip = byId("tip");
+  audits.forEach(audit => {
+    const open = audit.found - audit.fixed;
+    const when = day(audit.date) + (audit.nth > 1 ? " (audit " + audit.nth + " that day)" : "");
+    const text = audit.unread ? "Its layout could not be read, so nothing is counted" : audit.found + " found, " + audit.fixed + " fixed, " + open + " not fixed";
+    const levels = ["P0", "P1", "P2", "P3"].map((p, i) => (audit.levels[i] ? audit.levels[i] + " " + PRIORITY[p] : "")).filter(Boolean).join(", ");
+    // Only a file on disk can link to its neighbours; a server may not serve them.
+    const link = audit.file && isFile && !audit.now ? encodeURIComponent(audit.file) : "";
+    const action = audit.now ? "This report" : link ? "Click to open that report" : "";
+    const bar = el("a", { "aria-label": [when, text, levels, action].filter(Boolean).join(". ") });
+    if (link) bar.href = link; else { bar.tabIndex = 0; bar.setAttribute("role", "img"); }
+    if (audit.now) bar.classList.add("now");
+    const part = (count, name) => { const i = el("i", { class: name }); i.style.height = Math.max(2, Math.round((count / most) * 66)) + "px"; bar.append(i); };
+    if (audit.unread) bar.append(el("i", { class: "none" }));
+    else { if (open) part(open, "o"); if (audit.fixed || !audit.found) part(audit.fixed, "f"); }
+    const show = () => {
+      tip.replaceChildren(el("b", {}, when), ...[text, levels, action].filter(Boolean).map(line => el("span", {}, line)));
+      tip.hidden = false;
+      tip.style.left = Math.max(8, Math.min(tip.parentNode.clientWidth - 238, bar.offsetLeft - 105)) + "px";
+    };
+    const hide = () => { tip.hidden = true; };
+    ["mouseenter", "focus"].forEach(name => bar.addEventListener(name, show));
+    ["mouseleave", "blur"].forEach(name => bar.addEventListener(name, hide));
+    byId("hbars").append(bar);
+  });
+}
+
 function initLiveRefresh() {
   if (!canLive) return;
   let reloading = false;
@@ -882,6 +937,7 @@ if (justFixed.size) {
     draw();
   }, 1600);
 }
+drawHistory();
 initLiveRefresh();
 """
 
@@ -951,7 +1007,49 @@ def _render_resolved_since(items: list[Finding]) -> str:
     )
 
 
-def render_html(report: AuditReport, raw_markdown: str = "", *, live_js_name: str = "") -> str:
+def audit_history(current: Path, report: AuditReport) -> list[dict[str, object]]:
+    """One entry per audit in the same folder, oldest first. Empty until there are two."""
+    if not AUDIT_NAME_RE.fullmatch(current.name) or current.parent.is_symlink():
+        return []
+    entries: list[tuple[tuple[str, int], dict[str, object]]] = []
+    for path in current.parent.iterdir():
+        match = AUDIT_NAME_RE.fullmatch(path.name)
+        if not match or path.is_symlink() or not path.is_file():
+            continue
+        now = path.name == current.name
+        try:
+            doc = report if now else parse_audit_markdown(path.read_text(encoding="utf-8", errors="replace"), str(path))
+            date.fromisoformat(match.group(1))
+        except (OSError, ValueError):
+            continue
+        items = [item for name in SECTION_NAMES for item in doc.sections[name]]
+        page = path.with_suffix(".html")
+        nth = int(match.group(2) or 1)
+        entry: dict[str, object] = {
+            "date": match.group(1),
+            "nth": nth,
+            "found": len(items),
+            "fixed": sum(item.done for item in items),
+            "levels": [sum(item.sev == level for item in items) for level in ("P0", "P1", "P2", "P3")],
+            "unread": not items and bool(doc.problems or doc.skipped_items),
+            "file": page.name if page.is_file() and not page.is_symlink() else "",
+            "now": now,
+        }
+        entries.append(((match.group(1), nth), entry))
+    entries.sort(key=lambda pair: pair[0])
+    return [entry for _, entry in entries] if len(entries) > 1 else []
+
+
+HISTORY_HTML = """<section class="hist" aria-label="Audit history"><h2>Audit history <span id="hsum"></span></h2><div class="hbars" id="hbars"></div><div class="hfoot"><span id="hfrom"></span><span class="key" id="hkey"><span>Fixed</span><span class="o">Not fixed</span></span></div><div class="tip" id="tip" hidden></div></section>"""
+
+
+def render_html(
+    report: AuditReport,
+    raw_markdown: str = "",
+    *,
+    live_js_name: str = "",
+    history: list[dict[str, object]] | None = None,
+) -> str:
     all_items = sorted(
         (item for sec in SECTION_NAMES for item in report.sections[sec]), key=lambda i: i.num
     )
@@ -966,6 +1064,7 @@ def render_html(report: AuditReport, raw_markdown: str = "", *, live_js_name: st
         "compare": report.compare_summary,
         "notes": report.section_notes,
         "items": [_page_item(idx, item) for idx, item in enumerate(all_items)],
+        "history": history or [],
     }
     banner = f'<p class="banner">{html.escape(report.quick_banner)}</p>' if report.quick_banner else ""
     diff_filter = (
@@ -976,6 +1075,7 @@ def render_html(report: AuditReport, raw_markdown: str = "", *, live_js_name: st
         else ""
     )
 
+    top_open, top_close = ('<div class="top2">', HISTORY_HTML + "</div>") if history else ("", "")
     render_hash = hashlib.sha256((raw_markdown or "").encode("utf-8")).hexdigest()[:16]
     validated_live_js = live_js_name if re.fullmatch(r"[A-Za-z0-9._-]+\.live\.js", live_js_name or "") else ""
     script_js = REPORT_JS.replace("__RENDER_HASH__", render_hash).replace("__LIVE_JS_NAME__", validated_live_js)
@@ -999,7 +1099,7 @@ def render_html(report: AuditReport, raw_markdown: str = "", *, live_js_name: st
   </header>
   {banner}
   <main id="report">
-    <section class="progress" aria-label="Progress"><div class="counts" id="counts"></div><div class="blocks" id="blocks" aria-hidden="true"></div></section>
+    {top_open}<section class="progress" aria-label="Progress"><div class="counts" id="counts"></div><div class="blocks" id="blocks" aria-hidden="true"></div></section>{top_close}
     <div class="bar">
       <div class="tabs" role="tablist" aria-label="Type of finding" id="tabs"></div>
       <input id="searchBox" type="search" placeholder="Search findings or files" aria-label="Search findings" />
@@ -1218,7 +1318,9 @@ def main(argv: list[str]) -> int:
     safe_live_js_name = live_js_path.name if (live_name_ok and not live_err) else ""
     err = _write_html_safely(
         out_path,
-        render_html(report, raw_markdown=md_text, live_js_name=safe_live_js_name),
+        render_html(
+            report, raw_markdown=md_text, live_js_name=safe_live_js_name, history=audit_history(in_path, report)
+        ),
     )
     if err:
         print(f"render_audit_html.py: {err}", file=sys.stderr)
