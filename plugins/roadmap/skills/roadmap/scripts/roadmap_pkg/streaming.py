@@ -7,10 +7,8 @@ import os
 import queue
 import re
 import subprocess
-import sys
 import threading
 import time
-from pathlib import Path
 
 
 def _summarize_tool_input(inp: object) -> str:

@@ -186,6 +186,7 @@ from roadmap_pkg.audit import (  # noqa: E402,F401
     import_audit_findings_to_roadmap,
     latest_audit_md_path,
     list_audit_reports,
+    merge_and_push_audit_branch,
     parse_audit_markdown_file,
     parse_latest_audit,
     resequence_backlog_dependencies,
