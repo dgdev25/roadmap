@@ -141,5 +141,21 @@ class AuditReportTests(unittest.TestCase):
         self.assertNotIn("innerHTML", out)
 
 
+
+class ReadableReportTests(unittest.TestCase):
+    """The copy shared with Atlas: fixed IDs, and no report it cannot read passing as empty."""
+
+    def test_ids_survive_renumbering_and_moved_lines(self):
+        moved = STATES_MD.replace("**[1] [P0]", "**[9] [P0]").replace("a.py:1", "a.py:77")
+        ids = [[i.id for i in MOD.parse_audit_markdown(text).sections["Bugs"]] for text in (STATES_MD, moved)]
+        self.assertEqual(ids[0], ids[1])
+        self.assertEqual(len(set(ids[0])), len(ids[0]))
+
+    def test_findings_it_cannot_read_are_reported(self):
+        self.assertEqual(MOD.parse_audit_markdown(STATES_MD).problems, [])
+        table = "# Audit\n\n## Critical findings\n\n| # | Finding |\n|---|---|\n| 1 | Broken |\n"
+        self.assertTrue(MOD.parse_audit_markdown(table).problems)
+
+
 if __name__ == "__main__":
     unittest.main()

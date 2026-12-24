@@ -2,15 +2,15 @@
 """Render an Atlas /audit markdown document into a standalone HTML report.
 
 Usage:
-    python3 render_audit_html.py <audit-md-path> [--out <html-path>] [--open] [--strict] [--compare <prev-audit.md>] [--json] [--open-only]
+    python3 render_audit_html.py <audit-md-path> [--out <html-path>] [--open] [--strict] [--compare <prev-audit.md>] [--json] [--open-only] [--sidecar]
 
 Parses the Phase 4 markdown checklist format (docs/audits/audit-YYYY-MM-DD.md)
 and emits one self-contained page: a progress strip, a findings list that puts
 the items being fixed first (pulsing border), a details panel, filters, and live search. Pass --open to launch the HTML in the default browser,
---strict to fail on any malformed checklist items, --compare <prev-audit.md>
+--strict to fail when any part of the document could not be read as findings, --compare <prev-audit.md>
 to badge NEW/PERSISTING/RESOLVED findings against a previous audit document,
 and --json (optionally with --open-only) to emit structured JSON to stdout
-without writing an HTML file.
+without writing an HTML file. --sidecar also writes that JSON beside the HTML.
 """
 
 from __future__ import annotations
@@ -41,7 +41,13 @@ ITEM_RE = re.compile(
     r"(?:~~(?:\s+\*\*COMPLETED\s+(?P<completed>[^*]+)\*\*)?)?$"
 )
 
-CHECKLIST_LINE_RE = re.compile(r"^\s*-\s+\[[ xX~]\]\s+")
+CHECKLIST_LINE_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\[[ xX~]\]\s+")
+# Shapes a finding takes when it was not written as a checklist item.
+FINDING_LIKE_RE = re.compile(r"^(?:[-*+]\s|\d+[.)]\s|\||#{3,}\s|\*\*\[)")
+EMPTY_SECTION_NOTES = ("none found", "excluded from this run by switch")
+FIELD_RE = re.compile(r"^(?:\*\*)?(ID|Verify):(?:\*\*)?\s*(.*)$", re.IGNORECASE)
+ID_RE = re.compile(r"[0-9a-f]{8}(?:-\d+)?")
+COMMIT_RE = re.compile(r"[0-9a-f]{7,64}")
 DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 
 
@@ -59,6 +65,8 @@ class Finding:
     why: str = ""
     location: str = ""
     note: str = ""
+    verify: str = ""
+    id: str = ""
     diff_status: str = ""
 
 
@@ -68,6 +76,9 @@ class AuditReport:
     quick_banner: str = ""
     focus: str = ""
     security_detail: str = ""
+    commit: str = ""
+    coverage: str = ""
+    scope: str = ""
     source_path: str = ""
     compare_summary: str = ""
     compare_resolved_items: list[Finding] = field(default_factory=list)
@@ -76,6 +87,7 @@ class AuditReport:
     )
     section_notes: dict[str, str] = field(default_factory=dict)
     skipped_items: list[tuple[int, str]] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
 
 
 def _strip_strikethrough(text: str) -> str:
@@ -87,6 +99,28 @@ def _strip_strikethrough(text: str) -> str:
     return s
 
 
+def finding_id(item: Finding) -> str:
+    """An ID that survives renumbering, moved lines and a changed priority: file plus title."""
+    path = re.split(r":\d|[,;]|\s", item.location.strip().strip("`"), maxsplit=1)[0]
+    title = " ".join(re.findall(r"\w+", item.title.lower()))
+    return hashlib.sha256(f"{path.lower()}\n{title}".encode()).hexdigest()[:8]
+
+
+def _assign_ids(report: AuditReport) -> None:
+    items = [item for sec in SECTION_NAMES for item in report.sections[sec]]
+    used = {item.id for item in items if item.id}
+    for item in items:
+        if item.id:
+            continue
+        base = candidate = finding_id(item)
+        n = 1
+        while candidate in used:
+            n += 1
+            candidate = f"{base}-{n}"
+        used.add(candidate)
+        item.id = candidate
+
+
 def parse_audit_markdown(md_text: str, source_path: str = "") -> AuditReport:
     report = AuditReport(source_path=source_path)
     current_section: str | None = None
@@ -94,6 +128,10 @@ def parse_audit_markdown(md_text: str, source_path: str = "") -> AuditReport:
     explainer_lines: list[str] = []
     in_note = False
     skipping_malformed = False
+    in_fence = False
+    known_seen: set[str] = set()
+    unknown_heading = ""  # an unrecognised "## " heading, until one problem is recorded for it
+    unread_lines: dict[str, int] = {}
 
     def flush_item() -> None:
         nonlocal current_item, explainer_lines, in_note
@@ -112,6 +150,9 @@ def parse_audit_markdown(md_text: str, source_path: str = "") -> AuditReport:
         line = raw_line.rstrip()
         stripped = line.strip()
 
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+
         if stripped.startswith("# ") and report.title == "Codebase Audit":
             report.title = stripped[2:].strip()
             continue
@@ -128,14 +169,28 @@ def parse_audit_markdown(md_text: str, source_path: str = "") -> AuditReport:
             report.security_detail = stripped[len("Security detail:") :].strip()
             continue
 
-        if stripped.startswith("## "):
+        header = re.match(r"(Commit|Coverage|Scope):\s*(.*)$", stripped)
+        if header and current_section is None and not known_seen:
+            setattr(report, header.group(1).lower(), header.group(2).strip())
+            continue
+
+        if stripped.startswith("## ") and not in_fence:
             flush_item()
             skipping_malformed = False
             heading = stripped[3:].strip()
             current_section = heading if heading in report.sections else None
+            unknown_heading = "" if current_section else heading
+            if current_section:
+                known_seen.add(current_section)
             continue
 
         if current_section is None:
+            # Prose under an extra heading is fine. Findings there would vanish from the report.
+            if unknown_heading and not in_fence and CHECKLIST_LINE_RE.match(line):
+                report.problems.append(
+                    f'line {line_no}: findings under an unknown heading "## {unknown_heading}" were not read'
+                )
+                unknown_heading = ""
             continue
 
         m = ITEM_RE.match(line)
@@ -154,7 +209,7 @@ def parse_audit_markdown(md_text: str, source_path: str = "") -> AuditReport:
             )
             continue
 
-        if CHECKLIST_LINE_RE.match(line):
+        if CHECKLIST_LINE_RE.match(line) and not in_fence:
             flush_item()
             skipping_malformed = True
             report.skipped_items.append((line_no, stripped))
@@ -172,6 +227,15 @@ def parse_audit_markdown(md_text: str, source_path: str = "") -> AuditReport:
                 current_item.note = (
                     f"{current_item.note} · {note_text}" if current_item.note else note_text
                 )
+            elif field_match := FIELD_RE.match(stripped):
+                in_note = False
+                value = field_match.group(2).strip()
+                if field_match.group(1).lower() == "verify":
+                    current_item.verify = value
+                elif ID_RE.fullmatch(value.strip("`").lower()):
+                    current_item.id = value.strip("`").lower()
+                else:
+                    report.problems.append(f"line {line_no}: not a valid finding ID: {value!r}")
             elif in_note:
                 current_item.note = f"{current_item.note} {stripped}"
             else:
@@ -181,65 +245,75 @@ def parse_audit_markdown(md_text: str, source_path: str = "") -> AuditReport:
         elif skipping_malformed:
             if not stripped:
                 skipping_malformed = False
-        elif stripped and not report.sections[current_section]:
+        elif stripped and not in_fence and stripped != "```" and not report.sections[current_section]:
             # Capture "None found." or "Excluded from this run by switch."
-            report.section_notes[current_section] = stripped
+            report.section_notes.setdefault(current_section, stripped)
+            if FINDING_LIKE_RE.match(stripped):
+                unread_lines.setdefault(current_section, line_no)
 
     flush_item()
+    for section, items in report.sections.items():
+        note = report.section_notes.get(section, "")
+        if items or section not in known_seen:
+            continue
+        if section in unread_lines:
+            report.problems.append(
+                f'line {unread_lines[section]}: "## {section}" has content but no finding could be read from it'
+            )
+        elif not note:
+            report.problems.append(f'"## {section}" is empty: write "None found." if that is the result')
+        elif not note.lower().startswith(EMPTY_SECTION_NOTES):
+            report.problems.append(f'"## {section}" has text but no findings: {note[:80]!r}')
+    if not known_seen:
+        report.problems.append('no "## Bugs", "## Refactoring" or "## Features" section was found')
+    _assign_ids(report)
     return report
 
 
 def apply_comparison(report: AuditReport, prev_report: AuditReport, prev_label: str = "") -> None:
-    """Annotate findings as NEW, PERSISTING, or RESOLVED against a previous audit."""
-    prev_open_keys: set[tuple[str, str]] = {
-        (sec, item.title.strip().lower())
-        for sec in SECTION_NAMES
-        for item in prev_report.sections[sec]
-        if not item.done
-    }
-    prev_done_keys: set[tuple[str, str]] = {
-        (sec, item.title.strip().lower())
-        for sec in SECTION_NAMES
-        for item in prev_report.sections[sec]
-        if item.done
-    } - prev_open_keys
-    curr_open_keys: set[tuple[str, str]] = set()
-    curr_done_keys: set[tuple[str, str]] = set()
+    """Annotate findings as NEW, PERSISTING, or RESOLVED against a previous audit.
+
+    A finding is the same one if its ID matches, or its section and title do.
+    """
+    prev_items = [item for sec in SECTION_NAMES for item in prev_report.sections[sec]]
+    by_id = {item.id: item for item in prev_items if item.id}
+    by_title: dict[tuple[str, str], list[Finding]] = {}
+    for item in prev_items:
+        by_title.setdefault((item.section, item.title.strip().lower()), []).append(item)
+
+    def same_as(item: Finding) -> list[Finding]:
+        matches = list(by_title.get((item.section, item.title.strip().lower()), []))
+        if item.id in by_id and all(m is not by_id[item.id] for m in matches):
+            matches.append(by_id[item.id])
+        return matches
+
+    seen: set[int] = set()
     new_n = persist_n = resolved_n = 0
     for sec in SECTION_NAMES:
         for item in report.sections[sec]:
-            key = (sec, item.title.strip().lower())
+            matches = same_as(item)
+            seen.update(id(m) for m in matches)
+            was_open = any(not m.done for m in matches)
             if item.done:
-                curr_done_keys.add(key)
-                if key in prev_open_keys:
-                    item.diff_status = "RESOLVED"
-                    resolved_n += 1
-                elif key in prev_done_keys:
-                    item.diff_status = ""
-                else:
-                    item.diff_status = ""
+                item.diff_status = "RESOLVED" if was_open else ""
+                resolved_n += was_open
+            elif was_open:
+                item.diff_status = "PERSISTING"
+                persist_n += 1
             else:
-                curr_open_keys.add(key)
-                if key in prev_open_keys:
-                    item.diff_status = "PERSISTING"
-                    persist_n += 1
-                else:
-                    # Includes regressions (previously in prev_done_keys, now open again)
-                    item.diff_status = "NEW"
-                    new_n += 1
-    disappeared_keys = prev_open_keys - curr_open_keys - curr_done_keys
-    seen_disappeared: set[tuple[str, str]] = set()
+                # Includes regressions (fixed in the previous audit, now open again)
+                item.diff_status = "NEW"
+                new_n += 1
     resolved_items: list[Finding] = []
-    for sec in SECTION_NAMES:
-        for item in prev_report.sections[sec]:
-            if item.done:
-                continue
-            key = (sec, item.title.strip().lower())
-            if key in disappeared_keys and key not in seen_disappeared:
-                seen_disappeared.add(key)
-                resolved_items.append(item)
+    listed: set[tuple[str, str]] = set()
+    for item in prev_items:
+        key = (item.section, item.title.strip().lower())
+        if item.done or id(item) in seen or key in listed:
+            continue
+        listed.add(key)
+        resolved_items.append(item)
     report.compare_resolved_items = resolved_items
-    resolved_n += len(disappeared_keys)
+    resolved_n += len(resolved_items)
     label = prev_label or Path(prev_report.source_path).name or "previous audit"
     report.compare_summary = f"+{new_n} new · {persist_n} persisting · {resolved_n} resolved vs {label}"
 
@@ -272,6 +346,7 @@ def _infer_audit_date(report: AuditReport) -> str:
 
 def _finding_to_dict(item: Finding) -> dict[str, object]:
     return {
+        "id": item.id,
         "number": item.num,
         "section": item.section,
         "severity": item.sev,
@@ -279,7 +354,9 @@ def _finding_to_dict(item: Finding) -> dict[str, object]:
         "title": item.title,
         "what": item.what,
         "why": item.why,
+        "verify": item.verify,
         "location": item.location,
+        "state": _finding_state(item),
         "done": item.done,
         "completed_date": item.completed_date,
         "notes": item.note,
@@ -301,6 +378,9 @@ def report_to_dict(report: AuditReport, *, open_only: bool = False) -> dict[str,
         "focus": report.focus,
         "security_detail": report.security_detail,
         "quick_banner": report.quick_banner,
+        "commit": report.commit,
+        "coverage": report.coverage,
+        "scope": report.scope,
         "compare_summary": report.compare_summary,
         "counts": {
             "total": len(emitted_items),
@@ -531,7 +611,8 @@ function noteBlocks(item) {
 function explanation(item) {
   return [
     ...(item.what ? [el("h3", {}, "What is wrong"), el("p", {}, ...rich(item.what))] : []),
-    ...(item.why ? [el("h3", {}, "Why it matters"), el("p", {}, ...rich(item.why))] : [])
+    ...(item.why ? [el("h3", {}, "Why it matters"), el("p", {}, ...rich(item.why))] : []),
+    ...(item.verify ? [el("h3", {}, "How to check the fix"), el("p", {}, ...rich(item.verify))] : [])
   ];
 }
 
@@ -836,6 +917,7 @@ def _page_item(idx: int, item: Finding) -> dict[str, object]:
         "title": item.title,
         "what": item.what,
         "why": item.why,
+        "verify": item.verify,
         "location": item.location,
         "note": note,
         "completed": _long_date(item.completed_date),
@@ -1040,7 +1122,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="Exit non-zero if any checklist line fails to match the expected item format",
+        help="Exit non-zero if any part of the document could not be read as findings",
     )
     parser.add_argument(
         "--compare",
@@ -1055,6 +1137,11 @@ def main(argv: list[str]) -> int:
         "--open-only",
         action="store_true",
         help="With --json, emit only open (not done) findings and update counts accordingly",
+    )
+    parser.add_argument(
+        "--sidecar",
+        action="store_true",
+        help="Also write the --json output to a .json file beside the HTML",
     )
     args = parser.parse_args(argv)
 
@@ -1109,8 +1196,18 @@ def main(argv: list[str]) -> int:
             f"render_audit_html.py: warning: {len(prev_report.skipped_items)} checklist item(s) in compare file {prev_path} did not match expected format (line(s): {prev_lines})",
             file=sys.stderr,
         )
-    if has_skipped and args.strict:
+    for label, doc in ((in_path, report), (prev_path, prev_report)):
+        for problem in doc.problems if doc is not None else ():
+            print(f"render_audit_html.py: warning: {label}: {problem}", file=sys.stderr)
+    # Only this document has to be readable: the previous one may use an older layout.
+    if args.strict and (has_skipped or report.problems):
         return 1
+    unverified = [i.num for s in SECTION_NAMES for i in report.sections[s] if i.sev in ("P0", "P1") and not i.done and not i.verify]
+    if unverified and args.strict:
+        print(
+            f"render_audit_html.py: note: P0/P1 finding(s) without a Verify line: {', '.join(map(str, unverified))}",
+            file=sys.stderr,
+        )
     if args.json:
         print(json.dumps(report_to_dict(report, open_only=args.open_only), indent=2, ensure_ascii=False))
         return 0
@@ -1127,6 +1224,14 @@ def main(argv: list[str]) -> int:
         print(f"render_audit_html.py: {err}", file=sys.stderr)
         return 1
     print(f"Wrote {out_path}")
+    if args.sidecar:
+        json_path = out_path.with_suffix(".json")
+        payload = json.dumps(report_to_dict(report), indent=2, ensure_ascii=False) + "\n"
+        err = _write_html_safely(json_path, payload)
+        if err:
+            print(f"render_audit_html.py: {err}", file=sys.stderr)
+            return 1
+        print(f"Wrote {json_path}")
 
     if args.open:
         if open_in_browser(out_path):
