@@ -8,5 +8,6 @@
 | [Using the skill](usage.md) | How the roadmap is built and sorted, example prompts, and the `roadmap.py` CLI |
 | [Architecture](architecture.md) | Repository layout, modules, state on disk, and the local server's security model |
 | [Development](development.md) | Test suites, UI tests, LLM evals, CI, the version policy, and releasing |
+| [Decision: light audit report](adr/0001-light-audit-report-with-live-states.md) | Why the audit report looks and behaves the way it does |
 
 [UI mockups](mockups/) are kept alongside these pages.

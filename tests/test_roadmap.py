@@ -1427,11 +1427,11 @@ class PlanApprovalGateTests(unittest.TestCase):
         log_txt = roadmap.audit_log_path_for(rm).read_text(encoding="utf-8")
         self.assertIn("Phase 0: Security", log_txt)
 
-        # Verify upgraded render_audit_html.py ran with theme toggle, sorting, reset filters
+        # Verify render_audit_html.py ran with theme toggle, sorting, reset filters
         html_out = aud_md.with_suffix(".html")
         self.assertTrue(html_out.exists())
         html_txt = html_out.read_text(encoding="utf-8")
-        for needle in ("data-theme-toggle", "sort-btn", "resetFiltersBtn", "@media print"):
+        for needle in ("themeToggle", "sortBy", "resetFiltersBtn", "@media print"):
             self.assertIn(needle, html_txt)
 
         # Verify a second audit auto-wires --compare against the previous audit
@@ -1458,7 +1458,7 @@ class PlanApprovalGateTests(unittest.TestCase):
             rc2 = roadmap.run_audit_task(rm, cli="claude", model="", scope=["bugs"], depth="deep", focus="auth")
         self.assertEqual(rc2, 0)
         html2_txt = aud_md2.with_suffix(".html").read_text(encoding="utf-8")
-        self.assertIn("data-diff-filter", html2_txt)
+        self.assertIn('id="diffFilter"', html2_txt)
         self.assertIn("resolved-since", html2_txt)
         self.assertIn("Empty webhook secret bypass", html2_txt)
 

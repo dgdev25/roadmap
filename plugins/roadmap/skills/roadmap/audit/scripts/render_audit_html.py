@@ -5,9 +5,8 @@ Usage:
     python3 render_audit_html.py <audit-md-path> [--out <html-path>] [--open] [--strict] [--compare <prev-audit.md>] [--json] [--open-only]
 
 Parses the Phase 4 markdown checklist format (docs/audits/audit-YYYY-MM-DD.md)
-and emits a self-contained dark terminal-styled HTML report with a summary
-scorecard, Compact 5-Col Table (default), Detailed 6-Col Table, priority
-filters, and live search. Pass --open to launch the HTML in the default browser,
+and emits one self-contained page: a progress strip, a findings list that puts
+the items being fixed first (pulsing border), a details panel, filters, and live search. Pass --open to launch the HTML in the default browser,
 --strict to fail on any malformed checklist items, --compare <prev-audit.md>
 to badge NEW/PERSISTING/RESOLVED findings against a previous audit document,
 and --json (optionally with --open-only) to emit structured JSON to stdout
@@ -28,6 +27,7 @@ import subprocess
 import sys
 import webbrowser
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 SECTION_NAMES = ("Bugs", "Refactoring", "Features")
@@ -41,7 +41,6 @@ ITEM_RE = re.compile(
     r"(?:~~(?:\s+\*\*COMPLETED\s+(?P<completed>[^*]+)\*\*)?)?$"
 )
 
-INLINE_CODE_RE = re.compile(r"`([^`]+)`")
 CHECKLIST_LINE_RE = re.compile(r"^\s*-\s+\[[ xX~]\]\s+")
 DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 
@@ -245,199 +244,6 @@ def apply_comparison(report: AuditReport, prev_report: AuditReport, prev_label: 
     report.compare_summary = f"+{new_n} new · {persist_n} persisting · {resolved_n} resolved vs {label}"
 
 
-def _fmt_inline(text: str) -> str:
-    """Escape HTML and style inline backtick code spans."""
-    parts: list[str] = []
-    last = 0
-    for m in INLINE_CODE_RE.finditer(text):
-        parts.append(html.escape(text[last : m.start()]))
-        parts.append(f'<span class="term-code">{html.escape(m.group(1))}</span>')
-        last = m.end()
-    parts.append(html.escape(text[last:]))
-    return "".join(parts)
-
-
-def _cat_class(cat: str) -> str:
-    c = cat.strip().lower()
-    if "sec" in c:
-        return "cat-sec"
-    if "bug" in c:
-        return "cat-bug"
-    if "perf" in c:
-        return "cat-perf"
-    if "ux" in c:
-        return "cat-ux"
-    if "ref" in c:
-        return "cat-ref"
-    if "gap" in c:
-        return "cat-gap"
-    if "feat" in c:
-        return "cat-feat"
-    return "cat-other"
-
-
-def _sev_class(sev: str) -> str:
-    return f"sev-{sev.lower()}" if sev in ("P0", "P1", "P2", "P3") else "sev-p3"
-
-
-def _render_section(
-    sec_name: str, items: list[Finding], empty_note: str, *, detailed: bool
-) -> str:
-    count_label = _section_count_label(sec_name, items, empty_note)
-    sec_esc = html.escape(sec_name)
-    count_esc = html.escape(count_label)
-    header = (
-        f'<h2 class="sec-heading" data-section="{sec_esc}">'
-        f'<span class="sec-title">{sec_esc}</span>'
-        f'<span class="sec-count" data-base-label="{count_esc}">{count_esc}</span>'
-        f"</h2>"
-    )
-    if not items:
-        note = empty_note or "None found."
-        return f'{header}<div class="empty-sec" data-section-empty="{sec_esc}">{html.escape(note)}</div>'
-
-    rows: list[str] = []
-    for orig_idx, item in enumerate(items):
-        done_cls = " row-done" if item.done else (" row-working" if item.in_progress else "")
-        done_tag = (
-            f' <span class="done-badge">DONE {html.escape(item.completed_date)}</span>'
-            if item.done
-            else (' <span class="working-badge">WORKING</span>' if item.in_progress else "")
-        )
-        diff_cls = (
-            f"diff-{item.diff_status.lower()}"
-            if item.diff_status in ("NEW", "PERSISTING", "RESOLVED")
-            else "diff-persisting"
-        )
-        diff_tag = (
-            f' <span class="diff-badge {diff_cls}">{html.escape(item.diff_status)}</span>'
-            if item.diff_status
-            else ""
-        )
-        if detailed:
-            what_html = f'<div class="finding-title">{_fmt_inline(item.title)}{done_tag}{diff_tag}</div>'
-            if item.what:
-                what_html += f'<div class="finding-sub">{_fmt_inline(item.what)}</div>'
-            why_html = _fmt_inline(item.why) if item.why else "—"
-            if item.note:
-                why_html += f'<div class="finding-note">↳ {_fmt_inline(item.note)}</div>'
-            middle_cells = f'<td>{what_html}</td><td class="finding-why">{why_html}</td>'
-        else:
-            impact = item.why or item.what
-            summary_html = f'<span class="finding-title">{_fmt_inline(item.title)}</span>{done_tag}{diff_tag}'
-            if impact:
-                summary_html += f' — <span class="finding-why">{_fmt_inline(impact)}</span>'
-            if item.note:
-                summary_html += f'<div class="finding-note">↳ {_fmt_inline(item.note)}</div>'
-            middle_cells = f"<td>{summary_html}</td>"
-
-        search_blob = html.escape(
-            f"{item.num} {item.sev} {item.category} {item.title} {item.what} {item.why} {item.location} {item.note} {item.completed_date} {item.diff_status}".lower()
-        )
-        loc_esc = html.escape(item.location)
-        loc_cell = (
-            f'<button type="button" class="loc-copy" data-copy-loc="{loc_esc}" title="Click to copy location">{loc_esc}</button>'
-            if item.location
-            else ""
-        )
-        rows.append(
-            f'<tr class="finding-row{done_cls}" data-sev="{html.escape(item.sev)}" data-sec="{sec_esc}" data-cat="{html.escape(item.category)}" data-done="{"1" if item.done else "0"}" data-working="{"1" if item.in_progress else "0"}" data-diff="{html.escape(item.diff_status)}" data-num="{item.num}" data-loc="{html.escape(item.location.lower())}" data-orig-idx="{orig_idx}" data-search="{search_blob}">'
-            f'<td class="col-sel"><input type="checkbox" class="row-select" data-item-num="{item.num}" aria-label="Select item {item.num}" /></td>'
-            f'<td class="col-id">{item.num}</td>'
-            f'<td class="col-sev"><span class="sev {_sev_class(item.sev)}">{html.escape(item.sev)}</span></td>'
-            f'<td class="col-cat"><span class="{_cat_class(item.category)}">{html.escape(item.category)}</span></td>'
-            f"{middle_cells}"
-            f'<td class="col-loc">{loc_cell}</td>'
-            f"</tr>"
-        )
-
-    if detailed:
-        mid_headers = (
-            '<th scope="col" class="col-cat" aria-sort="none"><button type="button" class="sort-btn" data-sort-key="cat">Type<span class="sort-ind" aria-hidden="true"></span></button></th>'
-            '<th scope="col">Finding</th>'
-            '<th scope="col">Why It Matters</th>'
-        )
-    else:
-        mid_headers = (
-            '<th scope="col" class="col-cat" aria-sort="none"><button type="button" class="sort-btn" data-sort-key="cat">Category<span class="sort-ind" aria-hidden="true"></span></button></th>'
-            '<th scope="col">Finding &amp; Impact</th>'
-        )
-
-    return (
-        f"{header}"
-        f'<table class="term-table" data-section-table="{sec_esc}">'
-        f"<thead><tr>"
-        f'<th scope="col" class="col-sel"><input type="checkbox" class="sec-select-all" aria-label="Select all visible in {sec_esc}" /></th>'
-        f'<th scope="col" class="col-id" aria-sort="none"><button type="button" class="sort-btn" data-sort-key="id">#<span class="sort-ind" aria-hidden="true"></span></button></th>'
-        f'<th scope="col" class="col-sev" aria-sort="none"><button type="button" class="sort-btn" data-sort-key="sev">Sev<span class="sort-ind" aria-hidden="true"></span></button></th>'
-        f"{mid_headers}"
-        f'<th scope="col" class="col-loc" aria-sort="none"><button type="button" class="sort-btn" data-sort-key="loc">Location<span class="sort-ind" aria-hidden="true"></span></button></th>'
-        f"</tr></thead>"
-        f"<tbody>{''.join(rows)}</tbody>"
-        f"</table>"
-    )
-
-
-def _render_section_compact(sec_name: str, items: list[Finding], empty_note: str) -> str:
-    return _render_section(sec_name, items, empty_note, detailed=False)
-
-
-def _render_section_detailed(sec_name: str, items: list[Finding], empty_note: str) -> str:
-    return _render_section(sec_name, items, empty_note, detailed=True)
-
-
-def _section_count_label(sec_name: str, items: list[Finding], empty_note: str) -> str:
-    n = len(items)
-    if n == 0:
-        return f"({empty_note})" if empty_note else "(0 items)"
-    noun = "item" if n == 1 else "items"
-    if sec_name == "Refactoring":
-        return f"({n} {noun} · behavior preserved)"
-    if sec_name == "Features":
-        gaps = sum(1 for i in items if i.category.lower() == "gap")
-        feats = n - gaps
-        parts = []
-        if gaps:
-            parts.append(f"{gaps} Gap" + ("s" if gaps != 1 else ""))
-        if feats:
-            parts.append(f"{feats} Feature" + ("s" if feats != 1 else ""))
-        suffix = f" · {', '.join(parts)}" if parts else ""
-        return f"({n} {noun}{suffix})"
-    return f"({n} {noun})"
-
-
-def _render_resolved_since(items: list[Finding]) -> str:
-    if not items:
-        return ""
-    rows: list[str] = []
-    for orig_idx, item in enumerate(items):
-        loc_esc = html.escape(item.location)
-        rows.append(
-            "<tr>"
-            f'<td class="col-id">{item.num}</td>'
-            f'<td class="col-sev"><span class="sev {_sev_class(item.sev)}">{html.escape(item.sev)}</span></td>'
-            f'<td class="col-cat"><span class="{_cat_class(item.category)}">{html.escape(item.category)}</span></td>'
-            f'<td><span class="finding-title">{_fmt_inline(item.title)}</span></td>'
-            f'<td class="col-loc">{loc_esc}</td>'
-            "</tr>"
-        )
-    return (
-        '<details class="resolved-since">'
-        f"<summary>Resolved since previous audit ({len(items)})</summary>"
-        '<table class="resolved-table">'
-        "<thead><tr>"
-        '<th scope="col" class="col-id">#</th>'
-        '<th scope="col" class="col-sev">Sev</th>'
-        '<th scope="col" class="col-cat">Category</th>'
-        '<th scope="col">Finding</th>'
-        '<th scope="col" class="col-loc">Location</th>'
-        "</tr></thead>"
-        f"<tbody>{''.join(rows)}</tbody>"
-        "</table>"
-        "</details>"
-    )
-
-
 def _infer_codebase_name(source_path: str) -> str:
     if not source_path:
         return ""
@@ -516,1404 +322,619 @@ def report_to_dict(report: AuditReport, *, open_only: bool = False) -> dict[str,
     }
 
 
-REPORT_CSS = """\
-  :root {
-    color-scheme: dark;
-    --bg-page: #0b0e13;
-    --bg-term: #13171e;
-    --bg-chrome: #1b2029;
-    --bg-btn-active: #273142;
-    --bg-head: rgba(255, 255, 255, 0.035);
-    --bg-scorecard: rgba(255, 255, 255, 0.015);
-    --bg-row-hover: rgba(86, 194, 255, 0.04);
-    --border-subtle: #28303e;
-    --border-box: #3a4558;
-    --border-head: #2a3342;
-    --border-cell: #222a36;
-    --text-main: #d8dee9;
-    --text-bright: #f1f5f9;
-    --text-dim: #7c8798;
-    --text-muted: #8b97ab;
-    --cyan: #56c2ff;
-    --green: #6ee7b7;
-    --yellow: #fbbf24;
-    --orange: #fb923c;
-    --red: #f87171;
-    --purple: #c084fc;
-    --blue: #60a5fa;
-    --p0-bg: rgba(248, 113, 113, 0.16);
-    --p1-bg: rgba(251, 146, 60, 0.16);
-    --p2-bg: rgba(251, 191, 36, 0.14);
-    --p3-bg: rgba(148, 163, 184, 0.14);
-    --p3-text: #94a3b8;
-    --done-bg: rgba(110, 231, 183, 0.16);
-    --shadow-term: 0 22px 60px rgba(0, 0, 0, 0.55);
-    --shadow-bar: 0 6px 20px rgba(0, 0, 0, 0.45);
-    --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-    --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  }
-
-  :root[data-theme="light"] {
-    color-scheme: light;
-    --bg-page: #f1f5f9;
-    --bg-term: #ffffff;
-    --bg-chrome: #f8fafc;
-    --bg-btn-active: #ffffff;
-    --bg-head: #f1f5f9;
-    --bg-scorecard: #f8fafc;
-    --bg-row-hover: rgba(3, 105, 161, 0.06);
-    --border-subtle: #cbd5e1;
-    --border-box: #cbd5e1;
-    --border-head: #cbd5e1;
-    --border-cell: #e2e8f0;
-    --text-main: #1e293b;
-    --text-bright: #0f172a;
-    --text-dim: #475569;
-    --text-muted: #64748b;
-    --cyan: #0369a1;
-    --green: #047857;
-    --yellow: #b45309;
-    --orange: #c2410c;
-    --red: #b91c1c;
-    --purple: #7e22ce;
-    --blue: #1d4ed8;
-    --p0-bg: rgba(185, 28, 28, 0.12);
-    --p1-bg: rgba(194, 65, 12, 0.12);
-    --p2-bg: rgba(180, 83, 9, 0.12);
-    --p3-bg: rgba(100, 116, 139, 0.14);
-    --p3-text: #475569;
-    --done-bg: rgba(4, 120, 87, 0.12);
-    --shadow-term: 0 12px 32px rgba(15, 23, 42, 0.08);
-    --shadow-bar: 0 6px 20px rgba(15, 23, 42, 0.14);
-  }
-
-  * { box-sizing: border-box; }
-
-  body {
-    margin: 0;
-    padding: 24px 20px 48px;
-    background: var(--bg-page);
-    color: var(--text-main);
-    font-family: var(--font-ui);
-    line-height: 1.5;
-  }
-
-  .page-header {
-    max-width: 1280px;
-    margin: 0 auto 18px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 14px;
-  }
-
-  .title-block h1 {
-    margin: 0;
-    font-size: 18px;
-    font-weight: 600;
-    color: var(--text-bright);
-    letter-spacing: -0.01em;
-  }
-
-  .title-block p {
-    margin: 3px 0 0;
-    font-size: 13px;
-    color: var(--text-dim);
-  }
-
-  .controls {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    align-items: center;
-  }
-
-  .segmented {
-    display: inline-flex;
-    background: var(--bg-chrome);
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-    padding: 3px;
-    gap: 2px;
-  }
-
-  .segmented button {
-    background: transparent;
-    color: var(--text-dim);
-    border: none;
-    padding: 6px 11px;
-    border-radius: 6px;
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: all 0.14s ease;
-    font-family: var(--font-ui);
-  }
-
-  .segmented button:hover { color: var(--text-bright); }
-  .segmented button.active {
-    background: var(--bg-btn-active);
-    color: var(--cyan);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
-  }
-
-  .search-input {
-    background: var(--bg-chrome);
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-    color: var(--text-bright);
-    padding: 7px 11px;
-    font-size: 12px;
-    font-family: var(--font-mono);
-    min-width: 190px;
-    outline: none;
-  }
-  .search-input:focus { border-color: var(--cyan); }
-  .search-input::placeholder { color: var(--text-muted); }
-
-  .terminal-wrap {
-    max-width: 1280px;
-    margin: 0 auto;
-    transition: max-width 0.2s ease;
-  }
-  .terminal-wrap.w-100 { max-width: 900px; }
-  .terminal-wrap.w-120 { max-width: 1120px; }
-  .terminal-wrap.w-140 { max-width: 1280px; }
-
-  .terminal {
-    background: var(--bg-term);
-    border: 1px solid var(--border-subtle);
-    border-radius: 12px;
-    overflow: hidden;
-    box-shadow: var(--shadow-term);
-  }
-
-  .term-chrome {
-    background: var(--bg-chrome);
-    border-bottom: 1px solid var(--border-subtle);
-    padding: 10px 16px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--text-dim);
-  }
-
-  .dots {
-    display: flex;
-    gap: 7px;
-    align-items: center;
-  }
-  .dot { width: 11px; height: 11px; border-radius: 50%; }
-  .dot.r { background: #ef4444; opacity: 0.85; }
-  .dot.y { background: #eab308; opacity: 0.85; }
-  .dot.g { background: #22c55e; opacity: 0.85; }
-
-  .term-body {
-    padding: 20px 22px 26px;
-    font-family: var(--font-mono);
-    font-size: 12.5px;
-    line-height: 1.55;
-    overflow-x: auto;
-  }
-
-  .term-header-line { color: var(--text-bright); margin-bottom: 4px; }
-  .term-meta { color: var(--text-dim); margin-bottom: 14px; }
-  .term-code { color: var(--cyan); }
-
-  .quick-banner {
-    margin: 8px 0 12px;
-    padding: 8px 12px;
-    border-left: 3px solid var(--yellow);
-    background: rgba(251, 191, 36, 0.08);
-    color: var(--yellow);
-    font-size: 12px;
-  }
-
-  .scorecard {
-    display: inline-grid;
-    grid-template-columns: repeat(4, auto);
-    border: 1px solid var(--border-box);
-    margin: 4px 0 18px;
-    background: var(--bg-scorecard);
-  }
-  .score-cell {
-    padding: 6px 16px;
-    border-right: 1px solid var(--border-box);
-  }
-  .score-cell:last-child { border-right: none; }
-  .score-label {
-    font-size: 11px;
-    color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-  .score-val {
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--text-bright);
-    margin-top: 1px;
-  }
-
-  .sec-heading {
-    margin: 20px 0 8px;
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-  }
-  .sec-title {
-    color: var(--text-bright);
-    font-weight: 700;
-    font-size: 13.5px;
-    text-decoration: underline;
-    text-underline-offset: 4px;
-    text-decoration-color: var(--border-box);
-  }
-  .sec-count { color: var(--text-dim); font-size: 12px; }
-
-  .empty-sec {
-    color: var(--text-muted);
-    font-style: italic;
-    padding: 4px 0 8px;
-  }
-
-  table.term-table {
-    width: 100%;
-    border-collapse: collapse;
-    border: 1px solid var(--border-box);
-    margin-bottom: 8px;
-    font-size: 12px;
-  }
-  table.term-table th {
-    text-align: left;
-    padding: 7px 10px;
-    background: var(--bg-head);
-    color: var(--text-bright);
-    font-weight: 700;
-    border-bottom: 1px solid var(--border-box);
-    border-right: 1px solid var(--border-head);
-    white-space: nowrap;
-  }
-  table.term-table th:last-child,
-  table.term-table td:last-child { border-right: none; }
-
-  .sort-btn {
-    background: transparent;
-    border: none;
-    color: inherit;
-    font: inherit;
-    padding: 0;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .sort-btn:hover { color: var(--cyan); }
-  .sort-btn:focus-visible {
-    outline: 2px solid var(--cyan);
-    outline-offset: 2px;
-    border-radius: 3px;
-  }
-  th[aria-sort="none"] .sort-ind::after {
-    content: "⇅";
-    opacity: 0.35;
-    font-size: 10px;
-  }
-  th[aria-sort="ascending"] .sort-ind::after {
-    content: "▲";
-    color: var(--cyan);
-    font-size: 9px;
-  }
-  th[aria-sort="descending"] .sort-ind::after {
-    content: "▼";
-    color: var(--cyan);
-    font-size: 9px;
-  }
-
-  .reset-btn {
-    background: var(--bg-chrome);
-    color: var(--orange);
-    border: 1px solid var(--border-box);
-    border-radius: 7px;
-    padding: 5px 10px;
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .reset-btn:hover {
-    background: var(--bg-btn-active);
-    color: var(--text-bright);
-  }
-  .reset-btn:focus-visible {
-    outline: 2px solid var(--cyan);
-    outline-offset: 2px;
-  }
-
-  table.term-table td {
-    padding: 7px 10px;
-    border-bottom: 1px solid var(--border-cell);
-    border-right: 1px solid var(--border-cell);
-    vertical-align: top;
-  }
-  table.term-table tbody tr:hover { background: var(--bg-row-hover); }
-  table.term-table tbody tr:last-child td { border-bottom: none; }
-
-  .row-done { opacity: 0.62; }
-  .row-done .finding-title { text-decoration: line-through; }
-
-  @keyframes workingBorderPulse {
-    0%, 100% {
-      border-color: rgba(63, 185, 80, 0.92);
-      box-shadow: inset 0 0 0 0.5px rgba(63, 185, 80, 0.35), 0 0 8px rgba(63, 185, 80, 0.18);
-    }
-    50% {
-      border-color: rgba(63, 185, 80, 0.28);
-      box-shadow: inset 0 0 0 0px rgba(63, 185, 80, 0.08), 0 0 2px rgba(63, 185, 80, 0.04);
-    }
-  }
-  table.term-table tbody tr.row-working {
-    background: rgba(63, 185, 80, 0.06);
-  }
-  table.term-table tbody tr.row-working td {
-    border-top: 1.5px solid rgba(63, 185, 80, 0.85);
-    border-bottom: 1.5px solid rgba(63, 185, 80, 0.85);
-    animation: workingBorderPulse 1.8s ease-in-out infinite;
-  }
-  table.term-table tbody tr.row-working td:first-child {
-    border-left: 1.5px solid rgba(63, 185, 80, 0.85);
-  }
-  table.term-table tbody tr.row-working td:last-child {
-    border-right: 1.5px solid rgba(63, 185, 80, 0.85);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    table.term-table tbody tr.row-working td {
-      animation: none;
-    }
-  }
-
-  .working-badge {
-    display: inline-block;
-    margin-left: 6px;
-    padding: 0 6px;
-    border-radius: 3px;
-    font-size: 10.5px;
-    font-weight: 700;
-    background: rgba(63, 185, 80, 0.16);
-    border: 1px solid rgba(63, 185, 80, 0.55);
-    color: var(--green);
-    letter-spacing: 0.03em;
-  }
-
-  .done-badge {
-    display: inline-block;
-    margin-left: 6px;
-    padding: 0 5px;
-    border-radius: 3px;
-    font-size: 10.5px;
-    font-weight: 700;
-    background: var(--done-bg);
-    color: var(--green);
-    text-decoration: none;
-  }
-
-  .col-id {
-    width: 38px;
-    color: var(--text-dim);
-    text-align: right;
-    white-space: nowrap;
-    font-weight: 600;
-  }
-  .col-sev { width: 48px; white-space: nowrap; }
-  .col-cat { width: 98px; white-space: nowrap; }
-  .col-loc { width: 230px; color: var(--cyan); word-break: break-word; }
-
-  .sev {
-    display: inline-block;
-    padding: 0 5px;
-    border-radius: 3px;
-    font-weight: 700;
-    font-size: 11.5px;
-  }
-  .sev-p0 { color: var(--red); background: var(--p0-bg); }
-  .sev-p1 { color: var(--orange); background: var(--p1-bg); }
-  .sev-p2 { color: var(--yellow); background: var(--p2-bg); }
-  .sev-p3 { color: var(--p3-text); background: var(--p3-bg); }
-
-  .cat-sec { color: var(--red); }
-  .cat-bug { color: var(--orange); }
-  .cat-perf { color: var(--yellow); }
-  .cat-ux { color: var(--purple); }
-  .cat-ref { color: var(--blue); }
-  .cat-gap { color: var(--orange); }
-  .cat-feat { color: var(--green); }
-  .cat-other { color: var(--text-main); }
-
-  .finding-title { color: var(--text-bright); font-weight: 600; }
-  .finding-sub { color: var(--text-main); margin-top: 3px; }
-  .finding-why { color: var(--text-dim); }
-  .finding-note { color: var(--green); margin-top: 4px; font-size: 11.5px; }
-
-  .quote-hint {
-    margin: 18px 0 0;
-    padding-left: 12px;
-    border-left: 2px solid var(--border-box);
-    color: var(--text-dim);
-  }
-
-  pre.raw-md {
-    margin: 0;
-    white-space: pre-wrap;
-    overflow-x: auto;
-    color: var(--text-main);
-    font-family: var(--font-mono);
-    font-size: 12px;
-    line-height: 1.5;
-  }
-
-  .segmented button:focus-visible,
-  .search-input:focus-visible {
-    outline: 2px solid var(--cyan);
-    outline-offset: 2px;
-  }
-
-  .cat-select {
-    background: var(--bg-chrome);
-    border: 1px solid var(--border-subtle);
-    border-radius: 6px;
-    padding: 5px 10px;
-    color: var(--text-main);
-    font-family: var(--font-ui);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .cat-select:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
-
-  .col-sel { width: 28px; text-align: center; }
-  .col-sel input[type="checkbox"] { accent-color: var(--cyan); cursor: pointer; }
-  .selection-bar {
-    position: sticky;
-    bottom: 12px;
-    z-index: 20;
-    margin-top: 14px;
-    padding: 8px 12px;
-    background: var(--bg-chrome);
-    border: 1px solid var(--cyan);
-    border-radius: 6px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px 12px;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    box-shadow: var(--shadow-bar);
-  }
-  .selection-bar-actions { display: flex; gap: 6px; flex-shrink: 0; }
-  .selection-bar button {
-    background: var(--bg-term);
-    color: var(--text-main);
-    border: 1px solid var(--border-subtle);
-    border-radius: 4px;
-    padding: 4px 10px;
-    font-family: var(--font-ui);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .selection-bar button:hover { border-color: var(--cyan); color: var(--text-bright); }
-  .selection-bar button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
-
-  .segmented button:disabled,
-  .search-input:disabled,
-  .cat-select:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-  }
-
-  .loc-copy {
-    position: relative;
-    background: none;
-    border: none;
-    padding: 0;
-    margin: 0;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-    word-break: break-word;
-  }
-  .loc-copy:hover { color: var(--cyan); text-decoration: underline; }
-  .loc-copy:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; border-radius: 2px; }
-  .loc-copy[data-copy-state]::after {
-    content: attr(data-copy-state);
-    position: absolute;
-    left: 0;
-    bottom: 100%;
-    margin-bottom: 4px;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: var(--bg-chrome);
-    color: var(--green);
-    border: 1px solid var(--border-box);
-    font-family: var(--font-ui);
-    font-size: 11px;
-    font-weight: 600;
-    white-space: nowrap;
-    pointer-events: none;
-    z-index: 10;
-    box-shadow: var(--shadow-bar);
-  }
-  .loc-copy[data-copy-state="Copy failed"]::after { color: var(--red); }
-
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-  }
-
-  .diff-badge {
-    display: inline-block;
-    padding: 0 5px;
-    border-radius: 3px;
-    font-size: 10px;
-    font-weight: 700;
-    margin-left: 4px;
-    vertical-align: middle;
-  }
-  .diff-new { background: rgba(96, 165, 250, 0.18); color: var(--blue); border: 1px solid rgba(96, 165, 250, 0.4); }
-  .diff-persisting { background: rgba(251, 191, 36, 0.14); color: var(--yellow); border: 1px solid rgba(251, 191, 36, 0.35); }
-  .diff-resolved { background: rgba(110, 231, 183, 0.16); color: var(--green); border: 1px solid rgba(110, 231, 183, 0.35); }
-
-  .resolved-since {
-    margin-top: 20px;
-    border: 1px solid var(--border-box);
-    border-radius: 6px;
-    background: var(--bg-scorecard);
-    padding: 10px 14px;
-  }
-  .resolved-since summary {
-    cursor: pointer;
-    color: var(--green);
-    font-weight: 600;
-    user-select: none;
-  }
-  .resolved-since[open] summary { margin-bottom: 10px; }
-  .resolved-since summary:focus-visible {
-    outline: 2px solid var(--cyan);
-    outline-offset: 2px;
-    border-radius: 3px;
-  }
-  table.resolved-table {
-    width: 100%;
-    border-collapse: collapse;
-    border: 1px solid var(--border-box);
-    font-size: 12px;
-    line-height: 1.45;
-  }
-  table.resolved-table th {
-    text-align: left;
-    padding: 6px 8px;
-    background: var(--bg-head);
-    color: var(--text-dim);
-    font-weight: 600;
-    border-bottom: 1px solid var(--border-head);
-    border-right: 1px solid var(--border-cell);
-    white-space: nowrap;
-  }
-  table.resolved-table th:last-child,
-  table.resolved-table td:last-child { border-right: none; }
-  table.resolved-table td {
-    padding: 6px 8px;
-    border-bottom: 1px solid var(--border-cell);
-    border-right: 1px solid var(--border-cell);
-    vertical-align: top;
-  }
-  table.resolved-table tbody tr:last-child td { border-bottom: none; }
-
-  .hidden { display: none !important; }
-
-  @media (max-width: 900px) {
-    body { padding: 14px 12px 32px; }
-    .scorecard {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .score-cell {
-      border-bottom: 1px solid var(--border-box);
-    }
-    .score-cell:nth-child(2n) { border-right: none; }
-    .score-cell:nth-last-child(-n+2) { border-bottom: none; }
-    .col-cat,
-    .col-loc { width: auto; }
-    .search-input { min-width: 140px; flex: 1 1 160px; }
-  }
-
-  @media (max-width: 600px) {
-    .scorecard { grid-template-columns: 1fr; }
-    .score-cell {
-      border-right: none;
-      border-bottom: 1px solid var(--border-box);
-    }
-    .score-cell:last-child { border-bottom: none; }
-    .term-body { padding: 14px 12px 18px; }
-    .col-id,
-    .col-sev,
-    .col-cat,
-    .col-loc { width: auto; }
-  }
-
-  @media print {
-    :root {
-      color-scheme: light;
-      --bg-page: #ffffff;
-      --bg-term: #ffffff;
-      --bg-chrome: #f8fafc;
-      --bg-btn-active: #ffffff;
-      --bg-head: #f1f5f9;
-      --bg-scorecard: #f8fafc;
-      --bg-row-hover: transparent;
-      --border-subtle: #cbd5e1;
-      --border-box: #cbd5e1;
-      --border-head: #cbd5e1;
-      --border-cell: #e2e8f0;
-      --text-main: #1e293b;
-      --text-bright: #0f172a;
-      --text-dim: #475569;
-      --text-muted: #64748b;
-      --cyan: #0369a1;
-      --green: #047857;
-      --yellow: #b45309;
-      --orange: #c2410c;
-      --red: #b91c1c;
-      --purple: #7e22ce;
-      --blue: #1d4ed8;
-      --p0-bg: rgba(185, 28, 28, 0.12);
-      --p1-bg: rgba(194, 65, 12, 0.12);
-      --p2-bg: rgba(180, 83, 9, 0.12);
-      --p3-bg: rgba(100, 116, 139, 0.14);
-      --p3-text: #475569;
-      --done-bg: rgba(4, 120, 87, 0.12);
-      --shadow-term: none;
-      --shadow-bar: none;
-    }
-    body {
-      padding: 0;
-      background: #ffffff;
-    }
-    .controls,
-    .term-chrome .dots,
-    .col-sel,
-    #selectionBar,
-    .quote-hint,
-    .sort-ind {
-      display: none !important;
-    }
-    .terminal {
-      overflow: visible;
-      box-shadow: none;
-      border: none;
-    }
-    .term-body {
-      overflow: visible;
-    }
-    tr {
-      break-inside: avoid;
-      page-break-inside: avoid;
-    }
-  }
+REPORT_CSS = r""":root{color-scheme:light;--page:#f3f6fa;--card:#fff;--line:#dbe2eb;--ink:#17202c;--soft:#536274;--hover:#f0f5fc;
+--work:#1763d6;--work-bg:#eaf2ff;--work-glow:23,99,214;--ok:#17734a;--ok-bg:#e6f5ed;--wait:#c3cdda;--skip:#8a5a00;--skip-bg:#fff3d9;}
+[data-theme=dark]{color-scheme:dark;--page:#1b222c;--card:#242d39;--line:#3a4656;--ink:#edf2f8;--soft:#acb9c8;--hover:#2c3745;
+--work:#7db2ff;--work-bg:#253a58;--work-glow:125,178,255;--ok:#7fd8ab;--ok-bg:#21443a;--wait:#5a6879;--skip:#f2c76b;--skip-bg:#453a22;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--work);outline-offset:2px}
+code,.path{font-family:ui-monospace,"Cascadia Code",Menlo,Consolas,monospace;font-size:.88em}
+.wrap{max-width:1360px;margin:0 auto;padding:0 24px}
+header{display:flex;flex-wrap:wrap;gap:12px 10px;align-items:center;padding-block:24px 16px}
+h1{font-size:25px;line-height:1.2;letter-spacing:-.015em;margin:0;font-weight:650}
+header p{margin:4px 0 0;color:var(--soft)}
+.hgroup{margin-right:auto}
+.btn{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 12px;min-height:38px}
+.btn:hover{background:var(--hover)}
+/* progress: one block per finding */
+.progress{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;display:grid;grid-template-columns:auto 1fr;gap:12px 28px;align-items:center}
+.counts{display:flex;gap:6px;flex-wrap:wrap}
+.count{background:transparent;border:1px solid transparent;border-radius:9px;padding:6px 12px;text-align:left;line-height:1.25}
+.count b{display:block;font-size:23px;font-weight:650;font-variant-numeric:tabular-nums}
+.count span{color:var(--soft);font-size:13px}
+.count:hover{background:var(--hover)}
+.count[aria-pressed=true]{border-color:var(--ink)}
+.count.working b{color:var(--work)}.count.fixed b{color:var(--ok)}.count.skipped b{color:var(--skip)}
+.blocks{display:flex;gap:4px;height:34px}
+.blocks button{flex:1 1 0;min-width:3px;border:0;border-radius:4px;background:var(--wait);padding:0}
+.blocks.dense{gap:0;border-radius:4px;overflow:hidden}.blocks.dense button{min-width:0;border-radius:0}
+.blocks .fixed{background:var(--ok)}.blocks .skipped{background:var(--skip)}
+.blocks .working{background:var(--work);animation:glow 1.6s ease-in-out infinite}
+/* toolbar */
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:20px 0 12px}
+.tabs{display:flex;gap:4px;margin-right:auto}
+.tabs button{border:0;background:none;padding:8px 12px;border-radius:8px;color:var(--soft);min-height:38px}
+.tabs button:hover{background:var(--hover)}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--card)}
+.bar input,.bar select{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 10px;min-height:38px}
+.bar input{width:210px}
+/* list + detail */
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:20px;align-items:start;padding-bottom:90px}
+.list{display:grid;gap:9px}
+.row{position:relative;display:grid;grid-template-columns:22px 30px 98px minmax(0,1fr) 116px;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.row:hover{background:var(--hover)}
+.row.open{border-color:var(--ink)}
+.row input{width:17px;height:17px;margin:0;accent-color:var(--work)}
+.num{color:var(--soft);font-variant-numeric:tabular-nums;text-align:right}
+.title{background:none;border:0;padding:0;text-align:left;font-weight:550;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.title::after{content:"";position:absolute;inset:0;border-radius:10px}
+.title:focus-visible{outline:none}.title:focus-visible::after{outline:2px solid var(--work);outline-offset:2px}
+.row label{position:relative;z-index:1;display:grid;place-items:center;min-height:32px;margin:-6px}
+.pri{justify-self:start;min-width:98px;text-align:center;border-radius:6px;padding:4px 9px;font-size:13px;line-height:1.35;font-weight:700;white-space:nowrap}
+.P0{color:#fff;background:#a80f2a}.P1{color:#fff;background:#c9430a}.P2{color:#2a1f00;background:#f5b80b}.P3{color:#fff;background:#56667a}
+.state{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--soft);white-space:nowrap}
+.state svg{width:16px;height:16px;flex:none}
+.state.working{color:var(--work)}.state.fixed{color:var(--ok)}.state.skipped{color:var(--skip)}
+.state.working svg{animation:spin 1.6s linear infinite}
+.row.working{border:2px solid var(--work);background:var(--work-bg);padding:15px 13px;animation:pulse 1.6s ease-in-out infinite}
+.row.fixed .title{font-weight:450;color:var(--soft)}
+.row.just{background:var(--ok-bg);border-color:var(--ok)}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(var(--work-glow),.5)}50%{box-shadow:0 0 0 6px rgba(var(--work-glow),.16);border-color:rgba(var(--work-glow),.45)}}
+@keyframes glow{50%{opacity:.55}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.panel{position:sticky;top:16px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;max-height:calc(100vh - 32px);overflow:auto}
+.panel h2{font-size:18px;line-height:1.35;margin:12px 0 14px;font-weight:650;overflow-wrap:anywhere}
+.panel h3{font-size:13px;margin:16px 0 3px;color:var(--soft);font-weight:600}
+.panel p{margin:0;overflow-wrap:anywhere}
+.panel .top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.panel .fix{margin-top:18px;background:var(--ok-bg);border-radius:9px;padding:12px 14px}
+.panel .fix.skip{background:var(--skip-bg)}
+.panel .fix h3{margin-top:0;color:var(--ok)}.panel .fix.skip h3{color:var(--skip)}
+.copy{display:block;width:100%;text-align:left;background:var(--page);border:1px solid var(--line);border-radius:8px;padding:8px 10px;overflow-wrap:anywhere}
+.copy:hover{background:var(--hover)}
+.close{display:none}
+.diff{display:inline-block;margin-right:7px;border:1px solid var(--line);border-radius:5px;padding:0 6px;font-size:12px;font-weight:600;color:var(--soft)}
+.diff-new{color:var(--work);border-color:currentColor}.diff-resolved{color:var(--ok);border-color:currentColor}
+.banner{margin:0 0 14px;padding:10px 14px;border-radius:9px;background:var(--skip-bg)}
+.resolved-since{margin:0 0 90px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px}
+.resolved-since summary{cursor:pointer;font-weight:600}
+.resolved-since li{margin:8px 0;overflow-wrap:anywhere}
+.print-only{display:none}
+.offscreen{position:fixed;opacity:0}
+.empty{padding:36px;text-align:center;color:var(--soft);border:1px dashed var(--line);border-radius:10px}
+.sel{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#17202c;color:#fff;border-radius:12px;padding:9px 10px 9px 18px;display:flex;gap:10px;align-items:center;box-shadow:0 8px 28px rgba(15,25,40,.28);z-index:5;white-space:nowrap}
+.sel button{background:#fff;color:#17202c;border:0;border-radius:7px;padding:6px 12px}
+.sel button+button{background:transparent;color:#fff}
+pre{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:0 0 60px}
+[hidden]{display:none!important}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:1000px){.cols{grid-template-columns:1fr}.progress{grid-template-columns:1fr}
+.panel{display:none}.panel.show{display:block;position:fixed;inset:auto 0 0;top:auto;max-height:78vh;border-radius:16px 16px 0 0;z-index:6;box-shadow:0 -10px 40px rgba(15,25,40,.3)}.close{display:block;margin-left:auto}}
+@media(max-width:640px){.wrap{padding-inline:14px}.row{grid-template-columns:22px 24px 1fr auto;row-gap:4px}.row .title{grid-column:1/-1;grid-row:2}.pri{justify-self:start}.blocks{gap:2px}.bar input{width:100%}.tabs{width:100%;overflow-x:auto}.tabs button{white-space:nowrap;padding:8px}.counts{gap:0;justify-content:space-between}.count{padding:6px 5px}.progress{padding:12px}.bar select{flex:1 1 40%}}
+@media(prefers-reduced-motion:reduce){.row.working,.blocks .working,.state.working svg{animation:none}.row.working{box-shadow:0 0 0 4px rgba(var(--work-glow),.22)}}
+@media print {
+:root,[data-theme=dark]{color-scheme:light;--page:#fff;--card:#fff;--line:#c4cdd8;--ink:#17202c;--soft:#3f4c5c;--work:#1763d6;--work-bg:#fff;--ok:#17734a;--ok-bg:#fff;--skip:#8a5a00;--skip-bg:#fff}
+*{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.bar,#selectionBar,.panel,header .btn,.row label,.empty .btn{display:none!important}
+.cols{display:block;padding:0}
+.row{display:block;break-inside:avoid;margin-bottom:8px;animation:none!important;box-shadow:none!important}
+.row>.num,.row>.pri,.row>.state{display:inline-flex;margin-right:10px}
+.row .title{display:block;margin-top:4px;overflow:visible}
+.print-only{display:block}.print-only h3{font-size:12px;margin:8px 0 1px}.print-only p{margin:0;overflow-wrap:anywhere}
+}
 """
 
 
-REPORT_JS = """\
-  const views = ["compact", "detailed", "raw"];
-  const viewLabels = {
-    compact: "Compact 5-col Table",
-    detailed: "Detailed 6-col Table",
-    raw: "Markdown Source"
-  };
-  let activeView = "compact";
-  let activeSev = "ALL";
-  let activeStatus = "ALL";
-  let activeSec = "ALL";
-  let activeCat = "ALL";
-  let activeDiff = "ALL";
-  let searchTerm = "";
-
-  const chromeMeta = document.getElementById("chromeMeta");
-  const termWrap = document.getElementById("termWrap");
-  const noMatchesState = document.getElementById("noMatchesState");
-  const resetFiltersBtn = document.getElementById("resetFiltersBtn");
-  const searchBox = document.getElementById("searchBox");
-  const catFilter = document.getElementById("catFilter");
-  const viewContainers = {
-    compact: document.getElementById("view-compact"),
-    detailed: document.getElementById("view-detailed"),
-    raw: document.getElementById("view-raw")
-  };
-  const viewRows = {
-    compact: Array.from(viewContainers.compact.querySelectorAll(".finding-row")),
-    detailed: Array.from(viewContainers.detailed.querySelectorAll(".finding-row"))
-  };
-  function collectSections(container) {
-    return Array.from(container.querySelectorAll(".sec-heading[data-section]")).map(h => {
-      const sec = h.dataset.section;
-      const tbl = container.querySelector(`table[data-section-table="${sec}"]`);
-      const rows = tbl ? Array.from(tbl.querySelectorAll(".finding-row")) : [];
-      return {
-        heading: h,
-        table: tbl,
-        rows,
-        selectAll: tbl ? tbl.querySelector(".sec-select-all") : null,
-        rowChecks: rows.map(r => ({ row: r, cb: r.querySelector(".row-select") })).filter(x => x.cb),
-        emptyEl: container.querySelector(`[data-section-empty="${sec}"]`),
-        countEl: h.querySelector(".sec-count")
-      };
-    });
+REPORT_JS = r"""const report = JSON.parse(document.getElementById("auditData").textContent);
+const items = report.items;
+const byId = id => document.getElementById(id);
+const el = (tag, attrs = {}, ...kids) => {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) {
+    if (name.startsWith("on")) node.addEventListener(name.slice(2), value);
+    else if (value !== false && value != null) node.setAttribute(name, value === true ? "" : value);
   }
-  const viewSections = {
-    compact: collectSections(viewContainers.compact),
-    detailed: collectSections(viewContainers.detailed)
-  };
+  node.append(...kids.filter(kid => kid != null));
+  return node;
+};
+// Text only ever enters the page through text nodes; `code` spans are the one bit of formatting.
+const rich = text => String(text).split(/`([^`]+)`/).map((part, i) => (i % 2 ? el("code", {}, part) : part));
+const plain = text => String(text).replaceAll("`", "");
+const PRIORITY = { P0: "Critical", P1: "High", P2: "Medium", P3: "Low" };
+const LABEL = { working: "Being fixed", waiting: "Waiting", fixed: "Fixed", skipped: "Not fixed" };
+const DIFF = { NEW: "New", PERSISTING: "Still open", RESOLVED: "Resolved" };
+const ICON = {
+  working: "M8 1.5a6.5 6.5 0 1 1-6.5 6.5",
+  waiting: "M8 1.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13M8 4.5V8l2.3 1.6",
+  fixed: "M2.5 8.5l3.6 3.6L13.5 4",
+  skipped: "M8 1.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13M5 8h6"
+};
+const icon = state => {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  const attrs = { d: ICON[state], fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" };
+  for (const [name, value] of Object.entries(attrs)) path.setAttribute(name, value);
+  svg.append(path);
+  return svg;
+};
+const stateBadge = state => el("span", { class: "state " + state }, icon(state), LABEL[state]);
+const priorityPill = item => el("span", { class: "pri " + item.sev }, item.sev + " " + PRIORITY[item.sev]);
+const diffTag = item => (item.diff ? el("span", { class: "diff diff-" + item.diff.toLowerCase() }, DIFF[item.diff]) : null);
+const itemKey = item => [item.num, item.section, item.title].join("|");
+const announce = message => { byId("srAnnouncer").textContent = message; };
 
-  function applyFilters() {
-    if (activeView === "raw") {
-      noMatchesState.classList.add("hidden");
-      if (resetFiltersBtn) resetFiltersBtn.classList.add("hidden");
-      chromeMeta.textContent = `__TOTAL_FINDINGS__ findings · ${viewLabels[activeView]}`;
-      return;
-    }
-    const q = searchTerm.trim().toLowerCase();
-    const filtering = activeSev !== "ALL" || activeStatus !== "ALL" || activeSec !== "ALL" || activeCat !== "ALL" || activeDiff !== "ALL" || q.length > 0;
-    if (resetFiltersBtn) resetFiltersBtn.classList.toggle("hidden", !filtering);
-    let visibleCount = 0;
-    const rows = viewRows[activeView] || [];
-    rows.forEach(row => {
-      const sevMatch = activeSev === "ALL" || row.dataset.sev === activeSev;
-      const statusMatch =
-        activeStatus === "ALL" ||
-        (activeStatus === "DONE" && row.dataset.done === "1") ||
-        (activeStatus === "OPEN" && row.dataset.done === "0");
-      const secMatch = activeSec === "ALL" || row.dataset.sec === activeSec;
-      const catMatch = activeCat === "ALL" || row.dataset.cat === activeCat;
-      const diffMatch = activeDiff === "ALL" || row.dataset.diff === activeDiff;
-      const textMatch = !q || (row.dataset.search || "").includes(q);
-      const show = sevMatch && statusMatch && secMatch && catMatch && diffMatch && textMatch;
-      row.classList.toggle("hidden", !show);
-      if (show) visibleCount++;
-    });
-    (viewSections[activeView] || []).forEach(secObj => {
-      if (secObj.table) {
-        let secVis = 0;
-        secObj.rows.forEach(r => { if (!r.classList.contains("hidden")) secVis++; });
-        const hideSec = filtering && secVis === 0;
-        secObj.heading.classList.toggle("hidden", hideSec);
-        secObj.table.classList.toggle("hidden", hideSec);
-        if (secObj.countEl) {
-          secObj.countEl.textContent = filtering ? `(${secVis}/${secObj.rows.length} matching)` : (secObj.countEl.dataset.baseLabel || "");
-        }
-      } else if (secObj.emptyEl) {
-        secObj.heading.classList.toggle("hidden", filtering);
-        secObj.emptyEl.classList.toggle("hidden", filtering);
-      }
-    });
-    noMatchesState.classList.toggle("hidden", !(filtering && visibleCount === 0));
-    const shown = filtering ? `${visibleCount}/__TOTAL_FINDINGS__ shown` : `__TOTAL_FINDINGS__ findings`;
-    chromeMeta.textContent = `${shown} · ${viewLabels[activeView]}`;
-    syncSelectionUI();
+const initialHash = "__RENDER_HASH__";
+const liveJsName = "__LIVE_JS_NAME__";
+const isHttp = location.protocol === "http:" || location.protocol === "https:";
+const isFile = location.protocol === "file:";
+// A sandboxed page (opaque origin) may not fetch itself, so it must not promise live updates.
+const canLive = Boolean(initialHash) && (isHttp ? window.origin !== "null" : isFile && Boolean(liveJsName));
+
+let section = "All";
+let status = "";
+let openId = null;
+let justFixed = new Set();
+const picked = new Set();
+
+function visibleItems() {
+  const query = byId("searchBox").value.trim().toLowerCase();
+  const priority = byId("sevFilter").value;
+  const category = byId("catFilter").value;
+  const diff = byId("diffFilter") ? byId("diffFilter").value : "";
+  const rank = { working: 0, waiting: 1, skipped: 2, fixed: 3 };
+  const liveRank = item => (justFixed.has(item.id) ? 0 : rank[item.state]);
+  const compare = {
+    live: (a, b) => liveRank(a) - liveRank(b),
+    sev: (a, b) => a.sev.localeCompare(b.sev),
+    cat: (a, b) => a.category.localeCompare(b.category),
+    loc: (a, b) => a.location.localeCompare(b.location),
+    num: () => 0
+  }[byId("sortBy").value];
+  return items
+    .filter(item =>
+      (section === "All" || item.section === section) &&
+      (!status || item.state === status) &&
+      (!priority || item.sev === priority) &&
+      (!category || item.category === category) &&
+      (!diff || item.diff === diff) &&
+      (!query || [item.num, item.title, item.category, item.what, item.why, item.location, item.note].join(" ").toLowerCase().includes(query)))
+    .sort((a, b) => compare(a, b) || a.num - b.num || a.id - b.id);
+}
+
+function summaryLine() {
+  const count = state => items.filter(item => item.state === state).length;
+  const parts = report.date ? [report.date + "."] : [];
+  parts.push(items.length === 1 ? "1 finding." : items.length + " findings.");
+  if (count("working")) parts.push(canLive ? "This page updates by itself as each one is fixed." : "Reload the page to see progress.");
+  else if (items.length && count("waiting") === items.length) parts.push("Nothing has been fixed yet.");
+  else if (count("waiting")) parts.push(count("waiting") + " still waiting.");
+  else if (items.length) parts.push("Fixing has finished.");
+  if (report.compare) parts.push(report.compare + ".");
+  return parts.join(" ");
+}
+
+function noteBlocks(item) {
+  if (item.state === "fixed") {
+    if (!item.note && !item.completed) return [];
+    return [el("div", { class: "fix" }, el("h3", {}, "What was fixed" + (item.completed ? ", " + item.completed : "")), item.note ? el("p", {}, ...rich(item.note)) : null)];
   }
+  if (!item.note) return [];
+  if (item.state === "skipped") return [el("div", { class: "fix skip" }, el("h3", {}, "Why it was not fixed"), el("p", {}, ...rich(item.note)))];
+  return [el("h3", {}, "Progress so far"), el("p", {}, ...rich(item.note))];
+}
 
-  const tableOnlyControls = [
-    searchBox,
-    catFilter,
-    resetFiltersBtn,
-    ...document.querySelectorAll("[data-sev-filter], [data-status-filter], [data-sec-filter], [data-diff-filter]")
+function explanation(item) {
+  return [
+    ...(item.what ? [el("h3", {}, "What is wrong"), el("p", {}, ...rich(item.what))] : []),
+    ...(item.why ? [el("h3", {}, "Why it matters"), el("p", {}, ...rich(item.why))] : [])
   ];
-  const viewButtons = Array.from(document.querySelectorAll("[data-view]"));
-  function setActiveView(viewName, focusTab = false) {
-    activeView = viewName;
-    const isRaw = activeView === "raw";
-    tableOnlyControls.forEach(el => { if (el) el.disabled = isRaw; });
-    viewButtons.forEach(b => {
-      const isAct = b.dataset.view === activeView;
-      b.classList.toggle("active", isAct);
-      b.setAttribute("aria-selected", String(isAct));
-      b.tabIndex = isAct ? 0 : -1;
-      if (isAct && focusTab) b.focus();
-    });
-    views.forEach(v => viewContainers[v].classList.toggle("hidden", v !== activeView));
-    applyFilters();
-  }
-  viewButtons.forEach((btn, idx) => {
-    btn.addEventListener("click", () => setActiveView(btn.dataset.view));
-    btn.addEventListener("keydown", e => {
-      if (e.key === "ArrowRight") {
-        e.preventDefault();
-        setActiveView(viewButtons[(idx + 1) % viewButtons.length].dataset.view, true);
-      } else if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        setActiveView(viewButtons[(idx - 1 + viewButtons.length) % viewButtons.length].dataset.view, true);
-      } else if (e.key === "Home") {
-        e.preventDefault();
-        setActiveView(viewButtons[0].dataset.view, true);
-      } else if (e.key === "End") {
-        e.preventDefault();
-        setActiveView(viewButtons[viewButtons.length - 1].dataset.view, true);
-      }
-    });
-  });
+}
 
-  function bindButtonGroup(selector, onSelect) {
-    const btns = Array.from(document.querySelectorAll(selector));
-    btns.forEach(btn => {
-      btn.addEventListener("click", () => {
-        btns.forEach(b => {
-          const isAct = b === btn;
-          b.classList.toggle("active", isAct);
-          b.setAttribute("aria-pressed", String(isAct));
-        });
-        onSelect(btn);
-      });
-    });
-    return btns;
-  }
-
-  const sevButtons = bindButtonGroup("[data-sev-filter]", btn => { activeSev = btn.dataset.sevFilter; applyFilters(); });
-  const statusButtons = bindButtonGroup("[data-status-filter]", btn => { activeStatus = btn.dataset.statusFilter; applyFilters(); });
-  const secButtons = bindButtonGroup("[data-sec-filter]", btn => { activeSec = btn.dataset.secFilter; applyFilters(); });
-  const diffButtons = bindButtonGroup("[data-diff-filter]", btn => { activeDiff = btn.dataset.diffFilter; applyFilters(); });
-
-  catFilter.addEventListener("change", e => {
-    activeCat = e.target.value;
-    applyFilters();
-  });
-
-  function resetButtonGroup(btns, attr, defaultVal) {
-    btns.forEach(b => {
-      const isAct = b.dataset[attr] === defaultVal;
-      b.classList.toggle("active", isAct);
-      b.setAttribute("aria-pressed", String(isAct));
-    });
-  }
-
-  if (resetFiltersBtn) {
-    resetFiltersBtn.addEventListener("click", () => {
-      activeSev = "ALL";
-      activeStatus = "ALL";
-      activeSec = "ALL";
-      activeCat = "ALL";
-      activeDiff = "ALL";
-      searchTerm = "";
-      if (searchBox) searchBox.value = "";
-      if (catFilter) catFilter.value = "ALL";
-      resetButtonGroup(sevButtons, "sevFilter", "ALL");
-      resetButtonGroup(statusButtons, "statusFilter", "ALL");
-      resetButtonGroup(secButtons, "secFilter", "ALL");
-      resetButtonGroup(diffButtons, "diffFilter", "ALL");
-      applyFilters();
-      announce("Filters reset");
-    });
-  }
-
-  const sevRank = { P0: 0, P1: 1, P2: 2, P3: 3 };
-  document.addEventListener("click", e => {
-    const sortBtn = e.target.closest ? e.target.closest(".sort-btn") : null;
-    if (!sortBtn) return;
-    const th = sortBtn.closest("th");
-    const tbl = sortBtn.closest("table.term-table");
-    if (!th || !tbl) return;
-    const tbody = tbl.tBodies[0];
-    if (!tbody) return;
-    const key = sortBtn.dataset.sortKey;
-    const nextDir = th.getAttribute("aria-sort") === "ascending" ? "descending" : "ascending";
-    tbl.querySelectorAll("thead th[aria-sort]").forEach(h => {
-      h.setAttribute("aria-sort", h === th ? nextDir : "none");
-    });
-    const mult = nextDir === "descending" ? -1 : 1;
-    const rows = Array.from(tbody.querySelectorAll("tr.finding-row"));
-    rows.sort((a, b) => {
-      let cmp = 0;
-      if (key === "id") {
-        cmp = Number(a.dataset.num) - Number(b.dataset.num);
-      } else if (key === "sev") {
-        cmp = (sevRank[a.dataset.sev] ?? 99) - (sevRank[b.dataset.sev] ?? 99);
-      } else if (key === "cat") {
-        cmp = (a.dataset.cat || "").localeCompare(b.dataset.cat || "", undefined, { sensitivity: "base" });
-      } else if (key === "loc") {
-        cmp = (a.dataset.loc || "").localeCompare(b.dataset.loc || "", undefined, { sensitivity: "base" });
-      }
-      if (cmp !== 0) return cmp * mult;
-      return Number(a.dataset.origIdx) - Number(b.dataset.origIdx);
-    });
-    const frag = document.createDocumentFragment();
-    rows.forEach(r => frag.appendChild(r));
-    tbody.appendChild(frag);
-    announce(`Sorted by ${sortBtn.textContent.trim()} ${nextDir}`);
-  });
-
-  bindButtonGroup("[data-width]", btn => {
-    termWrap.classList.remove("w-100", "w-120", "w-140");
-    termWrap.classList.add(btn.dataset.width);
-  });
-
-  const themeButtons = Array.from(document.querySelectorAll("[data-theme-toggle]"));
-  function applyTheme(theme) {
-    const next = theme === "light" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    themeButtons.forEach(b => {
-      const isAct = b.dataset.themeToggle === next;
-      b.classList.toggle("active", isAct);
-      b.setAttribute("aria-pressed", String(isAct));
-    });
-    try { localStorage.setItem("atlas-audit-theme", next); } catch (_) {}
-  }
-  themeButtons.forEach(btn => {
-    btn.addEventListener("click", () => applyTheme(btn.dataset.themeToggle));
-  });
-  try {
-    const savedTheme = localStorage.getItem("atlas-audit-theme");
-    if (savedTheme === "light" || savedTheme === "dark") applyTheme(savedTheme);
-  } catch (_) {}
-
-  searchBox.addEventListener("input", e => {
-    searchTerm = e.target.value;
-    applyFilters();
-  });
-
-  const selectedIds = new Set();
-  const selectionBar = document.getElementById("selectionBar");
-  const selectionSummary = document.getElementById("selectionSummary");
-  const copySelectedBtn = document.getElementById("copySelectedBtn");
-  const srAnnouncer = document.getElementById("srAnnouncer");
-
-  function announce(msg) {
-    if (!srAnnouncer) return;
-    srAnnouncer.textContent = "";
-    srAnnouncer.textContent = msg;
-  }
-
-  function syncSelectionUI() {
-    const sorted = Array.from(selectedIds).sort((a, b) => a - b);
-    (viewSections[activeView] || []).forEach(secObj => {
-      if (!secObj.table) return;
-      let visibleCount = 0;
-      let checkedCount = 0;
-      secObj.rowChecks.forEach(({ row, cb }) => {
-        const isChecked = selectedIds.has(Number(cb.dataset.itemNum));
-        cb.checked = isChecked;
-        if (!row.classList.contains("hidden")) {
-          visibleCount++;
-          if (isChecked) checkedCount++;
-        }
-      });
-      if (secObj.selectAll) {
-        secObj.selectAll.checked = visibleCount > 0 && checkedCount === visibleCount;
-        secObj.selectAll.indeterminate = checkedCount > 0 && checkedCount < visibleCount;
-      }
-    });
-    selectionBar.classList.toggle("hidden", sorted.length === 0);
-    selectionSummary.textContent = `${sorted.length} selected: ${sorted.join(" ")}`;
-  }
-
-  document.addEventListener("change", e => {
-    const t = e.target;
-    if (t.classList && t.classList.contains("row-select")) {
-      const id = Number(t.dataset.itemNum);
-      if (t.checked) selectedIds.add(id); else selectedIds.delete(id);
-      syncSelectionUI();
-      announce(`${selectedIds.size} findings selected`);
-    } else if (t.classList && t.classList.contains("sec-select-all")) {
-      const tbl = t.closest("table");
-      if (tbl) {
-        tbl.querySelectorAll("tbody tr:not(.hidden) .row-select").forEach(cb => {
-          const id = Number(cb.dataset.itemNum);
-          if (t.checked) selectedIds.add(id); else selectedIds.delete(id);
-        });
-        syncSelectionUI();
-        announce(`${selectedIds.size} findings selected`);
-      }
-    }
-  });
-
-  function copyTextFallback(text) {
-    const ta = document.createElement("textarea");
-    try {
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.top = "-9999px";
-      ta.style.left = "-9999px";
-      document.body.appendChild(ta);
-      ta.select();
-      return Boolean(document.execCommand("copy"));
-    } catch (_err) {
-      return false;
-    } finally {
-      if (ta.parentNode) ta.parentNode.removeChild(ta);
-    }
-  }
-
-  function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      return navigator.clipboard.writeText(text).then(() => true).catch(() => copyTextFallback(text));
-    }
-    return Promise.resolve(copyTextFallback(text));
-  }
-
-  copySelectedBtn.addEventListener("click", () => {
-    const text = Array.from(selectedIds).sort((a, b) => a - b).join(" ");
-    if (!text) return;
-    copyText(text).then(ok => {
-      copySelectedBtn.textContent = ok ? "Copied!" : "Copy failed";
-      announce(ok ? `Copied selected IDs: ${text}` : "Copy failed");
-      setTimeout(() => { copySelectedBtn.textContent = "Copy IDs"; }, 1400);
-    });
-  });
-
-  document.getElementById("clearSelectedBtn").addEventListener("click", () => {
-    selectedIds.clear();
+function renderRow(item) {
+  const classes = ["row", item.state, item.id === openId ? "open" : "", justFixed.has(item.id) ? "just" : ""].filter(Boolean).join(" ");
+  const pick = event => {
+    if (event.target.checked) picked.add(item.id);
+    else picked.delete(item.id);
     syncSelectionUI();
-    announce("Selection cleared");
-  });
+  };
+  return el("div", { class: classes, id: "finding-" + item.id },
+    el("label", {}, el("input", { type: "checkbox", class: "row-select", "data-key": "select-" + item.id, "aria-label": "Select finding " + item.num, checked: picked.has(item.id), onchange: pick })),
+    el("span", { class: "num" }, String(item.num)),
+    priorityPill(item),
+    el("button", { type: "button", class: "title", "data-key": "row-" + item.id, onclick: () => openFinding(item.id) }, diffTag(item), ...rich(item.title)),
+    stateBadge(item.state),
+    // Printed pages have no side panel, so each row carries its own details for paper.
+    el("div", { class: "print-only" }, ...explanation(item), item.location ? el("p", { class: "path" }, item.location) : null, ...noteBlocks(item)));
+}
 
-  document.addEventListener("click", e => {
-    const btn = e.target.closest ? e.target.closest(".loc-copy") : null;
-    if (!btn) return;
-    const loc = btn.dataset.copyLoc;
-    if (!loc) return;
-    copyText(loc).then(ok => {
-      const msg = ok ? "Copied!" : "Copy failed";
-      btn.dataset.copyState = msg;
-      announce(ok ? `Copied location ${loc}` : "Copy failed");
-      setTimeout(() => { delete btn.dataset.copyState; }, 1200);
-    });
-  });
+function emptyMessage() {
+  if (!items.length && section === "All") {
+    const notes = Object.values(report.notes);
+    return [notes.length && notes.every(note => note !== "None found.") ? notes[0] : "No findings. Nothing needs fixing."];
+  }
+  const sectionTotal = section === "All" ? items.length : items.filter(item => item.section === section).length;
+  if (!sectionTotal) return [report.notes[section] || "None found."];
+  return [el("p", {}, "No matching findings."), el("button", { type: "button", class: "btn", id: "resetFiltersBtn", onclick: resetFilters }, "Show all findings")];
+}
 
-  // Live auto-refresh when the audit report is updated on disk (works over both http:// and file://)
-  (function initLiveRefresh() {
-    const initialHash = "__RENDER_HASH__";
-    const liveJsName = "__LIVE_JS_NAME__";
-    const scrollKey = "audit_scroll_" + location.pathname;
-    const uiStateKey = "audit_ui_state_" + location.pathname;
+function draw() {
+  const active = document.activeElement;
+  const focusKey = active && active.dataset ? active.dataset.key : null;
+  byId("summary").textContent = summaryLine();
+  byId("counts").replaceChildren(...["working", "waiting", "fixed", "skipped"].map(state =>
+    el("button", { type: "button", class: "count " + state, "data-key": "count-" + state, "aria-pressed": String(status === state), onclick: () => { status = status === state ? "" : state; draw(); } },
+      el("b", {}, String(items.filter(item => item.state === state).length)), el("span", {}, LABEL[state]))));
+  byId("blocks").classList.toggle("dense", items.length > 60);
+  byId("blocks").replaceChildren(...items.map(item =>
+    el("button", { type: "button", class: item.state, tabindex: -1, title: item.num + ". " + LABEL[item.state] + ": " + plain(item.title), onclick: () => openFinding(item.id, true) })));
+  byId("tabs").replaceChildren(...["All", "Bugs", "Refactoring", "Features"].map(name =>
+    el("button", { type: "button", role: "tab", "data-key": "tab-" + name, "aria-controls": "list", "aria-selected": String(section === name), tabindex: section === name ? 0 : -1, onclick: () => { section = name; draw(); } },
+      name + " " + (name === "All" ? items.length : items.filter(item => item.section === name).length))));
+  const rows = visibleItems();
+  byId("list").replaceChildren(...(rows.length ? rows.map(renderRow) : [el("div", { class: "empty" }, ...emptyMessage())]));
+  drawPanel();
+  syncSelectionUI();
+  if (focusKey) {
+    const target = document.querySelector('[data-key="' + focusKey + '"]');
+    if (target) target.focus({ preventScroll: true });
+  }
+}
+
+function drawPanel() {
+  const panel = byId("panel");
+  const item = items.find(candidate => candidate.id === openId);
+  panel.hidden = !item;
+  if (!item) return;
+  panel.replaceChildren(
+    el("div", { class: "top" }, stateBadge(item.state), priorityPill(item), el("span", { class: "num" }, item.category), diffTag(item),
+      el("button", { type: "button", class: "btn close", onclick: closePanel }, "Close")),
+    el("h2", {}, item.num + ". ", ...rich(item.title)),
+    ...explanation(item),
+    ...(item.location ? [el("h3", {}, "Where"), el("button", { type: "button", class: "copy path", "data-key": "location", title: "Copy location", onclick: event => copyFrom(event.currentTarget, item.location, "Copied") }, item.location)] : []),
+    ...noteBlocks(item));
+}
+
+function closePanel() {
+  byId("panel").classList.remove("show");
+}
+
+function resetFilters() {
+  section = "All";
+  status = "";
+  ["searchBox", "sevFilter", "catFilter", "diffFilter"].forEach(id => { if (byId(id)) byId(id).value = ""; });
+  announce("Showing all findings");
+  draw();
+}
+
+function openFinding(id, reveal) {
+  openId = id;
+  if (reveal) resetFilters();
+  byId("panel").classList.add("show");
+  draw();
+  if (reveal) {
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    byId("finding-" + id).scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
+  }
+}
+
+function syncSelectionUI() {
+  byId("selectionBar").hidden = !picked.size;
+  byId("selectionSummary").textContent = picked.size + " selected";
+}
+
+function copyTextFallback(text) {
+  const area = el("textarea", { class: "offscreen", readonly: true });
+  area.value = text;
+  document.body.append(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (_) {}
+  area.remove();
+  return ok;
+}
+
+function copyText(text) {
+  if (!navigator.clipboard) return Promise.resolve(copyTextFallback(text));
+  return navigator.clipboard.writeText(text).then(() => true, () => copyTextFallback(text));
+}
+
+function copyFrom(button, text, success) {
+  if (button.dataset.label) return;
+  button.dataset.label = button.textContent;
+  copyText(text).then(ok => {
+    const message = ok ? success : "Copy failed";
+    button.textContent = message;
+    announce(message);
+    setTimeout(() => { button.textContent = button.dataset.label; delete button.dataset.label; }, 1200);
+  });
+}
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  byId("themeToggle").textContent = theme === "dark" ? "Light theme" : "Dark theme";
+}
+
+function showMarkdown(on) {
+  byId("view-raw").hidden = !on;
+  byId("report").hidden = on;
+  byId("viewToggle").textContent = on ? "Findings" : "Markdown";
+}
+
+// Storage is unavailable in sandboxed pages; the report works without it.
+const store = {
+  get(area, key) { try { return window[area].getItem(key); } catch (_) { return null; } },
+  set(area, key, value) { try { window[area].setItem(key, value); } catch (_) {} },
+  remove(area, key) { try { window[area].removeItem(key); } catch (_) {} }
+};
+const stateKey = "audit_state_" + location.pathname;
+const filterIds = ["searchBox", "sevFilter", "catFilter", "diffFilter", "sortBy"];
+
+function saveState() {
+  const keyOf = id => { const item = items.find(candidate => candidate.id === id); return item ? itemKey(item) : null; };
+  const active = document.activeElement;
+  store.set("sessionStorage", stateKey, JSON.stringify({
+    section, status,
+    open: keyOf(openId),
+    picked: [...picked].map(keyOf),
+    filters: Object.fromEntries(filterIds.filter(byId).map(id => [id, byId(id).value])),
+    states: Object.fromEntries(items.map(item => [itemKey(item), item.state])),
+    markdown: !byId("view-raw").hidden,
+    panel: byId("panel").classList.contains("show"),
+    focus: active ? active.dataset.key || active.id || "" : "",
+    scroll: window.scrollY || 0
+  }));
+}
+
+function restoreState() {
+  let saved = null;
+  try { saved = JSON.parse(store.get("sessionStorage", stateKey) || "null"); } catch (_) {}
+  store.remove("sessionStorage", stateKey);
+  if (!saved) return null;
+  const idOf = key => { const item = items.find(candidate => itemKey(candidate) === key); return item ? item.id : null; };
+  section = saved.section || "All";
+  status = saved.status || "";
+  openId = idOf(saved.open);
+  (saved.picked || []).map(idOf).filter(id => id !== null).forEach(id => picked.add(id));
+  for (const [id, value] of Object.entries(saved.filters || {})) if (byId(id)) byId(id).value = value;
+  if (byId("catFilter").selectedIndex < 0) byId("catFilter").value = "";
+  const before = saved.states || {};
+  justFixed = new Set(items.filter(item => item.state === "fixed" && before[itemKey(item)] && before[itemKey(item)] !== "fixed").map(item => item.id));
+  if (saved.panel) byId("panel").classList.add("show");
+  if (saved.markdown) showMarkdown(true);
+  return saved;
+}
+
+function initLiveRefresh() {
+  if (!canLive) return;
+  let reloading = false;
+  let inFlight = false;
+  let unchangedTicks = 0;
+  const triggerReload = () => {
+    if (reloading) return;
+    reloading = true;
+    saveState();
+    location.reload();
+  };
+  const pollHttp = async () => {
+    if (inFlight) return;
+    inFlight = true;
     try {
-      const savedY = Number(sessionStorage.getItem(scrollKey) || "0");
-      if (savedY > 0) {
-        sessionStorage.removeItem(scrollKey);
-        requestAnimationFrame(() => window.scrollTo(0, savedY));
+      const res = await fetch(location.href, { cache: "no-store" });
+      if (res.ok) {
+        const found = (await res.text()).match(/<meta\s+name="audit-render-hash"\s+content="([^"]+)"/i);
+        if (found && found[1] !== initialHash) { triggerReload(); return; }
       }
-      const rawUi = sessionStorage.getItem(uiStateKey);
-      if (rawUi) {
-        sessionStorage.removeItem(uiStateKey);
-        const st = JSON.parse(rawUi);
-        if (st && typeof st.q === "string") {
-          const si = document.getElementById("search");
-          if (si) { si.value = st.q; si.dispatchEvent(new Event("input")); }
-        }
-        if (st && Array.isArray(st.sel)) {
-          st.sel.forEach((num) => {
-            const cb = document.querySelector(`.item-select[data-num="${num}"]`);
-            if (cb && !cb.checked) { cb.checked = true; cb.dispatchEvent(new Event("change")); }
-          });
-        }
-      }
-    } catch (_) {}
-
-    if (!initialHash) return;
-    let reloading = false;
-    function triggerReload() {
-      if (reloading) return;
-      reloading = true;
-      try {
-        sessionStorage.setItem(scrollKey, String(window.scrollY || 0));
-        const si = document.getElementById("search");
-        const sel = [...document.querySelectorAll(".item-select:checked")].map((c) => c.dataset.num).filter(Boolean);
-        sessionStorage.setItem(uiStateKey, JSON.stringify({ q: si ? si.value : "", sel }));
-      } catch (_) {}
-      location.reload();
+    } catch (_) {
+      // The next tick tries again.
+    } finally {
+      inFlight = false;
     }
+    unchangedTicks += 1;
+  };
+  const pollFile = () => {
+    const s = document.createElement("script");
+    s.src = encodeURIComponent(liveJsName) + "?t=" + Date.now();
+    s.onload = () => {
+      s.remove();
+      if (window.__auditLiveHash && window.__auditLiveHash !== initialHash) triggerReload();
+    };
+    s.onerror = () => s.remove();
+    document.head.append(s);
+  };
+  const schedule = () => {
+    const delay = !isHttp ? 1500 : unchangedTicks >= 30 ? 15000 : unchangedTicks >= 10 ? 5000 : 2000;
+    setTimeout(() => {
+      if (!document.hidden && !reloading) (isHttp ? pollHttp : pollFile)();
+      if (!reloading) schedule();
+    }, delay);
+  };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) unchangedTicks = 0; });
+  schedule();
+}
 
-    let httpInFlight = false;
-    let unchangedTicks = 0;
-    async function pollHttp() {
-      if (httpInFlight) return;
-      httpInFlight = true;
-      try {
-        const res = await fetch(location.href, { cache: "no-store" });
-        if (!res.ok) return;
-        const txt = await res.text();
-        const m = txt.match(/<meta\\s+name="audit-render-hash"\\s+content="([^"]+)"/i);
-        if (m && m[1] && m[1] !== initialHash) { triggerReload(); return; }
-        unchangedTicks += 1;
-      } catch (_) {
-        unchangedTicks += 1;
-      } finally {
-        httpInFlight = false;
-      }
-    }
+[...new Set(items.map(item => item.category))].sort().forEach(name => byId("catFilter").append(el("option", { value: name }, name)));
+filterIds.filter(byId).forEach(id => byId(id).addEventListener("input", draw));
+byId("tabs").addEventListener("keydown", event => {
+  const names = ["All", "Bugs", "Refactoring", "Features"];
+  const at = names.indexOf(section);
+  const next = { ArrowRight: (at + 1) % 4, ArrowLeft: (at + 3) % 4, Home: 0, End: 3 }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  section = names[next];
+  draw();
+  document.querySelector('[data-key="tab-' + section + '"]').focus();
+});
+document.addEventListener("keydown", event => { if (event.key === "Escape") closePanel(); });
+byId("selectAllBtn").addEventListener("click", () => { visibleItems().forEach(item => picked.add(item.id)); draw(); });
+byId("copySelectedBtn").addEventListener("click", event => {
+  const numbers = items.filter(item => picked.has(item.id)).map(item => item.num).sort((a, b) => a - b);
+  copyFrom(event.currentTarget, numbers.join(" "), "Copied, paste in the terminal");
+});
+byId("clearSelectedBtn").addEventListener("click", () => { picked.clear(); draw(); });
+byId("themeToggle").addEventListener("click", () => {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  setTheme(theme);
+  store.set("localStorage", "audit_theme", theme);
+});
+byId("viewToggle").addEventListener("click", () => showMarkdown(byId("view-raw").hidden));
 
-    function pollFile() {
-      if (!liveJsName) return;
-      const s = document.createElement("script");
-      s.src = encodeURIComponent(liveJsName) + "?t=" + Date.now();
-      s.async = true;
-      s.onload = () => {
-        s.remove();
-        if (window.__auditLiveHash && window.__auditLiveHash !== initialHash) {
-          triggerReload();
-        }
-      };
-      s.onerror = () => { s.remove(); };
-      document.head.appendChild(s);
-    }
-
-    const isHttp = location.protocol === "http:" || location.protocol === "https:";
-    const isFile = location.protocol === "file:";
-    if (isHttp || (isFile && liveJsName)) {
-      const schedule = () => {
-        const delay = isHttp ? (unchangedTicks >= 30 ? 15000 : unchangedTicks >= 10 ? 5000 : 2000) : 1500;
-        setTimeout(() => {
-          if (!document.hidden && !reloading) {
-            if (isHttp) pollHttp();
-            else pollFile();
-          }
-          if (!reloading) schedule();
-        }, delay);
-      };
-      document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) unchangedTicks = 0;
-      });
-      schedule();
-    }
-  })();
+setTheme(store.get("localStorage", "audit_theme") === "dark" ? "dark" : "light");
+const restored = restoreState();
+if (openId === null && items.length) openId = visibleItems().length ? visibleItems()[0].id : items[0].id;
+draw();
+if (restored) {
+  const focusTarget = restored.focus && (document.querySelector('[data-key="' + CSS.escape(restored.focus) + '"]') || byId(restored.focus));
+  if (focusTarget) focusTarget.focus({ preventScroll: true });
+  window.scrollTo(0, restored.scroll || 0);
+}
+if (justFixed.size) {
+  announce(items.filter(item => justFixed.has(item.id)).map(item => "Finding " + item.num + " fixed").join(", "));
+  setTimeout(() => {
+    const working = items.find(item => item.state === "working");
+    if (working && justFixed.has(openId)) openId = working.id;
+    justFixed = new Set();
+    draw();
+  }, 1600);
+}
+initLiveRefresh();
 """
 
 
-def render_html(report: AuditReport, raw_markdown: str = "", *, live_js_name: str = "") -> str:
-    all_items = [item for sec in SECTION_NAMES for item in report.sections[sec]]
-    total = len(all_items)
-    done_n = sum(1 for i in all_items if i.done)
-    open_n = total - done_n
-    p_counts = {lvl: sum(1 for i in all_items if i.sev == lvl) for lvl in ("P0", "P1", "P2", "P3")}
-    bugs_n = len(report.sections["Bugs"])
-    ref_n = len(report.sections["Refactoring"])
-    feat_n = len(report.sections["Features"])
-    gaps_n = sum(1 for i in report.sections["Features"] if i.category.lower() == "gap")
-    pure_feat_n = feat_n - gaps_n
-    total_progress = (
-        f'{total} findings <span style="color:var(--green);font-weight:500;">({done_n} done · {open_n} open)</span>'
-        if done_n
-        else f"{total} findings"
-    )
+def _long_date(iso: str) -> str:
+    """2026-12-10 -> 10 December 2026; anything else is returned unchanged."""
+    try:
+        d = date.fromisoformat(iso)
+    except ValueError:
+        return iso
+    return f"{d.day} {d:%B} {d.year}"
 
-    categories = sorted({i.category for i in all_items if i.category})
-    cat_options = ['<option value="ALL">All categories</option>'] + [
-        f'<option value="{html.escape(c)}">{html.escape(c)}</option>' for c in categories
-    ]
-    cat_options_html = "".join(cat_options)
 
-    compact_sections = "".join(
-        _render_section_compact(sec, report.sections[sec], report.section_notes.get(sec, ""))
-        for sec in SECTION_NAMES
-    )
-    detailed_sections = "".join(
-        _render_section_detailed(sec, report.sections[sec], report.section_notes.get(sec, ""))
-        for sec in SECTION_NAMES
-    )
+def _finding_state(item: Finding) -> str:
+    """Map a finding onto the four states the page shows."""
+    if item.done:
+        return "fixed"
+    if item.in_progress:
+        return "working"
+    last_note = item.note.rsplit(" · ", 1)[-1].lower()
+    return "skipped" if last_note.startswith(("not actioned", "blocked")) else "waiting"
 
-    quick_html = (
-        f'<div class="quick-banner">⚡ {html.escape(report.quick_banner)}</div>'
-        if report.quick_banner
-        else ""
-    )
 
-    diff_filter_html = (
-        '    <div class="segmented" role="group" aria-label="Diff filter">\n'
-        '      <button type="button" class="active" aria-pressed="true" data-diff-filter="ALL">All</button>\n'
-        '      <button type="button" aria-pressed="false" data-diff-filter="NEW">New</button>\n'
-        '      <button type="button" aria-pressed="false" data-diff-filter="PERSISTING">Persisting</button>\n'
-        '      <button type="button" aria-pressed="false" data-diff-filter="RESOLVED">Resolved</button>\n'
-        "    </div>\n"
-        if report.compare_summary
-        else ""
-    )
+def _page_item(idx: int, item: Finding) -> dict[str, object]:
+    # The page's own headings already say "What was fixed" / "Why it was not fixed".
+    note = re.sub(r"^(?:Fixed|Not actioned|Blocked):\s*", "", item.note, flags=re.IGNORECASE)
+    return {
+        "id": idx,
+        "num": item.num,
+        "section": item.section,
+        "sev": item.sev,
+        "category": item.category,
+        "title": item.title,
+        "what": item.what,
+        "why": item.why,
+        "location": item.location,
+        "note": note,
+        "completed": _long_date(item.completed_date),
+        "diff": item.diff_status,
+        "state": _finding_state(item),
+    }
 
-    resolved_since_html = _render_resolved_since(report.compare_resolved_items)
 
-    meta_parts = []
-    if report.focus:
-        meta_parts.append(f'Focus: <span class="term-code">{html.escape(report.focus)}</span>')
-    if report.security_detail:
-        meta_parts.append(
-            f'Security: <span class="term-code">{html.escape(report.security_detail)}</span>'
-        )
-    if report.compare_summary:
-        meta_parts.append(
-            f'Diff: <span class="term-code">{html.escape(report.compare_summary)}</span>'
-        )
-    meta_html = " · ".join(meta_parts) if meta_parts else "Full codebase audit"
-
-    source_display = report.source_path or "docs/audits/audit.md"
-    codebase_name = _infer_codebase_name(report.source_path)
-    display_title = report.title
-    if codebase_name and codebase_name.lower() not in display_title.lower():
-        display_title = f"{codebase_name} — {display_title}"
-    title_esc = html.escape(display_title)
-
-    render_hash = hashlib.sha256((raw_markdown or "").encode("utf-8")).hexdigest()[:16]
-    validated_live_js = live_js_name if re.fullmatch(r"[A-Za-z0-9._-]+\.live\.js", live_js_name or "") else ""
-    safe_live_js_literal = (
-        json.dumps(validated_live_js)[1:-1]
+def _json_for_html(value: object) -> str:
+    """JSON that cannot close, or open, a tag when placed inside a <script> element."""
+    return (
+        json.dumps(value, ensure_ascii=False)
         .replace("<", "\\u003c")
         .replace(">", "\\u003e")
         .replace("&", "\\u0026")
     )
-    script_js = (
-        REPORT_JS.replace("__TOTAL_FINDINGS__", str(total))
-        .replace("__RENDER_HASH__", render_hash)
-        .replace("__LIVE_JS_NAME__", safe_live_js_literal)
+
+
+def _render_resolved_since(items: list[Finding]) -> str:
+    """Findings from the compared audit that are no longer reported at all."""
+    if not items:
+        return ""
+    rows = "".join(
+        f'<li><span class="pri {html.escape(i.sev)}">{html.escape(i.sev)}</span> {html.escape(i.title)}'
+        f' <span class="path">{html.escape(i.location)}</span></li>'
+        for i in items
+    )
+    return (
+        f'<details class="resolved-since"><summary>Resolved since previous audit ({len(items)})</summary>'
+        f"<ul>{rows}</ul></details>"
     )
 
+
+def render_html(report: AuditReport, raw_markdown: str = "", *, live_js_name: str = "") -> str:
+    all_items = sorted(
+        (item for sec in SECTION_NAMES for item in report.sections[sec]), key=lambda i: i.num
+    )
+    codebase_name = _infer_codebase_name(report.source_path)
+    tab_title = report.title
+    if codebase_name and codebase_name.lower() not in tab_title.lower():
+        tab_title = f"{codebase_name} — {tab_title}"
+    heading = f"{codebase_name}: codebase audit" if codebase_name else report.title
+
+    data = {
+        "date": _long_date(_infer_audit_date(report)),
+        "compare": report.compare_summary,
+        "notes": report.section_notes,
+        "items": [_page_item(idx, item) for idx, item in enumerate(all_items)],
+    }
+    banner = f'<p class="banner">{html.escape(report.quick_banner)}</p>' if report.quick_banner else ""
+    diff_filter = (
+        '<select id="diffFilter" aria-label="Change since previous audit"><option value="">All changes</option>'
+        '<option value="NEW">New</option><option value="PERSISTING">Still open</option>'
+        '<option value="RESOLVED">Resolved</option></select>'
+        if report.compare_summary
+        else ""
+    )
+
+    render_hash = hashlib.sha256((raw_markdown or "").encode("utf-8")).hexdigest()[:16]
+    validated_live_js = live_js_name if re.fullmatch(r"[A-Za-z0-9._-]+\.live\.js", live_js_name or "") else ""
+    script_js = REPORT_JS.replace("__RENDER_HASH__", render_hash).replace("__LIVE_JS_NAME__", validated_live_js)
+
     return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="audit-render-hash" content="{render_hash}" />
-<title>{title_esc}</title>
+<title>{html.escape(tab_title)}</title>
 <style>
 {REPORT_CSS}</style>
 </head>
 <body>
-
-<div class="page-header">
-  <div class="title-block">
-    <h1>{title_esc}</h1>
-    <p>Companion HTML report for <code>{html.escape(source_display)}</code></p>
-  </div>
-
-  <div class="controls">
-    <input class="search-input" id="searchBox" type="search" placeholder="Filter findings / files..." aria-label="Filter findings" />
-
-    <div class="segmented" role="group" aria-label="Severity filter">
-      <button type="button" class="active" aria-pressed="true" data-sev-filter="ALL">All</button>
-      <button type="button" aria-pressed="false" data-sev-filter="P0">P0</button>
-      <button type="button" aria-pressed="false" data-sev-filter="P1">P1</button>
-      <button type="button" aria-pressed="false" data-sev-filter="P2">P2</button>
-      <button type="button" aria-pressed="false" data-sev-filter="P3">P3</button>
+<div class="wrap">
+  <header>
+    <div class="hgroup"><h1>{html.escape(heading)}</h1><p id="summary"></p></div>
+    <button type="button" class="btn" id="viewToggle">Markdown</button>
+    <button type="button" class="btn" id="themeToggle">Dark theme</button>
+  </header>
+  {banner}
+  <main id="report">
+    <section class="progress" aria-label="Progress"><div class="counts" id="counts"></div><div class="blocks" id="blocks" aria-hidden="true"></div></section>
+    <div class="bar">
+      <div class="tabs" role="tablist" aria-label="Type of finding" id="tabs"></div>
+      <input id="searchBox" type="search" placeholder="Search findings or files" aria-label="Search findings" />
+      <select id="sevFilter" aria-label="Priority"><option value="">All priorities</option><option value="P0">P0 Critical</option><option value="P1">P1 High</option><option value="P2">P2 Medium</option><option value="P3">P3 Low</option></select>
+      <select id="catFilter" aria-label="Category"><option value="">All categories</option></select>
+      {diff_filter}
+      <select id="sortBy" aria-label="Order"><option value="live">Being fixed first</option><option value="num">By number</option><option value="sev">By priority</option><option value="cat">By category</option><option value="loc">By file</option></select>
     </div>
-
-    <div class="segmented" role="group" aria-label="Status filter">
-      <button type="button" class="active" aria-pressed="true" data-status-filter="ALL">All</button>
-      <button type="button" aria-pressed="false" data-status-filter="OPEN">Open</button>
-      <button type="button" aria-pressed="false" data-status-filter="DONE">Done</button>
-    </div>
-
-    <div class="segmented" role="group" aria-label="Section filter">
-      <button type="button" class="active" aria-pressed="true" data-sec-filter="ALL">All</button>
-      <button type="button" aria-pressed="false" data-sec-filter="Bugs">Bugs</button>
-      <button type="button" aria-pressed="false" data-sec-filter="Refactoring">Refactor</button>
-      <button type="button" aria-pressed="false" data-sec-filter="Features">Features</button>
-    </div>
-
-    <select class="cat-select" id="catFilter" aria-label="Category filter">{cat_options_html}</select>
-{diff_filter_html}    <button type="button" class="reset-btn hidden" id="resetFiltersBtn">Reset filters</button>
-    <div class="segmented" role="tablist" aria-label="Layout view">
-      <button type="button" role="tab" id="tab-compact" aria-selected="true" aria-controls="view-compact" tabindex="0" class="active" data-view="compact">Compact</button>
-      <button type="button" role="tab" id="tab-detailed" aria-selected="false" aria-controls="view-detailed" tabindex="-1" data-view="detailed">Detailed</button>
-      <button type="button" role="tab" id="tab-raw" aria-selected="false" aria-controls="view-raw" tabindex="-1" data-view="raw">Markdown</button>
-    </div>
-
-    <div class="segmented" role="group" aria-label="Terminal width">
-      <button type="button" aria-pressed="false" data-width="w-100">100</button>
-      <button type="button" aria-pressed="false" data-width="w-120">120</button>
-      <button type="button" class="active" aria-pressed="true" data-width="w-140">140</button>
-    </div>
-
-    <div class="segmented" role="group" aria-label="Color theme">
-      <button type="button" class="active" aria-pressed="true" data-theme-toggle="dark">Dark</button>
-      <button type="button" aria-pressed="false" data-theme-toggle="light">Light</button>
-    </div>
-  </div>
+    <div class="cols"><div class="list" id="list" role="tabpanel" aria-label="Findings"></div><aside class="panel" id="panel" aria-label="Finding details"></aside></div>
+    {_render_resolved_since(report.compare_resolved_items)}
+  </main>
+  <noscript><p class="banner">This report needs JavaScript. The same findings are in the markdown file beside it.</p></noscript>
+  <pre id="view-raw" tabindex="0" aria-label="Markdown source" hidden>{html.escape(raw_markdown)}</pre>
 </div>
-
-<div id="srAnnouncer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
-
-<div class="terminal-wrap w-140" id="termWrap">
-  <div class="terminal">
-    <div class="term-chrome">
-      <div class="dots">
-        <span class="dot r"></span>
-        <span class="dot y"></span>
-        <span class="dot g"></span>
-        <span style="margin-left: 8px;">/atlas/audit — {title_esc}</span>
-      </div>
-      <span id="chromeMeta" aria-live="polite">{total} findings · Compact 5-col Table</span>
-    </div>
-
-    <div class="term-body">
-      <div class="term-header-line">📄 Source: <span class="term-code">{html.escape(source_display)}</span></div>
-      <div class="term-meta">{meta_html}</div>
-      {quick_html}
-
-      <div class="scorecard">
-        <div class="score-cell">
-          <div class="score-label">Total</div>
-          <div class="score-val">{total_progress}</div>
-        </div>
-        <div class="score-cell">
-          <div class="score-label">By Priority</div>
-          <div class="score-val"><span style="color:var(--red)">{p_counts['P0']} P0</span> · <span style="color:var(--orange)">{p_counts['P1']} P1</span> · <span style="color:var(--yellow)">{p_counts['P2']} P2</span> · <span style="color:var(--p3-text)">{p_counts['P3']} P3</span></div>
-        </div>
-        <div class="score-cell">
-          <div class="score-label">Bugs / Refactor</div>
-          <div class="score-val">{bugs_n} / {ref_n}</div>
-        </div>
-        <div class="score-cell">
-          <div class="score-label">Features</div>
-          <div class="score-val">{feat_n} ({gaps_n} Gaps · {pure_feat_n} Feat)</div>
-        </div>
-      </div>
-
-      <div id="view-compact" role="tabpanel" aria-labelledby="tab-compact">
-        {compact_sections}
-      </div>
-
-      <div id="view-detailed" role="tabpanel" aria-labelledby="tab-detailed" class="hidden">
-        {detailed_sections}
-      </div>
-
-      <div id="view-raw" role="tabpanel" aria-labelledby="tab-raw" tabindex="0" class="hidden">
-        <pre class="raw-md">{html.escape(raw_markdown)}</pre>
-      </div>
-
-      <div class="empty-sec hidden" id="noMatchesState">No matching findings.</div>
-
-      {resolved_since_html}
-
-      <div class="quote-hint">
-        Reply in the terminal with group selections, specific item numbers (e.g. <span class="term-code">1 3 5</span>), or <span class="term-code">none</span> to close without acting.
-      </div>
-    </div>
-  </div><!-- .terminal -->
-
-  <div class="selection-bar hidden" id="selectionBar">
-    <span id="selectionSummary">0 selected</span>
-    <div class="selection-bar-actions">
-      <button type="button" id="copySelectedBtn">Copy IDs</button>
-      <button type="button" id="clearSelectedBtn">Clear</button>
-    </div>
-  </div>
-</div>
-
+<div class="sel" id="selectionBar" hidden><span id="selectionSummary"></span><button type="button" id="copySelectedBtn">Copy numbers</button><button type="button" id="selectAllBtn">Select all shown</button><button type="button" id="clearSelectedBtn">Clear</button></div>
+<div class="sr-only" aria-live="polite" id="srAnnouncer"></div>
+<script type="application/json" id="auditData">{_json_for_html(data)}</script>
 <script>
 {script_js}</script>
 </body>
