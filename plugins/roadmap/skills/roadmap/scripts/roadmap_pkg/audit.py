@@ -1014,8 +1014,10 @@ def merge_and_push_audit_branch(
 
     with roadmap_lock(roadmap_path):
         cur_branch = _git_output(repo_root, ["rev-parse", "--abbrev-ref", "HEAD"]).strip()
-        if cur_branch == target_branch and _git_output(repo_root, ["status", "--porcelain"]).strip():
-            subprocess.run([git_exe(), "-C", str(repo_root), "add", "-A"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Never commit the lock held right now: Windows cannot read it, or check out a branch that lacks it.
+        leftovers = ["--", ".", ":(exclude).roadmap/merge.lock"]
+        if cur_branch == target_branch and _git_output(repo_root, ["status", "--porcelain", "-uall", *leftovers]).strip():
+            subprocess.run([git_exe(), "-C", str(repo_root), "add", "-A", *leftovers], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             c_res = subprocess.run(
                 [git_exe(), "-C", str(repo_root), "commit", "-m", f"chore(audit): save audit artifacts from {target_branch}"],
                 stdout=subprocess.PIPE,

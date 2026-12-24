@@ -7,10 +7,12 @@ These run on every OS in the CI matrix and need nothing but the stdlib. When the
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
 import unittest
+from pathlib import Path
 
 from _support import (
     MARKETPLACE_JSON,
@@ -151,12 +153,19 @@ class SkillPackagingTests(unittest.TestCase):
             self.assertIn(rel, files)
 
     def test_markdown_links_resolve(self) -> None:
+        # A gitignored target exists on the author's machine only, so check what git ships.
+        listed = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+            cwd=REPO_ROOT, capture_output=True, text=True, encoding="utf-8", check=True,
+        ).stdout.splitlines()
+        shipped = {REPO_ROOT / p for p in listed}
+        shipped |= {parent for p in shipped for parent in p.parents}
         for md in [REPO_ROOT / "README.md", REPO_ROOT / "AGENTS.md", *(REPO_ROOT / "docs").glob("*.md"), *SKILL_DIR.rglob("*.md")]:
             text = md.read_text(encoding="utf-8")
             for target in re.findall(r"\]\(([^)\s#]+)\)", text) + re.findall(r'<img src="([^"]+)"', text):
                 if re.match(r"^[a-z]+://|^mailto:", target):
                     continue
-                self.assertTrue((md.parent / target).exists(), f"{md.relative_to(REPO_ROOT)} links to missing {target}")
+                self.assertIn(Path(os.path.normpath(md.parent / target)), shipped, f"{md.relative_to(REPO_ROOT)} links to missing {target}")
 
 
 @unittest.skipUnless(shutil.which("claude"), "claude CLI not installed")

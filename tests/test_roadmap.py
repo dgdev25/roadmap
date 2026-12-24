@@ -2179,6 +2179,7 @@ class PlanApprovalGateTests(unittest.TestCase):
             return res
 
         with mock.patch.object(runner_mod.sys, "platform", "win32"), \
+             mock.patch.object(runner_mod, "which_safe", return_value="taskkill"), \
              mock.patch.object(runner_mod, "_pid_is_alive", return_value=True), \
              mock.patch.object(runner_mod.subprocess, "run", side_effect=fake_run):
             self.assertTrue(runner_mod._terminate_pid(12345, group=True))
@@ -2702,6 +2703,9 @@ class AuditLoopTests(unittest.TestCase):
         self.assertEqual(cur_br, def_br)
         self.assertTrue((self.repo / "fix.txt").exists())
         self.assertFalse(audit_mod.get_audit_branch_status(self.rm)["exists"])
+        # The lock held during the merge must never be committed: Windows cannot switch branches over it.
+        tracked = subprocess.check_output(["git", "log", "--all", "--name-only", "--format="], cwd=self.repo, text=True)
+        self.assertNotIn("merge.lock", tracked)
         remote_head = subprocess.check_output(["git", "rev-parse", f"refs/heads/{def_br}"], cwd=bare, text=True).strip()
         local_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
         self.assertEqual(remote_head, local_head)

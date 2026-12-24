@@ -164,6 +164,8 @@ def _with_csp_nonce(html_str: str, nonce: str) -> str:
 def _hashed_inline_csp(html_str: str) -> str:
     """Policy for a static HTML file: allow exactly its own inline <script>/<style> blocks by hash."""
     hashes: dict[str, list[str]] = {"script": [], "style": []}
+    # Browsers turn CRLF into LF before hashing, and Python writes CRLF files on Windows.
+    html_str = html_str.replace("\r\n", "\n").replace("\r", "\n")
     for m in _INLINE_BLOCK_RE.finditer(html_str):
         digest = base64.b64encode(hashlib.sha256(m.group(2).encode("utf-8")).digest()).decode("ascii")
         hashes[m.group(1).lower()].append(f"'sha256-{digest}'")

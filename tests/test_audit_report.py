@@ -9,7 +9,13 @@ import sys
 import unittest
 from pathlib import Path
 
+from _support import SCRIPT_PATH
+
 RENDERER = Path(__file__).resolve().parents[1] / "plugins/roadmap/skills/roadmap/audit/scripts/render_audit_html.py"
+
+
+if str(SCRIPT_PATH.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_PATH.parent))
 
 
 def load_renderer():
@@ -121,6 +127,12 @@ class AuditReportTests(unittest.TestCase):
         self.assertIn("Resolved since previous audit (1)", out)
         self.assertIn("Gone &lt;svg onload=alert(1)&gt;", out)
         self.assertNotIn("<svg onload", out)
+
+    def test_board_policy_matches_what_browsers_hash_on_windows(self) -> None:
+        from roadmap_pkg.server import _hashed_inline_csp
+
+        out = self.render(STATES_MD)
+        self.assertEqual(_hashed_inline_csp(out.replace("\n", "\r\n")), _hashed_inline_csp(out))
 
     def test_page_has_no_inline_handlers_or_outside_requests(self) -> None:
         out = self.render(STATES_MD)

@@ -100,7 +100,8 @@ class AuditRun4SecurityTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("render_audit_html_mod", renderer_path)
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        with mock.patch.dict(sys.modules, {spec.name: mod}):  # dataclasses look their module up here
+            spec.loader.exec_module(mod)
 
         report = mod.parse_audit_markdown("# Codebase Audit — demo — 2026-12-16\n\n## Bugs\nNone found.\n")
         bad_html = mod.render_html(report, raw_markdown="# test", live_js_name="audit-2026-04-01.js#.live.js")
