@@ -2974,7 +2974,7 @@ class ArchivedTicketTests(unittest.TestCase):
         script = (
             "import sys, time; "
             "print('exec npx vitest run tests/unit/sample.test.ts', flush=True); "
-            "time.sleep(0.95); "
+            "time.sleep(3.6); "
             "print('succeeded in 950ms', flush=True)"
         )
         proc = subprocess.Popen(
@@ -2989,7 +2989,7 @@ class ArchivedTicketTests(unittest.TestCase):
             "codex",
             buf,
             stage_label="Builder: codex",
-            stage_timeout=1,
+            stage_timeout=4,  # the warning comes at 3.2s, so a busy machine has 0.4s to spare either way
             heartbeat_sec=0.35,
             captured_lines=captured,
         )
