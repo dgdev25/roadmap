@@ -183,14 +183,6 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bo
         if dirty_lines:
             if not auto_commit:
                 return False, f"Worktree {wt} has uncommitted changes ({len(dirty_lines)} path(s)); commit or stash them before finishing."
-            # Remove ignored agent runtime dirs first so they are never staged
-            for pref in IGNORED_WORKTREE_PREFIXES:
-                r_dir = wt / pref.rstrip("/")
-                if r_dir.exists() and not r_dir.is_symlink():
-                    try:
-                        shutil.rmtree(r_dir)
-                    except OSError:
-                        pass
             add_res = subprocess.run(
                 [git_exe(), "-C", str(wt), "add", "-A"],
                 stdout=subprocess.PIPE,
@@ -200,6 +192,17 @@ def merge_and_cleanup_worktree(repo_root: Path, item_id: str, *, auto_commit: bo
             )
             if add_res.returncode != 0:
                 return False, f"Failed to stage worktree changes for {item_id}: {(add_res.stderr or add_res.stdout).strip()}"
+            # Unstage agent runtime files. Deleting them instead would commit the deletion of any the project tracks.
+            leave_out = [*(pref.rstrip("/") for pref in IGNORED_WORKTREE_PREFIXES), ":(glob)ruvector.db*", ":(glob)agentdb.rvf*"]
+            reset_res = subprocess.run(
+                [git_exe(), "-C", str(wt), "reset", "-q", "--", *leave_out],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace",
+                check=False,
+            )
+            if reset_res.returncode != 0:
+                return False, f"Failed to leave agent files out of the commit for {item_id}: {(reset_res.stderr or reset_res.stdout).strip()}"
             c_res = subprocess.run(
                 [git_exe(), "-C", str(wt), "commit", "-m", f"chore(roadmap): auto-commit worktree changes for {item_id}"],
                 stdout=subprocess.PIPE,

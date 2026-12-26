@@ -5,7 +5,6 @@ from __future__ import annotations
 import datetime
 import json
 import os
-import re
 import shutil
 import signal
 import socket
@@ -38,7 +37,7 @@ from .git_ops import (
     worktree_branch_for,
     worktree_path_for,
 )
-from .parser import RoadmapItem, _extract_structured_sections, parse_roadmap, set_item_status
+from .parser import RoadmapItem, _extract_structured_sections, _one_line, parse_roadmap, set_item_status
 from .streaming import (  # noqa: F401
     _describe_active_child,
     _extract_heavy_step_label,
@@ -50,7 +49,7 @@ from .streaming import (  # noqa: F401
 )
 from .ticket_artifacts import (  # noqa: F401
     _APPROVED_LINE_RE,
-    _PLAN_APPROVED_LINE_RE,
+    _PLAN_DECISION_LINE_RE,
     _RESUMABLE_STOPPED_STATES,
     _STAGE_ORDER,
     _extract_plan_question,
@@ -1249,7 +1248,7 @@ def resume_ticket(roadmap_path: Path, item_id: str, action: str, message: str) -
     else:
         tag = "APPROVED" if action == "approve" else "FEEDBACK"
         note = message.strip() or ("Approved — proceed with full implementation and verification." if action == "approve" else "Please address requested changes and re-run.")
-    safe_note = re.sub(r"[\r\n]+", " ", note).strip()
+    safe_note = _one_line(note)
     fb_path = feedback_path_for(roadmap_path, item.id)
     fb_path.parent.mkdir(parents=True, exist_ok=True)
     _ensure_safe_target(fb_path, fb_path.parent)

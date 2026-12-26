@@ -271,7 +271,7 @@ def _requires_mockup_first(item: RoadmapItem, cfg: dict | None = None) -> bool:
 
 
 _APPROVED_LINE_RE = re.compile(r"^- \[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\] \[APPROVED\](?:\s|$)", re.MULTILINE)
-_PLAN_APPROVED_LINE_RE = re.compile(r"^- \[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\] \[PLAN APPROVED\](?:\s|$)", re.MULTILINE)
+_PLAN_DECISION_LINE_RE = re.compile(r"^- \[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\] \[PLAN (APPROVED|FEEDBACK)\](?:\s|$)", re.MULTILINE)
 
 
 def _has_human_approval(roadmap_path: Path, item_id: str) -> bool:
@@ -322,11 +322,13 @@ def _extract_plan_question(plan_path: Path) -> str:
 
 
 def _has_plan_approval(roadmap_path: Path, item_id: str) -> bool:
+    """Whether the latest decision on the plan is an approval: feedback after one means a new plan."""
     fb_path = feedback_path_for(roadmap_path, item_id)
     if not fb_path.exists() or fb_path.is_symlink():
         return False
     try:
-        return bool(_PLAN_APPROVED_LINE_RE.search(fb_path.read_text(encoding="utf-8", errors="replace")))
+        decisions = _PLAN_DECISION_LINE_RE.findall(fb_path.read_text(encoding="utf-8", errors="replace"))
+        return bool(decisions) and decisions[-1] == "APPROVED"
     except OSError:
         return False
 

@@ -2582,7 +2582,7 @@ class AuditLoopTests(unittest.TestCase):
                 content = (
                     "# Codebase Audit\n\n"
                     "## Bugs\n\n"
-                    "No surviving bugs found.\n"
+                    "None found.\n"
                 )
             script = (
                 "import pathlib, sys; "

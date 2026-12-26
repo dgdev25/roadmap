@@ -671,6 +671,11 @@ def _split_file_loc_list(raw: str) -> list[str]:
     return out
 
 
+def _one_line(value: object) -> str:
+    """Join text onto one line. splitlines() is what the parser splits on, so nothing can start a new ticket."""
+    return " ".join(part.strip() for part in str(value).splitlines() if part.strip())
+
+
 def _clean_display_title(title: str) -> tuple[str, list[str]]:
     """Strip trailing `(path/to/file.ext:line, ...)` code locations from a ticket title for clean display."""
     t = (title or "").strip()
@@ -849,7 +854,7 @@ def add_roadmap_ticket(
         parts: list[str] = [f"- [{marker}] `{new_id}` {clean_title}"]
         clean_tags: list[str] = []
         for t in tags or []:
-            tok = re.sub(r"[\[\]\r\n]+", "", str(t)).strip()
+            tok = re.sub(r"[\[\]]+", "", _one_line(t)).strip()
             if tok and tok not in clean_tags:
                 clean_tags.append(tok)
                 parts.append(f"[{tok}]")
@@ -864,17 +869,17 @@ def add_roadmap_ticket(
 
         ticket_lines = [" ".join(parts)]
         if story and str(story).strip():
-            ticket_lines.append(f"  - **Story:** {re.sub(r'[\\r\\n]+', ' ', str(story)).strip()}")
+            ticket_lines.append(f"  - **Story:** {_one_line(story)}")
         if technical_context and str(technical_context).strip():
-            ticket_lines.append(f"  - **Technical Context:** {re.sub(r'[\\r\\n]+', ' ', str(technical_context)).strip()}")
+            ticket_lines.append(f"  - **Technical Context:** {_one_line(technical_context)}")
         if files:
-            clean_files = [re.sub(r"[`\r\n]+", "", str(f)).strip() for f in files if str(f).strip()]
+            clean_files = [name for f in files if (name := _one_line(f).replace("`", "").strip())]
             if clean_files:
                 ticket_lines.append("  - **Files:** " + ", ".join(f"`{f}`" for f in clean_files))
         if verify and str(verify).strip():
-            ticket_lines.append(f"  - **Verify:** {re.sub(r'[\\r\\n]+', ' ', str(verify)).strip()}")
+            ticket_lines.append(f"  - **Verify:** {_one_line(verify)}")
         if guardrails and str(guardrails).strip():
-            ticket_lines.append(f"  - **Guardrails:** {re.sub(r'[\\r\\n]+', ' ', str(guardrails)).strip()}")
+            ticket_lines.append(f"  - **Guardrails:** {_one_line(guardrails)}")
         if clean_notes:
             ticket_lines.append(f"  - {clean_notes}")
         ticket_block = "\n".join(ticket_lines)
@@ -970,7 +975,7 @@ def update_roadmap_ticket(
         use_tags = item.tags if tags is None else tags
         clean_tags: list[str] = []
         for t in use_tags:
-            tok = re.sub(r"[\[\]\r\n]+", "", str(t)).strip()
+            tok = re.sub(r"[\[\]]+", "", _one_line(t)).strip()
             if tok and tok.lower() != "depends" and not tok.lower().startswith("depends:") and tok not in clean_tags:
                 clean_tags.append(tok)
 
@@ -1005,16 +1010,16 @@ def update_roadmap_ticket(
         # Optionally update or insert structured detail bullets directly below the ticket line
         field_updates: list[tuple[str, str | None]] = []
         if story is not None:
-            field_updates.append(("Story", re.sub(r"[\r\n]+", " ", str(story)).strip()))
+            field_updates.append(("Story", _one_line(story)))
         if technical_context is not None:
-            field_updates.append(("Technical Context", re.sub(r"[\r\n]+", " ", str(technical_context)).strip()))
+            field_updates.append(("Technical Context", _one_line(technical_context)))
         if files is not None:
-            clean_files = [re.sub(r"[`\r\n]+", "", str(f)).strip() for f in files if str(f).strip()]
+            clean_files = [name for f in files if (name := _one_line(f).replace("`", "").strip())]
             field_updates.append(("Files", ", ".join(f"`{f}`" for f in clean_files)))
         if verify is not None:
-            field_updates.append(("Verify", re.sub(r"[\r\n]+", " ", str(verify)).strip()))
+            field_updates.append(("Verify", _one_line(verify)))
         if guardrails is not None:
-            field_updates.append(("Guardrails", re.sub(r"[\r\n]+", " ", str(guardrails)).strip()))
+            field_updates.append(("Guardrails", _one_line(guardrails)))
 
         if field_updates:
             end_idx = idx + 1

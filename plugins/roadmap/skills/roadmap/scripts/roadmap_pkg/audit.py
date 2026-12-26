@@ -28,6 +28,7 @@ from .git_ops import (
 from .parser import (
     RoadmapItem,
     _clean_display_title,
+    _one_line,
     _split_file_loc_list,
     next_ticket_prefix_and_num,
     parse_roadmap,
@@ -147,6 +148,32 @@ def _audit_finding_signature(findings: list[dict], *, only_open: bool = False) -
         ))
     rows.sort()
     return tuple(rows)
+
+
+_SCOPE_HEADINGS = {"bugs": "Bugs", "refactor": "Refactoring", "features": "Features"}
+
+
+def _audit_report_is_clean(text: str, scope: list[str]) -> bool:
+    """Whether a report without readable findings really says so, rather than being in a format we cannot read."""
+    if re.search(r"^\s*[-*]\s+\[[ ~]\]", text, re.MULTILINE):
+        return False
+    sections = [(m[1].strip(), m[2].strip()) for m in re.finditer(r"^## (.+?)$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)]
+    for name in scope:
+        bodies = [body for heading, body in sections if heading == _SCOPE_HEADINGS.get(name, name)]
+        if not bodies or not all(re.fullmatch(r"[*_]*none found\.?[*_]*", body, re.IGNORECASE) for body in bodies):
+            return False
+    return bool(scope)
+
+
+def _report_times(*roots: Path) -> dict[Path, int]:
+    return {p: p.stat().st_mtime_ns for root in roots for p in (root / "docs" / "audits").glob("audit-*.md") if not p.is_symlink()}
+
+
+def _report_written_since(before: dict[Path, int], target: Path, *roots: Path) -> Path | None:
+    """The report this pass wrote. An older one says nothing about the code as it is now."""
+    now = _report_times(*roots)
+    fresh = [p for p in now if now[p] != before.get(p)]
+    return target if target in fresh else max(fresh, key=lambda p: now[p], default=None)
 
 
 def _next_audit_target_path(repo_root: Path) -> Path:
@@ -580,7 +607,7 @@ def _format_audit_ticket_lines(f: dict, nid: str, *, status: str, date_tag: str,
         out.append(f"  - Impact: {f['why']}")
     all_locs: list[str] = []
     seen_locs: set[str] = set()
-    for loc_tok in _split_file_loc_list(f.get("location") or "") + title_locs:
+    for loc_tok in _split_file_loc_list(_one_line(f.get("location") or "")) + title_locs:
         if loc_tok.lower() not in seen_locs:
             all_locs.append(loc_tok)
             seen_locs.add(loc_tok.lower())
@@ -620,19 +647,20 @@ def sync_audit_loop_findings_to_roadmap(
 
     with roadmap_lock(resolved_rm):
         items = parse_roadmap(resolved_rm)
-        existing_titles = [
-            re.sub(r"\s*\(\d{4}-\d{2}-\d{2}(?:,\s*[0-9a-f]{7,40})?\)\s*$", "", _clean_display_title(it.title)[0]).strip().lower()
-            for it in items if it.title
-        ]
+        open_titles = {_norm_audit_title(it.title) for it in items if it.title and it.status not in _CLOSED_STATUSES}
+        all_titles = open_titles | {_norm_audit_title(it.title) for it in items if it.title}
+        added: set[tuple[str, str]] = set()
         selected: list[tuple[dict, str]] = []
         for f in findings:
             is_fixed = bool(f.get("done"))
             if not is_fixed and not include_open:
                 continue
-            ct = _clean_display_title(str(f.get("title") or ""))[0].strip().lower()
-            if not ct or any(ct == et or ct in et or et in ct for et in existing_titles):
+            ct = _norm_audit_title(str(f.get("title") or ""))
+            key = (ct, str(f.get("location") or ""))
+            # An open finding that matches a finished ticket has come back, so it gets a new one.
+            if not ct or key in added or ct in (all_titles if is_fixed else open_titles):
                 continue
-            existing_titles.append(ct)
+            added.add(key)
             st = "done" if is_fixed else ("blocked" if f.get("blocked_note") else "todo")
             selected.append((f, st))
 
@@ -702,8 +730,13 @@ _AUDIT_SEV_ORDER = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 
 
 def _norm_audit_title(title: str) -> str:
-    stripped = re.sub(r"^\s*~~|~~\s*$", "", str(title or ""))
-    return _clean_display_title(stripped)[0].strip().lower()
+    """Reduce a finding or ticket title to its words, so the same problem compares equal in both files."""
+    t = re.sub(r"\[[^\]]*\]", "", str(title or "").replace("~~", "")).strip()
+    t = re.sub(r"\s*\(\d{4}-\d{2}-\d{2}(?:,\s*[0-9a-f]{7,40})?\)\s*$", "", t)
+    return " ".join(_clean_display_title(t)[0].lower().split())
+
+
+_CLOSED_STATUSES = ("done", "archived")
 
 
 def import_audit_findings_to_roadmap(
@@ -719,13 +752,14 @@ def import_audit_findings_to_roadmap(
     wanted = {int(n) for n in finding_nums}
     with roadmap_lock(roadmap_path):
         items = parse_roadmap(roadmap_path)
-        existing_titles = [_norm_audit_title(it.title) for it in items if it.title]
+        # A finding that matches a finished ticket has come back, so it gets a new one.
+        existing_titles = {_norm_audit_title(it.title) for it in items if it.title and it.status not in _CLOSED_STATUSES}
         selected = []
         for f in latest["findings"]:
             if int(f["num"]) not in wanted or f.get("done"):
                 continue
             clean_f = _norm_audit_title(f.get("title") or "")
-            if not clean_f or any(clean_f in et for et in existing_titles):
+            if not clean_f or clean_f in existing_titles:
                 continue
             selected.append(f)
         if not selected:
@@ -750,28 +784,28 @@ def import_audit_findings_to_roadmap(
                 nid = f"{prefix}-{max_num:0{pad}d}"
                 new_ids.append(nid)
                 clean_title, title_locs = _clean_display_title(f["title"])
-                clean_title = re.sub(r"\[[^\]]*\]", "", clean_title).replace("\r", " ").replace("\n", " ").strip()
-                clean_cat = re.sub(r"[\[\]\r\n]+", "", str(f.get("category") or "")).strip() or "Bug"
+                clean_title = re.sub(r"\[[^\]]*\]", "", _one_line(clean_title)).strip()
+                clean_cat = re.sub(r"[\[\]]+", "", _one_line(f.get("category") or "")).strip() or "Bug"
                 clean_sev = re.sub(r"[^A-Za-z0-9]+", "", str(f.get("sev") or "P2")) or "P2"
                 out.append(f"- [ ] `{nid}` [{clean_sev} {clean_cat}]{audit_date_tag} {clean_title}")
                 if f.get("story"):
-                    out.append(f"  - **Story:** {re.sub(r'[\r\n]+', ' ', str(f['story'])).strip()}")
+                    out.append(f"  - **Story:** {_one_line(f['story'])}")
                 if f.get("what"):
-                    out.append(f"  - **Technical Context:** {re.sub(r'[\r\n]+', ' ', str(f['what'])).strip()}")
+                    out.append(f"  - **Technical Context:** {_one_line(f['what'])}")
                 if f.get("why"):
-                    out.append(f"  - Impact: {re.sub(r'[\r\n]+', ' ', str(f['why'])).strip()}")
+                    out.append(f"  - Impact: {_one_line(f['why'])}")
                 all_locs: list[str] = []
                 seen_locs: set[str] = set()
-                for loc_tok in _split_file_loc_list(f.get("location") or "") + title_locs:
+                for loc_tok in _split_file_loc_list(_one_line(f.get("location") or "")) + title_locs:
                     if loc_tok.lower() not in seen_locs:
                         all_locs.append(loc_tok)
                         seen_locs.add(loc_tok.lower())
                 if all_locs:
                     out.append("  - **Files:** " + ", ".join(f"`{loc_tok}`" for loc_tok in all_locs))
                 if f.get("verify"):
-                    out.append(f"  - **Verify:** {re.sub(r'[\r\n]+', ' ', str(f['verify'])).strip()}")
+                    out.append(f"  - **Verify:** {_one_line(f['verify'])}")
                 if f.get("guardrails"):
-                    out.append(f"  - **Guardrails:** {re.sub(r'[\r\n]+', ' ', str(f['guardrails'])).strip()}")
+                    out.append(f"  - **Guardrails:** {_one_line(f['guardrails'])}")
             return out
 
         if now_selected:
@@ -831,7 +865,7 @@ def run_audit_sequence(
             if uid in seen_ids:
                 continue
             ct = _norm_audit_title(it.title)
-            if cf == ct or cf in ct:
+            if cf == ct:
                 matched.append(it)
                 seen_ids.add(uid)
                 break
@@ -986,6 +1020,30 @@ def get_audit_branch_status(roadmap_path: Path) -> dict:
     }
 
 
+def _set_aside_report_copies(repo_root: Path, branch: str) -> dict[Path, bytes]:
+    """Take away the loop's untracked report copies that the branch also holds, or git refuses the merge.
+
+    Returns what was removed, so a failed merge can put it back.
+    """
+    folder = ["--", "docs/audits"]
+    untracked = set(_git_output(repo_root, ["ls-files", "--others", "-z", *folder]).split("\0"))
+    in_branch = set(_git_output(repo_root, ["ls-tree", "-r", "--name-only", "-z", branch, *folder]).split("\0"))
+    removed: dict[Path, bytes] = {}
+    for rel in (untracked & in_branch) - {""}:
+        path = repo_root / rel
+        if not re.fullmatch(r"audit-[\w-]+\.(md|html|live\.js)", path.name) or path.is_symlink() or not _is_safe_contained_path(path, repo_root):
+            continue
+        # A report that differs may hold something the branch lacks. Leave it, and let git refuse.
+        # The page beside it is only drawn from the report.
+        same = subprocess.run([git_exe(), "-C", str(repo_root), "show", f"{branch}:{rel}"], capture_output=True, check=False)
+        content = path.read_bytes()
+        if same.returncode != 0 or (path.suffix == ".md" and same.stdout.replace(b"\r\n", b"\n") != content.replace(b"\r\n", b"\n")):
+            continue
+        path.unlink()
+        removed[path] = content
+    return removed
+
+
 def merge_and_push_audit_branch(
     roadmap_path: Path,
     branch: str | None = None,
@@ -1040,6 +1098,7 @@ def merge_and_push_audit_branch(
             err = (co_res.stderr or co_res.stdout or "git checkout failed").strip()
             return {"ok": False, "error": f"Could not switch to {default_branch}: {err}"}
 
+        set_aside = _set_aside_report_copies(repo_root, target_branch)
         m_res = subprocess.run(
             [git_exe(), "-C", str(repo_root), "merge", "--no-ff", target_branch, "-m", f"merge(audit): integrate {target_branch}"],
             stdout=subprocess.PIPE,
@@ -1049,6 +1108,10 @@ def merge_and_push_audit_branch(
         )
         if m_res.returncode != 0:
             subprocess.run([git_exe(), "-C", str(repo_root), "merge", "--abort"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            for path, content in set_aside.items():
+                if not path.exists():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(content)
             restore_branch = cur_branch if cur_branch and cur_branch != "HEAD" else default_branch
             if restore_branch and restore_branch != default_branch and not restore_branch.startswith("-"):
                 subprocess.run([git_exe(), "-C", str(repo_root), "checkout", restore_branch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
@@ -1190,6 +1253,7 @@ def run_audit_task(
             for pass_num in range(1, total_passes + 1):
                 pass_root = audit_wt if audit_wt is not None else repo_root
                 pass_target_md = _next_audit_target_path(pass_root)
+                reports_before = _report_times(pass_root, repo_root)
                 prompt = build_audit_prompt(
                     roadmap_path,
                     chosen_scope,
@@ -1308,18 +1372,16 @@ def run_audit_task(
                         lf.write(f"=== Captured read-only audit report to {pass_target_md.relative_to(repo_root).as_posix()} ===\n".encode("utf-8"))
                         lf.flush()
 
-                if audit_wt is not None:
-                    wt_md = pass_target_md if pass_target_md.exists() else latest_audit_md_path(audit_wt / roadmap_path.name)
-                    if wt_md and wt_md.exists() and _is_safe_contained_path(wt_md, audit_wt):
-                        synced_md = repo_root / "docs" / "audits" / wt_md.name
+                if norm_mode != "readonly":
+                    latest_md = _report_written_since(reports_before, pass_target_md, pass_root, repo_root)
+                    if latest_md and audit_wt is not None and _is_safe_contained_path(latest_md, audit_wt):
+                        synced_md = repo_root / "docs" / "audits" / latest_md.name
                         write_text_atomic(
                             synced_md,
-                            wt_md.read_text(encoding="utf-8", errors="replace"),
+                            latest_md.read_text(encoding="utf-8", errors="replace"),
                             allowed_root=repo_root,
                         )
                         latest_md = synced_md
-                    else:
-                        latest_md = latest_audit_md_path(roadmap_path)
                 else:
                     latest_md = latest_audit_md_path(roadmap_path)
                 renderer = _audit_renderer_path()
@@ -1368,6 +1430,10 @@ def run_audit_task(
                 lf.flush()
                 prev_pass_md = latest_md
 
+                if total_f == 0 and not _audit_report_is_clean(latest_md.read_text(encoding="utf-8", errors="replace"), chosen_scope):
+                    lf.write(f"\n=== Could not read the findings in {latest_md.name}; stopping without merging. Check the report by hand ===\n".encode("utf-8"))
+                    lf.flush()
+                    return 1
                 if total_f == 0:
                     lf.write(f"\n=== Converged clean on pass {pass_num}/{total_passes} (0 surviving findings) ===\n".encode("utf-8"))
                     lf.flush()
