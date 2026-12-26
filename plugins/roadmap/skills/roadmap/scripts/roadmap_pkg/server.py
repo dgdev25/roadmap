@@ -423,6 +423,21 @@ def render_analytics_html(project_name: str, api_token: str | None = None) -> st
     )
 
 
+def render_audit_page_html(project_name: str, api_token: str | None = None) -> str:
+    tpl_path = SCRIPTS_DIR / "audit_template.html"
+    tpl = tpl_path.read_text(encoding="utf-8")
+    meta_json = _safe_json_for_html({"project_name": project_name, "api_token": api_token})
+    replacements = {
+        "__PROJECT_NAME__": html.escape(project_name),
+        "__META_JSON__": meta_json,
+    }
+    return re.sub(
+        r"__(?:PROJECT_NAME|META_JSON)__",
+        lambda m: replacements[m.group(0)],
+        tpl,
+    )
+
+
 def write_board_atomic(board_path: Path, html_str: str) -> None:
     if board_path.parent.name == ".roadmap":
         ensure_roadmap_gitignored(board_path.parent.parent)
@@ -962,6 +977,8 @@ def serve_board(roadmap_path: Path, port: int, should_open: bool) -> int:
                 self._send_page(render_commits_html(repo_root.name, api_token=session_token))
             elif path in ("/analytics", "/analytics.html"):
                 self._send_page(render_analytics_html(repo_root.name, api_token=session_token))
+            elif path in ("/audit", "/audit.html"):
+                self._send_page(render_audit_page_html(repo_root.name, api_token=session_token))
             elif path == "/api/analytics":
                 qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 rng = (qs.get("range") or ["14d"])[0].strip() or "14d"

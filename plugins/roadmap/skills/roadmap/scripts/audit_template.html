@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>__PROJECT_NAME__ — Audit Workspace</title>
+<style>
+  :root {
+    --brand:#1868DB; --brand-hover:#1458BA; --brand-light:#F1F6FD; --brand-ring:rgba(24,104,219,0.22);
+    --ink:#24323D; --ink-2:#3D4F5C; --ink-muted:#6B7C8D; --border:#E0E4E8; --ink-bg:#F5F6F7;
+    --surface:#FFFFFF; --surface-2:#F8FAFC;
+    --green:#15803D; --green-bg:#F0FDF4; --amber:#B45309; --amber-bg:#FFFBEB;
+    --orange:#C2410C; --orange-bg:#FFF7ED; --red:#DC2626; --red-bg:#FEF2F2;
+    --park:#7C3AED; --park-bg:rgba(124,58,237,0.10);
+    --font:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  [data-theme="dark"] {
+    --brand:#4C9AFF; --brand-hover:#79B8FF; --brand-light:rgba(76,154,255,0.14); --brand-ring:rgba(76,154,255,0.28);
+    --ink:#F1F5F9; --ink-2:#CBD5E1; --ink-muted:#94A3B8; --border:#243242; --ink-bg:#0B1220;
+    --surface:#111A2B; --surface-2:#172338;
+    --green:#34D399; --green-bg:rgba(52,211,153,0.12); --amber:#FBBF24; --amber-bg:rgba(251,191,36,0.12);
+    --orange:#FB923C; --orange-bg:rgba(251,146,60,0.12); --red:#F87171; --red-bg:rgba(248,113,113,0.12);
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:var(--font); background:var(--ink-bg); color:var(--ink); line-height:1.45; }
+  .topbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:14px 24px; background:var(--surface); border-bottom:1px solid var(--border); }
+  .brand { display:flex; align-items:center; gap:12px; }
+  .logo { width:34px; height:34px; border-radius:8px; background:var(--brand); color:#fff; display:grid; place-items:center; font-weight:800; }
+  .meta { font-size:0.74rem; color:var(--ink-muted); letter-spacing:.04em; text-transform:uppercase; }
+  .title { font-size:1.1rem; font-weight:700; margin:0; }
+  .nav { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .btn { background:var(--surface-2); color:var(--ink-2); border:1px solid var(--border); border-radius:8px; padding:7px 12px; font-size:0.84rem; font-weight:600; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:6px; }
+  .btn.active { background:var(--brand-light); color:var(--brand); border-color:var(--brand); }
+  .btn:hover:not(:disabled) { border-color:var(--brand); }
+  .btn:disabled { opacity:0.45; cursor:not-allowed; }
+  .btn-primary { background:var(--brand); color:#fff; border:1px solid var(--brand); border-radius:8px; padding:8px 14px; font-size:0.84rem; font-weight:600; cursor:pointer; }
+  .btn-primary:disabled { opacity:0.45; cursor:not-allowed; }
+
+  .wrap { max-width:1360px; margin:0 auto; padding:20px 24px 72px; }
+  .kpi-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:12px; margin-bottom:18px; }
+  .kpi { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:14px 16px; }
+  .kpi-lbl { font-size:0.73rem; color:var(--ink-muted); text-transform:uppercase; letter-spacing:.05em; }
+  .kpi-val { font-size:1.45rem; font-weight:700; margin-top:4px; }
+  .kpi-sub { font-size:0.78rem; color:var(--ink-muted); }
+
+  .panel { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:18px; }
+  .toolbar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px; }
+  .controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  input[type="search"], select { background:var(--surface-2); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:7px 11px; font-size:0.84rem; }
+
+  .split { display:grid; grid-template-columns:1.55fr 1fr; gap:16px; align-items:start; }
+  @media (max-width:980px) { .split { grid-template-columns:1fr; } }
+
+  table { width:100%; border-collapse:collapse; font-size:0.84rem; }
+  th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
+  th { color:var(--ink-muted); font-size:0.74rem; text-transform:uppercase; letter-spacing:.04em; cursor:pointer; user-select:none; white-space:nowrap; }
+  tr.row-sel td { background:var(--brand-light); }
+  tr:hover td { background:rgba(76,154,255,0.06); cursor:pointer; }
+  code { font-family:var(--mono); font-size:0.78rem; background:var(--surface-2); padding:2px 6px; border-radius:5px; }
+
+  .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:700; }
+  .p0, .p1 { background:var(--red-bg); color:var(--red); }
+  .p2 { background:var(--amber-bg); color:var(--amber); }
+  .p3 { background:var(--brand-light); color:var(--brand); }
+  .st-open { background:var(--brand-light); color:var(--brand); }
+  .st-done { background:var(--green-bg); color:var(--green); }
+  .st-rm { background:var(--park-bg); color:var(--park); }
+
+  .detail-box { background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:16px; }
+  .detail-box h3 { margin:8px 0 10px; font-size:1rem; }
+  .detail-lbl { font-size:0.73rem; text-transform:uppercase; color:var(--ink-muted); margin-top:12px; font-weight:700; }
+  .pager { display:flex; justify-content:space-between; align-items:center; margin-top:12px; font-size:0.82rem; color:var(--ink-muted); }
+  .empty { text-align:center; padding:40px 16px; color:var(--ink-muted); }
+  .toast { position:fixed; bottom:20px; right:24px; background:var(--surface); border:1px solid var(--brand); box-shadow:0 10px 28px rgba(0,0,0,0.35); border-radius:10px; padding:12px 16px; display:none; align-items:center; gap:12px; font-size:0.85rem; z-index:50; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">R</div>
+    <div>
+      <div class="meta">__PROJECT_NAME__ · LIVE ROADMAP · AUDIT WORKSPACE</div>
+      <h1 class="title">Codebase Audit &amp; Ticket Importer</h1>
+    </div>
+  </div>
+  <nav class="nav">
+    <a class="btn" href="/">Kanban Board</a>
+    <a class="btn" href="/commits">Commits</a>
+    <a class="btn" href="/analytics">Analytics</a>
+    <a class="btn active" href="/audit">Audit</a>
+    <button class="btn" id="run-btn">▶ Run Read-Only Audit</button>
+    <a class="btn" id="export-btn" href="/api/audit/html?download=1" style="display:none;">Export HTML</a>
+    <button class="btn" id="theme-btn">Dark / Light</button>
+  </nav>
+</header>
+
+<main class="wrap">
+  <div class="kpi-row">
+    <div class="kpi"><div class="kpi-lbl">Report</div><div class="kpi-val" id="k-file">—</div><div class="kpi-sub" id="k-focus">Select or run an audit</div></div>
+    <div class="kpi"><div class="kpi-lbl">Open Findings</div><div class="kpi-val" id="k-open">0</div><div class="kpi-sub" id="k-sev">P0: 0 · P1: 0 · P2: 0 · P3: 0</div></div>
+    <div class="kpi"><div class="kpi-lbl">In ROADMAP.md</div><div class="kpi-val" id="k-rm">0</div><div class="kpi-sub">Tracked as Kanban tickets</div></div>
+    <div class="kpi"><div class="kpi-lbl">Fixed</div><div class="kpi-val" id="k-done">0</div><div class="kpi-sub">Resolved in audit report</div></div>
+  </div>
+
+  <div class="panel">
+    <div class="toolbar">
+      <div class="controls">
+        <select id="rep-sel"><option value="">Latest audit report</option></select>
+        <input type="search" id="q" placeholder="Search findings or files..." />
+        <select id="f-sec"><option value="">All Categories</option><option>Bugs</option><option>Refactoring</option><option>Features</option></select>
+        <select id="f-sev"><option value="">All Priorities</option><option>P0</option><option>P1</option><option>P2</option><option>P3</option></select>
+        <select id="f-st"><option value="">All States</option><option>Open</option><option>In Roadmap</option><option>Done</option></select>
+      </div>
+      <div class="controls">
+        <button class="btn-primary" id="import-btn" disabled>Add 0 Selected to ROADMAP.md</button>
+      </div>
+    </div>
+
+    <div class="split">
+      <div>
+        <table id="tbl">
+          <thead>
+            <tr>
+              <th style="width:28px"><input type="checkbox" id="sel-all" /></th>
+              <th data-col="num" data-type="num"># <span>⇅</span></th>
+              <th data-col="sev" data-type="sev">Pri <span>⇅</span></th>
+              <th data-col="section" data-type="str">Category <span>⇅</span></th>
+              <th data-col="title" data-type="str">Finding <span>⇅</span></th>
+              <th data-col="state" data-type="str">State <span>⇅</span></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <div class="pager" id="pager"></div>
+      </div>
+      <div class="detail-box" id="detail">
+        <div class="empty">Select a finding to inspect details.</div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<div class="toast" id="toast">
+  <span id="toast-msg"></span>
+  <a class="btn-primary" href="/" style="text-decoration:none;">View on Kanban Board →</a>
+</div>
+
+<script>
+const META = __META_JSON__;
+const esc = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const SEV_RANK = { P0:4, P1:3, P2:2, P3:1 };
+let state = { data:null, selected:new Set(), activeNum:null, sortCol:"num", sortDir:"asc", page:1 };
+
+function headers(json) {
+  const h = {};
+  if (META.api_token) h["X-Roadmap-Token"] = META.api_token;
+  if (json) h["Content-Type"] = "application/json";
+  return h;
+}
+
+function rowState(f) {
+  if (f.done) return "Done";
+  if (f.in_roadmap) return "In Roadmap";
+  return "Open";
+}
+
+function filtered() {
+  const list = (state.data && state.data.findings) || [];
+  const q = document.getElementById("q").value.toLowerCase();
+  const sec = document.getElementById("f-sec").value;
+  const sev = document.getElementById("f-sev").value;
+  const st = document.getElementById("f-st").value;
+  return list.map(f => ({ ...f, state: rowState(f) })).filter(f =>
+    (!sec || f.section === sec) && (!sev || f.sev === sev) && (!st || f.state === st) &&
+    (!q || `${f.title} ${f.location} ${f.what} ${f.category}`.toLowerCase().includes(q))
+  ).sort((a,b) => {
+    let c = state.sortCol === "num" ? a.num - b.num : state.sortCol === "sev" ? (SEV_RANK[a.sev]||0)-(SEV_RANK[b.sev]||0) : String(a[state.sortCol]||"").localeCompare(String(b[state.sortCol]||""));
+    return state.sortDir === "asc" ? c : -c;
+  });
+}
+
+function render() {
+  const d = state.data;
+  if (!d || !d.exists) {
+    document.querySelector("#tbl tbody").innerHTML = `<tr><td colspan="6" class="empty">No audit reports found yet. Click <strong>▶ Run Read-Only Audit</strong> above.</td></tr>`;
+    document.getElementById("pager").innerHTML = "";
+    return;
+  }
+  const rows = filtered();
+  const pages = Math.max(1, Math.ceil(rows.length / 10));
+  if (state.page > pages) state.page = pages;
+  const st = (state.page - 1) * 10;
+  const slice = rows.slice(st, st + 10);
+  if (state.activeNum === null && slice.length) state.activeNum = slice[0].num;
+
+  const tb = document.querySelector("#tbl tbody");
+  tb.innerHTML = slice.map(f => {
+    const elig = f.state === "Open";
+    const bCls = f.state === "Done" ? "st-done" : f.state === "In Roadmap" ? "st-rm" : "st-open";
+    const bTxt = f.state === "In Roadmap" ? (f.roadmap_id ? `In ${esc(f.roadmap_id)}` : "In Roadmap") : f.state;
+    return `<tr class="${f.num===state.activeNum?"row-sel":""}" data-num="${f.num}">
+      <td><input type="checkbox" class="chk" data-num="${f.num}" ${state.selected.has(f.num)?"checked":""} ${elig?"":"disabled"} /></td>
+      <td>#${f.num}</td>
+      <td><span class="badge ${esc(f.sev).toLowerCase()}">${esc(f.sev)}</span></td>
+      <td>${esc(f.section)}</td>
+      <td><strong>${esc(f.title)}</strong>${f.location?`<br/><code>${esc(f.location)}</code>`:""}</td>
+      <td><span class="badge ${bCls}">${bTxt}</span></td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="6" class="empty">No findings match the current filters.</td></tr>`;
+
+  tb.querySelectorAll("tr[data-num]").forEach(tr => tr.onclick = e => {
+    if (e.target.type === "checkbox") return;
+    state.activeNum = Number(tr.dataset.num);
+    render();
+  });
+  tb.querySelectorAll(".chk").forEach(c => c.onchange = () => {
+    const n = Number(c.dataset.num);
+    c.checked ? state.selected.add(n) : state.selected.delete(n);
+    updateImportBtn();
+  });
+
+  document.getElementById("pager").innerHTML = `
+    <span>Showing ${rows.length?st+1:0}–${Math.min(st+10,rows.length)} of ${rows.length}</span>
+    <div class="controls">
+      <button class="btn" id="p-prev" ${state.page<=1?"disabled":""}>Prev</button>
+      <span>Page ${state.page} / ${pages}</span>
+      <button class="btn" id="p-next" ${state.page>=pages?"disabled":""}>Next</button>
+    </div>`;
+  document.getElementById("p-prev").onclick = () => { if (state.page>1) { state.page--; render(); } };
+  document.getElementById("p-next").onclick = () => { if (state.page<pages) { state.page++; render(); } };
+
+  const cur = (d.findings || []).find(x => x.num === state.activeNum);
+  document.getElementById("detail").innerHTML = cur ? `
+    <span class="badge ${esc(cur.sev).toLowerCase()}">${esc(cur.sev)}</span> <code>${esc(cur.location || cur.category)}</code>
+    <h3>#${cur.num}: ${esc(cur.title)}</h3>
+    ${cur.what ? `<div class="detail-lbl">What is wrong</div><div>${esc(cur.what)}</div>` : ""}
+    ${cur.why ? `<div class="detail-lbl">Why it matters</div><div>${esc(cur.why)}</div>` : ""}
+    ${cur.verify ? `<div class="detail-lbl">Verify</div><code>${esc(cur.verify)}</code>` : ""}
+    ${cur.guardrails ? `<div class="detail-lbl">Guardrails</div><div>${esc(cur.guardrails)}</div>` : ""}
+    ${cur.fixed_note ? `<div class="detail-lbl">Resolution</div><div>${esc(cur.fixed_note)}</div>` : ""}
+  ` : `<div class="empty">Select a finding to inspect details.</div>`;
+  updateImportBtn();
+}
+
+function updateImportBtn() {
+  const b = document.getElementById("import-btn");
+  b.textContent = `Add ${state.selected.size} Selected to ROADMAP.md`;
+  b.disabled = state.selected.size === 0;
+}
+
+async function loadAudit(file) {
+  const url = file ? `/api/audit/latest?file=${encodeURIComponent(file)}` : "/api/audit/latest";
+  const r = await fetch(url);
+  const d = await r.json();
+  state.data = d;
+  state.selected.clear();
+  state.activeNum = null;
+
+  const sel = document.getElementById("rep-sel");
+  const reps = d.reports || [];
+  sel.innerHTML = reps.length ? reps.map(rp => `<option value="${esc(rp.file)}" ${rp.file===d.file?"selected":""}>${esc(rp.name || rp.file)}</option>`).join("") : `<option value="">No reports yet</option>`;
+
+  document.getElementById("k-file").textContent = d.exists ? (d.file.split("/").pop()) : "None";
+  document.getElementById("k-focus").textContent = d.focus || (d.exists ? "Latest audit report" : "Run an audit to populate");
+  const all = d.findings || [];
+  const open = all.filter(f => !f.done && !f.in_roadmap);
+  document.getElementById("k-open").textContent = open.length;
+  document.getElementById("k-rm").textContent = all.filter(f => f.in_roadmap).length;
+  document.getElementById("k-done").textContent = all.filter(f => f.done).length;
+  const c = d.counts || {};
+  document.getElementById("k-sev").textContent = `P0: ${c.P0||0} · P1: ${c.P1||0} · P2: ${c.P2||0} · P3: ${c.P3||0}`;
+  const exp = document.getElementById("export-btn");
+  if (d.exists) { exp.style.display = "inline-flex"; exp.href = `/api/audit/html?download=1&file=${encodeURIComponent(d.file)}`; }
+  else { exp.style.display = "none"; }
+  render();
+}
+
+document.getElementById("import-btn").onclick = async () => {
+  const nums = [...state.selected];
+  if (!nums.length) return;
+  const r = await fetch("/api/audit/import", {
+    method: "POST", headers: headers(true),
+    body: JSON.stringify({ nums, file: state.data ? state.data.file : "" })
+  });
+  const res = await r.json();
+  if (res.ok) {
+    document.getElementById("toast-msg").textContent = `Created ${res.count} Kanban ticket(s) in ROADMAP.md.`;
+    document.getElementById("toast").style.display = "flex";
+    await loadAudit(state.data ? state.data.file : "");
+  } else {
+    alert(res.error || "Import failed");
+  }
+};
+
+document.getElementById("run-btn").onclick = async () => {
+  const r = await fetch("/api/audit/run", {
+    method: "POST", headers: headers(true),
+    body: JSON.stringify({ mode: "readonly", depth: "quick" })
+  });
+  const res = await r.json();
+  document.getElementById("toast-msg").textContent = res.ok ? "Read-only audit started in background." : (res.error || "Could not start audit");
+  document.getElementById("toast").style.display = "flex";
+};
+
+document.getElementById("sel-all").onchange = e => {
+  filtered().filter(f => f.state === "Open").forEach(f => e.target.checked ? state.selected.add(f.num) : state.selected.delete(f.num));
+  render();
+};
+document.querySelectorAll("#tbl th[data-col]").forEach(th => th.onclick = () => {
+  state.sortCol = th.dataset.col; state.sortDir = state.sortDir === "asc" ? "desc" : "asc"; render();
+});
+["q","f-sec","f-sev","f-st"].forEach(id => {
+  document.getElementById(id).oninput = () => { state.page = 1; render(); };
+  document.getElementById(id).onchange = () => { state.page = 1; render(); };
+});
+document.getElementById("rep-sel").onchange = e => loadAudit(e.target.value);
+document.getElementById("theme-btn").onclick = () => {
+  const h = document.documentElement;
+  h.dataset.theme = h.dataset.theme === "dark" ? "light" : "dark";
+};
+
+loadAudit();
+</script>
+</body>
+</html>
