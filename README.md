@@ -2,7 +2,7 @@
 
 A zero-dependency skill that turns any repository's `ROADMAP.md` into a live, dependency-sorted Kanban board. It runs tickets in parallel across several coding CLIs, and includes a built-in codebase auditor and a workspace for reviewing each run's git commits. It is delivered as a **Claude Code plugin marketplace** and can also be installed into **Codex**, **AGY** and **Grok**.
 
-<img src="docs/mockups/kanban-board-preview.svg" alt="Kanban board preview" width="100%" />
+<img src="docs/mockups/kanban-board-preview.png" alt="Kanban board preview" width="100%" />
 
 ## Highlights
 
@@ -33,19 +33,22 @@ See [Features](docs/features.md) for the full tour and animated previews.
 ## Screenshots
 
 ### Interactive Dependency Map
-<img src="docs/mockups/dependency-map-mockup.svg" alt="Dependency Map Preview" width="100%" />
+<img src="docs/mockups/dependency-map-mockup.png" alt="Dependency Map Preview" width="100%" />
 
 ### SSE Live Streaming Console
 <img src="docs/mockups/live-console-mockup.svg" alt="Live Streaming Console" width="100%" />
 
 ### Agent Pipeline Roles (`Planner → Builder → Tester`) & Git Worktree Isolation
-<img src="docs/mockups/agent-roles-mockup.svg" alt="Agent Roles Configuration" width="100%" />
+<img src="docs/mockups/agent-roles-mockup.png" alt="Agent Roles Configuration" width="100%" />
 
-### Standalone Codebase Audit & Compact Findings Importer
-<img src="docs/mockups/audit-findings-mockup.svg" alt="Standalone Codebase Audit Findings Preview" width="100%" />
+### Codebase Audit Report & History
+<img src="docs/mockups/audit-findings-mockup.png" alt="Codebase Audit Report Preview" width="100%" />
 
 ### Dedicated Run Commits & Diffs (`/commits`)
-<img src="docs/mockups/run-commits-mockup.svg" alt="Run Commits Workspace Preview" width="100%" />
+<img src="docs/mockups/run-commits-mockup.png" alt="Run Commits Workspace Preview" width="100%" />
+
+### Roadmap Health & Delivery Analytics (`/analytics`)
+<img src="docs/mockups/analytics-mockup.png" alt="Analytics Workspace Preview" width="100%" />
 
 ## Toggles & Automation Controls
 

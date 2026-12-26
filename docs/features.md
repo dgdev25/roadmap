@@ -15,24 +15,27 @@
 
 ## Previews
 
-All previews use sample `acme-app` data and render on GitHub as animated vector SVGs.
+All previews use sample `acme-payments` / `acme-app` dummy data.
 
 ### Live Kanban Board
-<img src="mockups/kanban-board-preview.svg" alt="Kanban Board Preview" width="100%" />
+<img src="mockups/kanban-board-preview.png" alt="Kanban Board Preview" width="100%" />
 
 ### Dedicated Run Commits & Diffs (`/commits`)
-<img src="mockups/run-commits-mockup.svg" alt="Run Commits Workspace Preview" width="100%" />
+<img src="mockups/run-commits-mockup.png" alt="Run Commits Workspace Preview" width="100%" />
 
-### Standalone Codebase Audit & Compact Findings Importer
-<img src="mockups/audit-findings-mockup.svg" alt="Standalone Codebase Audit Findings Preview" width="100%" />
+### Roadmap Health & Delivery Analytics (`/analytics`)
+<img src="mockups/analytics-mockup.png" alt="Analytics Workspace Preview" width="100%" />
+
+### Codebase Audit Report & History
+<img src="mockups/audit-findings-mockup.png" alt="Codebase Audit Report Preview" width="100%" />
 
 ### Interactive Dependency Map
-<img src="mockups/dependency-map-mockup.svg" alt="Dependency Map Preview" width="100%" />
+<img src="mockups/dependency-map-mockup.png" alt="Dependency Map Preview" width="100%" />
 
 ### Agent Pipeline Roles (`Planner → Builder → Tester`) & Git Worktree Isolation
-<img src="mockups/agent-roles-mockup.svg" alt="Agent Roles Configuration" width="100%" />
+<img src="mockups/agent-roles-mockup.png" alt="Agent Roles Configuration" width="100%" />
 
 ### SSE Live Streaming Console
 <img src="mockups/live-console-mockup.svg" alt="Live Streaming Console" width="100%" />
 
-Mockups of newer screens are in [`mockups/`](mockups/), for example the [commits view](mockups/run-commits-mockup.svg) and the [dependency map](mockups/dependency-map-mockup.svg).
+Live screenshots and mockups are in [`mockups/`](mockups/), including [run-commits-mockup.png](mockups/run-commits-mockup.png), [analytics-mockup.png](mockups/analytics-mockup.png), and [dependency-map-mockup.png](mockups/dependency-map-mockup.png).
